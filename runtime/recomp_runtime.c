@@ -606,39 +606,12 @@ static void __attribute__((constructor)) recomp_install_sigusr1(void) {
 }
 #endif
 
-#ifdef __PS4__
-static void dispatch_call(RecompCpu *cpu, uint32_t addr)
-#else
-void recomp_call(RecompCpu *cpu, uint32_t addr)
-#endif
-{
-    if (cpu->halted) return;
-    if (cpu->esp < 0x01000000u) {
-        fprintf(stderr, "[recomp] BAD ESP 0x%08x (ebp=0x%08x ret=0x%08x) entering 0x%08x (call #%llu)\n",
-                cpu->esp, cpu->ebp, mem_r32(cpu, cpu->esp), addr, (unsigned long long)cpu->call_count);
-        recomp_dump_call_ring();
-        cpu->halted = 1;
-        return;
-    }
-    if (g_trace_calls < 0) g_trace_calls = getenv("RECOMP_TRACE") != NULL;
-    cpu->call_count++;
-#ifdef __PS4__
-    if ((cpu->call_count & 1023u) == 0u ||
-        (addr >= RECOMP_IAT_TRAMPOLINE_BASE && addr < RECOMP_COM_TRAMPOLINE_BASE)) {
-        sc2_worker_checkpoint();
-    }
-#endif
-    g_call_ring[g_call_ring_pos++ & 15u] = addr;
-    if ((cpu->call_count & 0x3FFFFFu) == 0u && getenv("SC2_HEARTBEAT")) {
-        fprintf(stderr, "[HB %llu] ", (unsigned long long)cpu->call_count);
-        recomp_dump_call_ring();
-    }
-    if (g_trace_calls) {
-        fprintf(stderr, "[call #%llu] 0x%08x (esp=0x%08x, ret=0x%08x)\n",
-                (unsigned long long)cpu->call_count, addr, cpu->esp,
-                cpu->esp < cpu->mem_size - 4u ? mem_r32(cpu, cpu->esp) : 0u);
-    }
+/* Only ordinary generated targets are published in this cache. */
+static const RecompDispatchEntry *dispatch_cache[65536];
 
+static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t addr,
+                                                       const RecompDispatchEntry **slot)
+{
     /* SC2.exe MSVC8 pre_c_init (CLR managed-PE check -> returns 0 for native PE) */
     if (addr == 0x010412d1u) {
         cpu->eax = 0u;
@@ -723,6 +696,7 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
         return;
     }
     if (addr == 0x00c7fa20u) {
+        slot = NULL; /* Validate arguments on every call, even after a successful lookup. */
         uint32_t arg_edi = (cpu->esp + 4u <= cpu->mem_size - 4u) ? mem_r32(cpu, cpu->esp + 4u) : 0u;
         int bad = (cpu->ecx < 0x10000u || cpu->ecx >= cpu->mem_size - 0x400u);
         if (!bad && arg_edi) {
@@ -757,6 +731,7 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
      * with a real recursive pthread mutex so worker threads can never corrupt the heap. */
     if (addr == 0x009b9f20u || addr == 0x009ba140u || addr == 0x009ba3d0u ||
         addr == 0x009ba8e0u || addr == 0x009bab20u) {
+        slot = NULL; /* Always pass through the allocator lock. */
         static pthread_mutex_t s_dlm_mtx;
         static int s_dlm_inited = 0;
         static RecompFn s_dlm_fn[5];
@@ -803,25 +778,14 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
         }
     }
 
-    /* O(1) direct-mapped dispatch cache (avoids 15-step binary search on hot vtable calls) */
-    /* Publish one immutable table entry so a collision cannot mix an address
-       from one thread with a function from another. */
-    static const RecompDispatchEntry *s_disp_cache[65536];
-    uint32_t h = (addr ^ (addr >> 16)) & 0xFFFFu;
-    const RecompDispatchEntry *entry = __atomic_load_n(&s_disp_cache[h], __ATOMIC_RELAXED);
-    if (entry && entry->addr == addr) {
-        call_lifted(cpu, addr, entry->fn);
-        return;
-    }
-
     /* Binary search in generated dispatch table */
     size_t lo = 0, hi = g_recomp_dispatch_count;
     while (lo < hi) {
         size_t mid = lo + ((hi - lo) >> 1);
         uint32_t mid_addr = g_recomp_dispatch_table[mid].addr;
         if (mid_addr == addr) {
-            entry = &g_recomp_dispatch_table[mid];
-            __atomic_store_n(&s_disp_cache[h], entry, __ATOMIC_RELAXED);
+            const RecompDispatchEntry *entry = &g_recomp_dispatch_table[mid];
+            if (slot) __atomic_store_n(slot, entry, __ATOMIC_RELAXED);
             call_lifted(cpu, addr, entry->fn);
             return;
         }
@@ -838,6 +802,51 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
     fprintf(stderr, "\n");
     cpu->halted = 1;
     cpu->exit_code = 2;
+}
+
+#ifdef __PS4__
+static void dispatch_call(RecompCpu *cpu, uint32_t addr)
+#else
+void recomp_call(RecompCpu *cpu, uint32_t addr)
+#endif
+{
+    if (cpu->halted) return;
+    if (cpu->esp < 0x01000000u) {
+        fprintf(stderr, "[recomp] BAD ESP 0x%08x (ebp=0x%08x ret=0x%08x) entering 0x%08x (call #%llu)\n",
+                cpu->esp, cpu->ebp, mem_r32(cpu, cpu->esp), addr, (unsigned long long)cpu->call_count);
+        recomp_dump_call_ring();
+        cpu->halted = 1;
+        return;
+    }
+    if (g_trace_calls < 0) g_trace_calls = getenv("RECOMP_TRACE") != NULL;
+    cpu->call_count++;
+#ifdef __PS4__
+    if ((cpu->call_count & 1023u) == 0u ||
+        (addr >= RECOMP_IAT_TRAMPOLINE_BASE && addr < RECOMP_COM_TRAMPOLINE_BASE)) {
+        sc2_worker_checkpoint();
+    }
+#endif
+    g_call_ring[g_call_ring_pos++ & 15u] = addr;
+    if ((cpu->call_count & 0x3FFFFFu) == 0u && getenv("SC2_HEARTBEAT")) {
+        fprintf(stderr, "[HB %llu] ", (unsigned long long)cpu->call_count);
+        recomp_dump_call_ring();
+    }
+    if (g_trace_calls) {
+        fprintf(stderr, "[call #%llu] 0x%08x (esp=0x%08x, ret=0x%08x)\n",
+                (unsigned long long)cpu->call_count, addr, cpu->esp,
+                cpu->esp < cpu->mem_size - 4u ? mem_r32(cpu, cpu->esp) : 0u);
+    }
+
+    const RecompDispatchEntry **slot = NULL;
+    if (addr < RECOMP_IAT_TRAMPOLINE_BASE) {
+        slot = &dispatch_cache[(addr ^ (addr >> 16)) & 0xFFFFu];
+        const RecompDispatchEntry *entry = __atomic_load_n(slot, __ATOMIC_RELAXED);
+        if (entry && entry->addr == addr) {
+            call_lifted(cpu, addr, entry->fn);
+            return;
+        }
+    }
+    dispatch_uncached(cpu, addr, slot);
 }
 
 #ifdef __PS4__
