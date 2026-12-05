@@ -1,5 +1,6 @@
 #include "recomp_hal.h"
 #include "ps4_overlay.h"
+#include "sc2_audio_sortie.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -233,10 +234,14 @@ static void update_gains(HalAudioBuf *b) {
     b->gain_r = vr;
 }
 
+static void hal_sc2_audio_cb(const int16_t *pcm, size_t n_frames, void *ctx);
+extern void ps4_trace(const char *msg);
+
 static void *ps4_audio_thread_fn(void *arg) {
     (void)arg;
     int16_t out[512 * 2];
     float mix[512 * 2];
+    int reported_pcm = 0;
 
     for (;;) {
         scePthreadMutexLock(&g_audio_mutex);
@@ -288,10 +293,12 @@ static void *ps4_audio_thread_fn(void *arg) {
                 b->play_pos += step;
             }
         }
+        int fmod_signal = 0;
         /* Mix SC2 FMOD Ex 48 kHz stereo ring buffer */
         for (int i = 0; i < 512; ++i) {
             if (g_sc2_pcm_r != g_sc2_pcm_w) {
                 uint32_t idx = (g_sc2_pcm_r & (SC2_PCM_RING_FRAMES - 1u)) * 2u;
+                if (!reported_pcm && (g_sc2_pcm_ring[idx] || g_sc2_pcm_ring[idx + 1])) fmod_signal = 1;
                 mix[i * 2 + 0] += g_sc2_pcm_ring[idx + 0] / 32768.0f;
                 mix[i * 2 + 1] += g_sc2_pcm_ring[idx + 1] / 32768.0f;
                 g_sc2_pcm_r++;
@@ -305,7 +312,22 @@ static void *ps4_audio_thread_fn(void *arg) {
             if (v < -1.0f) v = -1.0f;
             out[i] = (int16_t)(v * 32767.0f);
         }
-        if (sceAudioOutOutput(g_audio_port, out) < 0) break;
+        int rc = sceAudioOutOutput(g_audio_port, out);
+        if (rc < 0) {
+            char msg[96];
+            snprintf(msg, sizeof msg, "[audio-ERR] sceAudioOutOutput=0x%x", (unsigned)rc);
+            ps4_trace(msg);
+            break;
+        }
+        if (fmod_signal) {
+            for (unsigned i = 0; i < 512 * 2; ++i) {
+                if (out[i]) {
+                    ps4_trace("[audio] AudioOut accepted non-silent block with FMOD PCM");
+                    reported_pcm = 1;
+                    break;
+                }
+            }
+        }
     }
     return NULL;
 }
@@ -340,6 +362,7 @@ static void ps4_audio_init(void) {
     g_audio_stop = 0;
     if (scePthreadCreate(&g_audio_thread, NULL, ps4_audio_thread_fn, NULL, "recomp_audio") == 0) {
         g_audio_running = 1;
+        sc2_audio_sortie_definir(hal_sc2_audio_cb, NULL);
         snprintf(msg, sizeof(msg), "  [audio] OK port=%d (48kHz stereo, vol=0dB)", g_audio_port);
         ps4_trace(msg);
     }
@@ -389,6 +412,7 @@ void hal_shutdown(void) {
     sc2_audio_worker_stop();
 #endif
     if (g_audio_running) {
+        sc2_audio_sortie_definir(NULL, NULL);
         scePthreadMutexLock(&g_audio_mutex);
         g_audio_stop = 1;
         scePthreadMutexUnlock(&g_audio_mutex);
@@ -1036,11 +1060,10 @@ void hal_sc2_pump_and_present(void) {
     }
 }
 
-void hal_sc2_audio_cb(const int16_t *pcm, size_t n_frames, void *ctx) {
+static void hal_sc2_audio_cb(const int16_t *pcm, size_t n_frames, void *ctx) {
     (void)ctx;
     if (!g_audio_running || !pcm || !n_frames) return;
-    extern int sc2_audio_sortie_frequence(void) __attribute__((weak));
-    int freq = sc2_audio_sortie_frequence ? sc2_audio_sortie_frequence() : 44100;
+    int freq = sc2_audio_sortie_frequence();
     if (freq < 8000 || freq > 96000) freq = 44100;
 
     /* Linearly resample stereo S16 from freq -> 48000 Hz into g_sc2_pcm_ring */

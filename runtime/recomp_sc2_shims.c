@@ -2407,6 +2407,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
         typedef uint32_t (*sc2_imp_fn)(RecompCpu *c, const uint32_t *a);
         typedef struct { const char *nom; int argc; int conv; sc2_imp_fn fn; } sc2_imp_def;
         extern const sc2_imp_def *sc2_audio_find(const char *nom);
+#ifndef __PS4__
         extern void sc2_audio_sortie_definir(void (*cb)(const int16_t *, size_t, void *), void *ctx);
         extern void hal_sc2_audio_cb(const int16_t *pcm, size_t n_frames, void *ctx) __attribute__((weak));
         extern int  hal_sc2_is_live_window(void) __attribute__((weak));
@@ -2417,6 +2418,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
                 sc2_audio_sortie_definir(hal_sc2_audio_cb, NULL);
             }
         }
+#endif
         sc2_set_active_cpu(cpu);
         const sc2_imp_def *def = sc2_audio_find(name);
         if (def && def->fn) {
