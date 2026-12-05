@@ -1764,7 +1764,12 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
             uint32_t buf = rd32(t + O_BUF);
             d.tex[k].source = D3DV_TEX_TEXTURE;
             /* passe 7l : tous les niveaux (sauf AUTOGENMIPMAP 0x400 : seul le niveau 0 est rempli par le jeu) */
-            uint32_t nv = rd32(t + O_USAGE) & 0x400u ? 1 : niveaux(t), dispo = rd32(t + O_SIZE), tot = niveau_offset(t, nv);
+#ifdef __PS4__
+            const uint32_t nv = 1; /* PS4 uploads the base level only. */
+#else
+            uint32_t nv = rd32(t + O_USAGE) & 0x400u ? 1 : niveaux(t);
+#endif
+            uint32_t dispo = rd32(t + O_SIZE), tot = niveau_offset(t, nv);
             d.tex[k].id = buf ? d3dv_texture_niveaux(t, kind == 4 ? 4 : 2, w, h, kind == 4 ? rd32(t + O_DEPTH) : 1, rd32(t + O_FMT),
                                                      nv, GPTR(buf), dispo < tot ? dispo : tot, rd32(t + O_GEN)) : -1;
             if (!buf) noter_repli(R_SANS_DONNEES, t);

@@ -1601,7 +1601,7 @@ typedef struct {
     double   submit_ms;
     double   last_present_ms;
     uint64_t queue_submit_us, queue_idle_us, acquire_us, flip_us;
-    uint32_t idle_calls, upload_submits, packed_uploads;
+    uint32_t idle_calls, upload_submits, packed_uploads, texture_reuses;
     uint32_t same_pipeline, same_viewport, same_scissor;
     uint32_t vb_hits;
     uint32_t vb_misses;
@@ -2857,8 +2857,8 @@ int d3dv_present(int id, const char *chemin, double moy[3])
         extern uint64_t vk_ps4_take_upload_coords_saved(void);
         uint64_t upload_coords_saved = vk_ps4_take_upload_coords_saved();
         if (log_perf && frame_ms > 0.0)
-            LOG("[texture-upload] #%llu saved_coords=%llu upload_submits=%u packed_uploads=%u", (unsigned long long)V.n_present,
-                (unsigned long long)upload_coords_saved, g_ps4_perf.upload_submits, g_ps4_perf.packed_uploads);
+            LOG("[texture-upload] #%llu saved_coords=%llu upload_submits=%u packed_uploads=%u texture_reuses=%u", (unsigned long long)V.n_present,
+                (unsigned long long)upload_coords_saved, g_ps4_perf.upload_submits, g_ps4_perf.packed_uploads, g_ps4_perf.texture_reuses);
         if (log_perf && frame_ms > 0.0) {
             double vk_tot = g_ps4_perf.unpack_ms + g_ps4_perf.draw_vk_ms + g_ps4_perf.submit_ms;
             double game_ms = frame_ms > vk_tot ? (frame_ms - vk_tot) : 0.0;
@@ -2909,7 +2909,7 @@ int d3dv_present(int id, const char *chemin, double moy[3])
         }
         g_ps4_perf.queue_submit_us = g_ps4_perf.queue_idle_us = 0;
         g_ps4_perf.acquire_us = g_ps4_perf.flip_us = 0;
-        g_ps4_perf.idle_calls = g_ps4_perf.upload_submits = g_ps4_perf.packed_uploads = 0;
+        g_ps4_perf.idle_calls = g_ps4_perf.upload_submits = g_ps4_perf.packed_uploads = g_ps4_perf.texture_reuses = 0;
         g_ps4_perf.same_pipeline = g_ps4_perf.same_viewport = g_ps4_perf.same_scissor = 0;
         memset(&g_ps4_perf.transfer, 0, sizeof g_ps4_perf.transfer);
         memset(g_ps4_perf.backend_us, 0, sizeof g_ps4_perf.backend_us);
@@ -3613,6 +3613,20 @@ int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32
     pthread_mutex_lock(&g_mu);
     int id = -1;
     if (!prets5()) goto fin;
+#ifdef __PS4__
+    const int cached = tex_trouver(cle);
+    if (cached >= 0) {
+        const tex5 *entry = &R.t[cached];
+        if (entry->img && entry->vue && entry->gen == gen && gen != ~0u &&
+            entry->w == w && entry->h == h && entry->fmt == fmt &&
+            entry->genre == 2 && entry->d == 1 && entry->niv == 1 &&
+            donnees && taille >= taille_niveau(fmt, w, h, 1)) {
+            ++g_ps4_perf.texture_reuses;
+            id = cached;
+            goto fin;
+        }
+    }
+#endif
     fmt_tex ft;
     if (vk_tex(fmt, &ft)) { R.n_tex_ko++; goto fin; }
     if (genre != 4) d = 1;
@@ -3620,7 +3634,7 @@ int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32
     if (!niveaux) niveaux = 1;
     if (niveaux > 16) niveaux = 16;
     /* la chaîne ne descend pas sous 1×1×1 ; et seuls les niveaux présents dans les données comptent */
-    uint32_t nmax = 1; while (nmax < 16 && (lvl5(w, nmax - 1) > 1 || lvl5(h, nmax - 1) > 1 || lvl5(d, nmax - 1) > 1)) nmax++;
+    uint32_t nmax = 1; while (nmax < niveaux && (lvl5(w, nmax - 1) > 1 || lvl5(h, nmax - 1) > 1 || lvl5(d, nmax - 1) > 1)) nmax++;
     if (niveaux > nmax) niveaux = nmax;
     uint32_t pas = taille / faces;                             /* octets par face (cube : chaîne complète du jeu) */
     if (donnees) {
@@ -3629,7 +3643,11 @@ int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32
         if (!k) { R.n_tex_ko++; goto fin; }
         niveaux = k;
     }
+#ifdef __PS4__
+    id = cached;
+#else
     id = tex_trouver(cle);   /* passe 10r */
+#endif
     tex5 *t = id >= 0 ? &R.t[id] : NULL;
     if (t && (t->w != w || t->h != h || t->d != d || t->fmt != fmt || t->niv != niveaux)) {
         attendre_tout(AT_DESTRUCTION);   /* passe 10r (v13) : des soumissions en vol échantillonnent encore cette texture */
