@@ -989,6 +989,16 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
         __atomic_store_n(&gap_phase, parent_phase, __ATOMIC_RELAXED);
         return;
     }
+    /* Fast path for cached indirect guest calls when not profiling. */
+    if (__builtin_expect(!cpu->halted && addr < RECOMP_IAT_TRAMPOLINE_BASE, 1)) {
+        const RecompDispatchEntry *entry = __atomic_load_n(
+            &dispatch_cache[(addr ^ (addr >> 16)) & 0xFFFFu], __ATOMIC_RELAXED);
+        if (__builtin_expect(entry && entry->addr == addr, 1)) {
+            cpu->call_count++;
+            entry->fn(cpu);
+            return;
+        }
+    }
     dispatch_call(cpu, addr);
 }
 

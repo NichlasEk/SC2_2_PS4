@@ -4149,12 +4149,36 @@ static int ps4_vb_is_static(const d3dv_dessin *d) {
     return 1;
 }
 
+/* Cache (low, high) vertex index bounds for static index buffer slices so we
+ * don't rescan thousands of indices on CPU every draw. Keyed on index_gen. */
+#define PS4_IB_BOUNDS_CAP 4096u
+#define PS4_IB_BOUNDS_MASK (PS4_IB_BOUNDS_CAP - 1u)
+typedef struct {
+    uint32_t obj, gen, off, count, index32;
+    uint32_t low, high;
+    uint8_t  valid;
+} ps4_ib_bounds_entry;
+static ps4_ib_bounds_entry g_ps4_ib_bounds[PS4_IB_BOUNDS_CAP];
+
 /* Reduce the index slice once. Fixed-width unaligned loads let the compiler
  * check several vertices together without touching bytes beyond the slice. */
-static int ps4_indices_fit(const uint8_t *indices, uint32_t count, int index32,
-                           uint32_t first, uint32_t capacity)
+static int ps4_indices_fit(const d3dv_dessin *d, uint32_t first, uint32_t capacity)
 {
+    const uint8_t *indices = (const uint8_t *)d->index;
+    uint32_t count = d->nombre;
+    int index32 = d->index32;
     uint32_t low, high;
+    ps4_ib_bounds_entry *slot = NULL;
+    if (d->index_obj) {
+        uint32_t h = d->index_obj * 2654435761u ^ d->index_decalage * 40503u ^ count * 2246822519u ^ (uint32_t)index32;
+        slot = &g_ps4_ib_bounds[h & PS4_IB_BOUNDS_MASK];
+        if (slot->valid && slot->obj == d->index_obj && slot->gen == d->index_gen &&
+            slot->off == d->index_decalage && slot->count == count && slot->index32 == (uint32_t)index32) {
+            low = slot->low;
+            high = slot->high;
+            return low >= first && high - first < capacity && (!first || high <= INT32_MAX);
+        }
+    }
     if (index32) {
         low = UINT32_MAX;
         high = 0;
@@ -4174,6 +4198,16 @@ static int ps4_indices_fit(const uint8_t *indices, uint32_t count, int index32,
         }
         low = lo;
         high = hi;
+    }
+    if (slot) {
+        slot->obj = d->index_obj;
+        slot->gen = d->index_gen;
+        slot->off = d->index_decalage;
+        slot->count = count;
+        slot->index32 = (uint32_t)index32;
+        slot->low = low;
+        slot->high = high;
+        slot->valid = 1;
     }
     return low >= first && high - first < capacity && (!first || high <= INT32_MAX);
 }
@@ -4234,7 +4268,7 @@ static enum ps4_fetch_reason ps4_fetch_reason(const d3dv_dessin *d, unsigned *fe
     }
     if (!d->index) return d->nombre <= capacity ? FETCH_DIRECT : FETCH_RANGE;
     uint32_t first = 0u - (uint32_t)d->decalage_sommet;
-    return ps4_indices_fit(d->index, d->nombre, d->index32, first, capacity)
+    return ps4_indices_fit(d, first, capacity)
         ? FETCH_DIRECT : FETCH_INDEX;
 }
 
