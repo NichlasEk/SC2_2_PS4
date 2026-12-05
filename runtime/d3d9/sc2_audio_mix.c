@@ -461,11 +461,12 @@ static void canal_3d(CPU *c, canal_t *ch, float *gain, float *pan)
 #ifdef SC2_AUDIO_THREAD
 static void publish_mixed_channels(unsigned count);
 #endif
+enum { MAX_MIX_FRAMES = 11025 };
 static void mixer(CPU *c, uint32_t n)
 {
-    static float acc[2 * 11025]; static int16_t out[2 * 11025];
+    static float acc[2 * MAX_MIX_FRAMES]; static int16_t out[2 * MAX_MIX_FRAMES];
     if (X.fini) return;
-    if (n > 11025) n = 11025;
+    if (n > MAX_MIX_FRAMES) n = MAX_MIX_FRAMES;
     memset(acc, 0, sizeof(float) * 2 * n);
     for (int k = 0; k < MAX_CANAUX; k++) {
         canal_t *ch = &X.c[k];
@@ -719,6 +720,11 @@ static void jouer_tests(CPU *c)
                 strchr(p, '|') ? "DIRECTEMENT dans l'archive (StormLib)" : "par les rappels fichier DU JEU", r ? "ÉCHEC" : "en lecture");
     }
 }
+static void write_dsp_clock(const uint32_t *a, uint64_t value)
+{
+    if (A(1)) wr32(A(1), (uint32_t)(value >> 32));
+    if (A(2)) wr32(A(2), (uint32_t)value);
+}
 #ifdef SC2_AUDIO_THREAD
 static uint32_t s_getOpenState(CPU *c, const uint32_t *a);
 static uint32_t c_isPlaying(CPU *c, const uint32_t *a);
@@ -963,8 +969,7 @@ static uint32_t m_get3DSettings(CPU *c, const uint32_t *a)
 static uint32_t m_getDSPClock(CPU *c, const uint32_t *a)        /* (hi*, lo*) */
 {
     (void)c; pthread_mutex_lock(&X.mu);
-    if (A(1)) wr32(A(1), (uint32_t)(X.horloge >> 32));
-    if (A(2)) wr32(A(2), (uint32_t)X.horloge);
+    write_dsp_clock(a, X.horloge);
     pthread_mutex_unlock(&X.mu);
     return 0;
 }

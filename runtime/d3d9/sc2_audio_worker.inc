@@ -19,6 +19,7 @@ static struct {
     unsigned calls, frames, mixed_channels, query_waiters;
     int started, failed, stop, running, joining;
     uint64_t queued_at, idle_since, idle_total, cpu, jobs, sync, gate_wait, wake;
+    uint64_t job_end_clock, clock_mismatches;
     int clock_ok;
 } audio = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 static uint64_t update_wait;
@@ -28,7 +29,7 @@ static uint64_t update_wait;
 typedef struct {
     const char *method;
     uint32_t caller;
-    unsigned waits, early_answers, open_state_answers, delay_answers;
+    unsigned waits, early_answers, open_state_answers, delay_answers, dsp_clock_answers;
     uint64_t longest_us, queued_before_us;
     int on_presenter;
 } GateSample;
@@ -52,6 +53,13 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
     if (audio.running && !strcmp(method, "Sound::getOpenState")) {
         *result = s_getOpenState(c, args);
         if (sampling_gate) ++gate_sample.open_state_answers;
+        pthread_mutex_unlock(&audio.mu);
+        return 1;
+    }
+    if (audio.frames && !audio.clock_mismatches && !strcmp(method, "System::getDSPClock")) {
+        write_dsp_clock(args, audio.job_end_clock);
+        *result = 0;
+        if (sampling_gate) ++gate_sample.dsp_clock_answers;
         pthread_mutex_unlock(&audio.mu);
         return 1;
     }
@@ -139,11 +147,13 @@ static void *audio_loop(void *unused)
         uint64_t first = audio_cpu(id, &valid);
         pthread_mutex_lock(&X.mu);
         mixer(NULL, n);
+        uint64_t end_clock = X.horloge;
         pthread_mutex_unlock(&X.mu);
         uint64_t last = audio_cpu(id, &valid);
         pthread_mutex_lock(&audio.mu);
         audio.clock_ok = valid && last >= first;
         if (audio.clock_ok) audio.cpu += last - first;
+        if (end_clock != audio.job_end_clock) ++audio.clock_mismatches;
         ++audio.jobs;
         audio.frames = 0;
         audio.running = 0;
@@ -157,7 +167,7 @@ static int queue_mix(uint32_t n)
 {
     int queued = 0;
     pthread_mutex_lock(&audio.mu);
-    if (audio.calls != 1 || audio.stop || audio.failed || sc2_audio_has_effect() ||
+    if (X.fini || audio.calls != 1 || audio.stop || audio.failed || sc2_audio_has_effect() ||
         (X.rolloff && X.rolloff != 0x009e4f10u)) goto done;
     for (unsigned i = 0; i < MAX_CANAUX; ++i)
         if (X.c[i].joue && !X.c[i].pause && X.c[i].dsp) goto done;
@@ -173,7 +183,8 @@ static int queue_mix(uint32_t n)
     }
     audio.queued_at = audio_now();
     audio.mixed_channels = 0;
-    audio.frames = n;
+    audio.frames = n > MAX_MIX_FRAMES ? MAX_MIX_FRAMES : n;
+    audio.job_end_clock = X.horloge + audio.frames;
     queued = 1;
 done:
     if (!queued) ++audio.sync;
@@ -212,6 +223,7 @@ void sc2_audio_sample(uint32_t frame, int begin)
                  audio.gate_wait, audio.wake, audio.jobs, audio.sync,
                  audio.clock_ok && !audio.running };
     GateSample gate = gate_sample;
+    uint64_t clock_mismatches = audio.clock_mismatches;
     sampling_gate = begin;
     if (begin) {
         gate_sample = (GateSample){0};
@@ -220,11 +232,12 @@ void sc2_audio_sample(uint32_t frame, int begin)
     pthread_mutex_unlock(&audio.mu);
     if (begin) { first = s; return; }
     /* A job straddling a sample boundary has no exact interval CPU delta. */
-    sc2_log("[audio-worker] #%u jobs=%llu sync=%llu mix_cpu_us=%lld audio_wait_us=%llu fmod_gate_us=%llu worker_idle_us=%llu wake_us=%llu early_isplaying=%u early_openstate=%u early_getdelay=%u",
+    sc2_log("[audio-worker] #%u jobs=%llu sync=%llu mix_cpu_us=%lld audio_wait_us=%llu fmod_gate_us=%llu worker_idle_us=%llu wake_us=%llu early_isplaying=%u early_openstate=%u early_getdelay=%u early_dspclock=%u clock_mismatches=%llu",
             frame, (unsigned long long)(s.jobs-first.jobs), (unsigned long long)(s.sync-first.sync),
             first.valid && s.valid ? (long long)(s.cpu-first.cpu) : -1LL,
             (unsigned long long)(s.wait-first.wait), (unsigned long long)(s.gate-first.gate),
-            (unsigned long long)(s.idle-first.idle), (unsigned long long)(s.wake-first.wake), gate.early_answers, gate.open_state_answers, gate.delay_answers);
+            (unsigned long long)(s.idle-first.idle), (unsigned long long)(s.wake-first.wake), gate.early_answers, gate.open_state_answers, gate.delay_answers,
+            gate.dsp_clock_answers, (unsigned long long)clock_mismatches);
     if (gate.waits)
         sc2_log("[audio-gate] #%u waits=%u longest_us=%llu method=%s guest_ret=%08x presenter=%d queued_before_us=%llu",
                 frame, gate.waits, (unsigned long long)gate.longest_us, gate.method, gate.caller,
