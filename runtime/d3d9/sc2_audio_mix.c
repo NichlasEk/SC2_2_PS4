@@ -720,6 +720,7 @@ static void jouer_tests(CPU *c)
     }
 }
 #ifdef SC2_AUDIO_THREAD
+static uint32_t s_getOpenState(CPU *c, const uint32_t *a);
 #include "sc2_audio_worker.inc"
 #endif
 static uint32_t m_update(CPU *c, const uint32_t *a)
