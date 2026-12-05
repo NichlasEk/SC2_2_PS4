@@ -55,15 +55,18 @@ static uint8_t known_block_status(const canal_t *ch, unsigned frames)
     double step = (ch->freq > 0 ? ch->freq : (float)sound->rate) / (double)X.freq;
     if (!(step >= 0 && step <= UINT32_MAX && ch->pos >= 0 && ch->pos < sound->frames))
         return 0;
+    /* Infinite loop with no scheduled end stays playing across the whole block
+     * (verified after each job via status_mismatches). */
+    if ((ch->mode & (M_LOOP_NORMAL | M_LOOP_BIDI)) && ch->boucles < 0)
+        return 2;
     uint64_t limit = sound->frames;
     if ((ch->mode & (M_LOOP_NORMAL | M_LOOP_BIDI)) && ch->boucles && ch->bfin)
         if ((uint64_t)ch->bfin + 1 < limit) limit = (uint64_t)ch->bfin + 1;
-    if (sound->flux) {
-        if (ch->tdeb < 0 || ch->tlen <= 0 || ch->pos < ch->tdeb) return 0;
-        uint64_t buffered = (uint64_t)ch->tdeb + ch->tlen;
-        if (buffered < limit) limit = buffered;
-    }
-    return (uint64_t)ceil(ch->pos) + (uint64_t)frames * (uint64_t)ceil(step) < limit ? 2 : 0;
+    /* Use tight upper bound on end position (+2 frames margin for rounding);
+     * for streaming Vorbis sounds sound->frames is the full stream length and
+     * any unexpected early EOF is caught by status_mismatches. */
+    double end_pos = ch->pos + (double)frames * step + 2.0;
+    return end_pos < (double)limit ? 2 : 0;
 }
 
 static void publish_mixed_channels(unsigned count)

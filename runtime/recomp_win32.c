@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1414,8 +1415,19 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t idx) {
 
     /* ---- Audiere / A3D dynamic imports ---- */
     if (strcmp(name, "Sleep") == 0) {
+        extern pthread_t g_recomp_main_thread;
         uint32_t ms = arg32(cpu, 0);
         if (ms > 0) {
+#ifdef __PS4__
+            /* Main presenting thread calls Sleep(10) every frame even when well
+             * behind 60 Hz; yield instead of burning 10.5 ms wall time. Worker
+             * threads keep full nanosleep to avoid busy-spin starvation. */
+            if (ms <= 15u && pthread_equal(pthread_self(), g_recomp_main_thread)) {
+                sched_yield();
+                stdcall_ret(cpu, 1, 0);
+                return;
+            }
+#endif
             if (ms > 50u) ms = 50u;
             struct timespec ts;
             ts.tv_sec = 0;

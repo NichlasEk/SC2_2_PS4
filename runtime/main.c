@@ -1,6 +1,7 @@
 #include "recomp_cpu.h"
 #include "recomp_hal.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +59,7 @@ static void ps4_crash_sig(int sig) {
 
 uint8_t *g_recomp_mem = NULL;
 uint32_t g_recomp_mem_size = 0;
+pthread_t g_recomp_main_thread;
 
 extern void recomp_set_game_root(const char *root);
 
@@ -66,6 +68,7 @@ extern void recomp_set_game_root(const char *root);
 #define RECOMP_HEAP_BASE  0x05000000u
 
 int main(int argc, char **argv) {
+    g_recomp_main_thread = pthread_self();
 #ifdef __PS4__
     g_ps4_debug_log = 1;
     unlink("/data/sc2/recomp.log");

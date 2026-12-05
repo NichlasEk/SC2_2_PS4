@@ -375,8 +375,8 @@ static struct {
 #ifdef __PS4__
 /* Start checking actual command-buffer headroom at the old 200-set boundary.
  * The driver can recycle up to 256 descriptor sets when this pool resets. */
-#define PS4_POOL_CHECK 200
-#define POOL_SETS 256
+#define PS4_POOL_CHECK 1800
+#define POOL_SETS 1920
 extern int vk_ps4_scratch_full(VkCommandBuffer);
 extern int vk_ps4_can_extend_draw_batch(VkCommandBuffer command_buffer);
 #else
@@ -3714,40 +3714,46 @@ int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32
             VkDeviceSize packed_offset = ~(VkDeviceSize)0;
             if (nrg == 1 && (uint64_t)w * h == 65536 && !((w | h) & 7u))
                 packed_offset = anneau(NULL, (VkDeviceSize)w * h * 4, 256);
-            /* Isolate texture uploads from 3D draw CBs so large vkCmdCopyBufferToImage
-             * PM4 bursts never overflow cmd->pm4_buffer and poison 3D draws with -2! */
-            if (V.cb_ouvert) soumettre();
-            cb_ouvrir(); rendu_fermer(); barriere();
-            chrono_segment(CH_TELEVERSEMENT, -1);   /* passe 10s */
-            for (uint32_t ri = 0; ri < nrg; ++ri) {
-                uint32_t width = rg[ri].imageExtent.width;
-                uint32_t height = rg[ri].imageExtent.height;
-                /* This recorder emits at most one 7-dword DMA packet per RGBA8
-                 * pixel. Leave room for barriers and end-of-buffer commands in
-                 * one hardware submission (0xfffff dwords). */
-                uint32_t rows_per_submit = 65536u / width;
-                if (!rows_per_submit) rows_per_submit = 1;
-                for (uint32_t y = 0; y < height; y += rows_per_submit) {
-                    VkBufferImageCopy strip = rg[ri];
-                    uint32_t remaining = height - y;
-                    strip.imageExtent.height = remaining < rows_per_submit ? remaining : rows_per_submit;
-                    strip.imageOffset.y = (int32_t)y;
-                    strip.bufferOffset += (VkDeviceSize)y * width * 4;
-                    if (y || ri) { cb_ouvrir(); barriere(); }
-                    extern bool vk_ps4_sc2_upload_tiles(VkCommandBuffer, VkImage, const uint8_t *, uint8_t *);
-                    if (packed_offset != ~(VkDeviceSize)0 &&
-                        vk_ps4_sc2_upload_tiles(CB, t->img, R.anneau_ptr + strip.bufferOffset,
-                                                R.anneau_ptr + packed_offset)) {
-                        ++g_ps4_perf.packed_uploads;
-                    } else {
-                        vkCmdCopyBufferToImage(CB, R.anneau, t->img, VK_IMAGE_LAYOUT_GENERAL, 1, &strip);
-                    }
+            extern bool vk_ps4_sc2_upload_tiles(VkCommandBuffer, VkImage, const uint8_t *, uint8_t *);
+            int done_inline = 0;
+            if (packed_offset != ~(VkDeviceSize)0) {
+                /* TileDMA emits a single compact DMA packet (never overflows PM4),
+                 * so record it inline into the open CB without stalling the GPU! */
+                cb_ouvrir(); rendu_fermer(); barriere();
+                chrono_segment(CH_TELEVERSEMENT, -1);
+                if (vk_ps4_sc2_upload_tiles(CB, t->img, R.anneau_ptr + rg[0].bufferOffset,
+                                            R.anneau_ptr + packed_offset)) {
+                    ++g_ps4_perf.packed_uploads;
                     barriere();
-                    soumettre();
-                    ++g_ps4_perf.upload_submits;
+                    chrono_segment(CH_HORS_PASSE, -1);
+                    done_inline = 1;
                 }
             }
-            chrono_segment(CH_HORS_PASSE, -1);
+            if (!done_inline) {
+                /* Isolate large per-pixel vkCmdCopyBufferToImage PM4 bursts from 3D draws. */
+                if (V.cb_ouvert) soumettre();
+                cb_ouvrir(); rendu_fermer(); barriere();
+                chrono_segment(CH_TELEVERSEMENT, -1);   /* passe 10s */
+                for (uint32_t ri = 0; ri < nrg; ++ri) {
+                    uint32_t width = rg[ri].imageExtent.width;
+                    uint32_t height = rg[ri].imageExtent.height;
+                    uint32_t rows_per_submit = 65536u / width;
+                    if (!rows_per_submit) rows_per_submit = 1;
+                    for (uint32_t y = 0; y < height; y += rows_per_submit) {
+                        VkBufferImageCopy strip = rg[ri];
+                        uint32_t remaining = height - y;
+                        strip.imageExtent.height = remaining < rows_per_submit ? remaining : rows_per_submit;
+                        strip.imageOffset.y = (int32_t)y;
+                        strip.bufferOffset += (VkDeviceSize)y * width * 4;
+                        if (y || ri) { cb_ouvrir(); barriere(); }
+                        vkCmdCopyBufferToImage(CB, R.anneau, t->img, VK_IMAGE_LAYOUT_GENERAL, 1, &strip);
+                        barriere();
+                        soumettre();
+                        ++g_ps4_perf.upload_submits;
+                    }
+                }
+                chrono_segment(CH_HORS_PASSE, -1);
+            }
 #else
             cb_ouvrir(); rendu_fermer(); barriere();
             chrono_segment(CH_TELEVERSEMENT, -1);   /* passe 10s */

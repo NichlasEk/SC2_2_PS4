@@ -11,7 +11,7 @@
 +    VkPs4CommandBuffer *cmd = (VkPs4CommandBuffer *)command_buffer;
 +    const uint32_t table_bytes = VK_PS4_MAX_VERTEX_BINDINGS * sizeof(GnmBuffer);
 +    return cmd && cmd->is_recording && cmd->resource_error == VK_SUCCESS &&
-+        cmd->vertex_tables_used <= 199u * table_bytes &&
++        cmd->vertex_tables_used <= 1999u * table_bytes &&
 +        cmd->gnm_cmd.endptr - cmd->gnm_cmd.cmdptr >= cmd->pm4_buffer_size / 4;
 +}
 +
@@ -47,7 +47,7 @@
          VkPs4Buffer *buf = (VkPs4Buffer *)cmd->vertex_buffers[attr->binding].buffer;
          VkDeviceSize offset = cmd->vertex_buffers[attr->binding].offset;
          if (!buf || !buf->memory || !buf->memory->gnm_mem.mapped ||
-@@ -1678,12 +1700,20 @@
+@@ -1678,17 +1700,25 @@
              goto unsupported;
          offset += attr->offset;
          VkDeviceSize remaining = buf->create_info.size - offset;
@@ -71,7 +71,14 @@
 +            fmt, binding->stride, (uint32_t)records);
      }
      uint32_t size = count * sizeof(GnmBuffer);
-     if (cmd->vertex_tables_used + size > 65536) goto exhausted;
+-    if (cmd->vertex_tables_used + size > 65536) goto exhausted;
++    if (cmd->vertex_tables_used + size > 524288) goto exhausted;
+     if (!cmd->vertex_tables.allocated && sceGnmDirectMemoryAllocate(
+-            &cmd->vertex_tables, 65536, 65536, GNM_DIRECT_MEMORY_TYPE_WC_GARLIC,
++            &cmd->vertex_tables, 524288, 65536, GNM_DIRECT_MEMORY_TYPE_WC_GARLIC,
+             GNM_PROT_CPU_GPU_RW) != GNM_ERROR_OK) goto exhausted;
+     void *snapshot = (char *)cmd->vertex_tables.mapped + cmd->vertex_tables_used;
+     memcpy(snapshot, table, size);
 @@ -2270,6 +2300,74 @@
      }
  }
