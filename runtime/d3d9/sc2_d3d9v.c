@@ -728,13 +728,9 @@ static int format_ok(VkFormat f, VkFormatFeatureFlags voulu)
  * suivie de vkQueueWaitIdle) ; lu une fois */
 static int mode_synchrone(void)
 {
-#ifdef __PS4__
-    return 1;
-#else
     static int v = -1;
     if (v < 0) { const char *e = getenv("SC2_VK_SYNCHRONE"); v = e && *e == '1'; }
     return v;
-#endif
 }
 static double maintenant_ms(void)   /* passe 10r (v13) : cumul du temps d'attente des fences ([BILAN] [VOL]) */
 {
@@ -1548,8 +1544,15 @@ static uint32_t g_sem_attendre_etape;        /* VkPipelineStageFlags de cette at
 #define AT_DESTRUCTION 1
 #define AT_LISTE       2
 
+#ifdef __PS4__
+static void ps4_flip_wait_idle(void);
+#endif
+
 static void empl_attendre(int i)   /* attends la fence d'un emplacement en vol (cumul pour le bilan) */
 {
+#ifdef __PS4__
+    ps4_flip_wait_idle();
+#endif
     double t0 = maintenant_ms();
     uint64_t ta = &sc2_att_debut ? sc2_att_debut() : 0;   /* SC2_ATTENTES : temps bloqué, cause fence */
     vkWaitForFences(V.dev, 1, &V.empl[i].fence, VK_TRUE, UINT64_MAX);
@@ -1769,6 +1772,9 @@ static int soumettre(void)
  * leur emplacement. Rend 0, -1 si une soumission ou une attente échoue. */
 static int attendre_tout(int motif)
 {
+#ifdef __PS4__
+    ps4_flip_wait_idle();
+#endif
     /* passe 10r (v13) : une attente armée par la présentation (son blit, sur SA file, lit encore le back buffer)
      * part avec la soumission — sans tampon ouvert, soumettre() ne soumettrait rien et nos fences ne couvriraient
      * pas le blit : on en ouvre un (barrière seule) pour qu'une destruction qui suit attende aussi le blit */
@@ -2717,9 +2723,91 @@ static void ps4_probe_frame(int id) {
     ps4_probe_capture(id, ps4_layer_probe ? "layerprobe" : NULL, V.n_present);
 }
 
+typedef struct {
+    pthread_mutex_t mu;
+    pthread_cond_t  cv;
+    pthread_t       thr;
+    int             started;
+    int             busy;
+    uint32_t        img_idx;
+    VkFence         fence;
+    uint32_t        flips;
+} ps4_flip_state;
+
+static ps4_flip_state s_ps4_flip = {
+    .mu = PTHREAD_MUTEX_INITIALIZER,
+    .cv = PTHREAD_COND_INITIALIZER,
+};
+
+static void *ps4_flip_thread_fn(void *arg) {
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&s_ps4_flip.mu);
+        while (!s_ps4_flip.busy)
+            pthread_cond_wait(&s_ps4_flip.cv, &s_ps4_flip.mu);
+        uint32_t img_idx = s_ps4_flip.img_idx;
+        VkFence fence = s_ps4_flip.fence;
+        pthread_mutex_unlock(&s_ps4_flip.mu);
+
+        if (fence != VK_NULL_HANDLE)
+            vkWaitForFences(V.dev, 1, &fence, VK_TRUE, UINT64_MAX);
+        VkPresentInfoKHR pi = {
+            .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+            .swapchainCount = 1, .pSwapchains = &P4.sc, .pImageIndices = &img_idx
+        };
+        VkResult pr = vkQueuePresentKHR(V.q, &pi);
+
+        pthread_mutex_lock(&s_ps4_flip.mu);
+        s_ps4_flip.flips++;
+        uint32_t fl = s_ps4_flip.flips;
+        s_ps4_flip.busy = 0;
+        pthread_cond_signal(&s_ps4_flip.cv);
+        pthread_mutex_unlock(&s_ps4_flip.mu);
+
+        if (fl <= 5 || (fl % 50) == 0)
+            LOG("[PS4-SC] flip #%u (img=%u, pr=%d, npipe=%d)", fl, img_idx, (int)pr, R.npipe);
+    }
+    return NULL;
+}
+
+static void ps4_flip_wait_idle(void) {
+    if (!s_ps4_flip.started) return;
+    uint64_t t0 = sceKernelGetProcessTime();
+    pthread_mutex_lock(&s_ps4_flip.mu);
+    while (s_ps4_flip.busy)
+        pthread_cond_wait(&s_ps4_flip.cv, &s_ps4_flip.mu);
+    pthread_mutex_unlock(&s_ps4_flip.mu);
+    g_ps4_perf.flip_us += sceKernelGetProcessTime() - t0;
+}
+
+static void ps4_flip_submit(uint32_t img_idx, VkFence fence) {
+    pthread_mutex_lock(&s_ps4_flip.mu);
+    if (!s_ps4_flip.started) {
+        if (pthread_create(&s_ps4_flip.thr, NULL, ps4_flip_thread_fn, NULL) == 0)
+            s_ps4_flip.started = 1;
+    }
+    if (s_ps4_flip.started) {
+        s_ps4_flip.img_idx = img_idx;
+        s_ps4_flip.fence = fence;
+        s_ps4_flip.busy = 1;
+        pthread_cond_signal(&s_ps4_flip.cv);
+        pthread_mutex_unlock(&s_ps4_flip.mu);
+        return;
+    }
+    pthread_mutex_unlock(&s_ps4_flip.mu);
+    if (fence != VK_NULL_HANDLE)
+        vkWaitForFences(V.dev, 1, &fence, VK_TRUE, UINT64_MAX);
+    VkPresentInfoKHR pi = {
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .swapchainCount = 1, .pSwapchains = &P4.sc, .pImageIndices = &img_idx
+    };
+    vkQueuePresentKHR(V.q, &pi);
+}
+
 static int ps4_swapchain_present(int id) {
     if (!ps4_swapchain_init() || id < 0 || id >= V.nc) return soumettre();
     extern void hal_sc2_get_cursor(int *x, int *y) __attribute__((weak));
+    ps4_flip_wait_idle();
     uint32_t img_idx = 0;
     uint64_t acquire_start = sceKernelGetProcessTime();
     VkResult r = vkAcquireNextImageKHR(V.dev, P4.sc, UINT64_MAX, VK_NULL_HANDLE, VK_NULL_HANDLE, &img_idx);
@@ -2758,10 +2846,13 @@ static int ps4_swapchain_present(int id) {
         vkCmdDraw(CB, 3, 1, 0, 0);
     }
     vkCmdEndRenderPass(CB);
+    int slot = V.cur;
     int sr = soumettre();
     if (sr) return sr;
-    /* The synchronous submission above has already drained this queue. */
-    if (!mode_synchrone() && ps4_wait_queue_idle() != VK_SUCCESS) return -1;
+    if (!mode_synchrone()) {
+        ps4_flip_submit(img_idx, V.empl[slot].fence);
+        return sr;
+    }
     VkPresentInfoKHR pi = {
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
         .swapchainCount = 1, .pSwapchains = &P4.sc, .pImageIndices = &img_idx
@@ -3749,6 +3840,7 @@ int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32
                         vkCmdCopyBufferToImage(CB, R.anneau, t->img, VK_IMAGE_LAYOUT_GENERAL, 1, &strip);
                         barriere();
                         soumettre();
+                        if (!mode_synchrone()) attendre_tout(AT_DESTRUCTION);
                         ++g_ps4_perf.upload_submits;
                     }
                 }
