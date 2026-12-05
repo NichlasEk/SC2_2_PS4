@@ -19,7 +19,8 @@ static struct {
     unsigned calls, frames, mixed_channels, query_waiters;
     int started, failed, stop, running, joining;
     uint64_t queued_at, idle_since, idle_total, cpu, jobs, sync, gate_wait, wake;
-    uint64_t job_end_clock, clock_mismatches;
+    uint64_t job_end_clock, clock_mismatches, status_mismatches;
+    uint8_t known_playing[MAX_CANAUX]; /* 0 unknown, 1 stopped, 2 playing */
     int clock_ok;
 } audio = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 static uint64_t update_wait;
@@ -29,13 +30,41 @@ static uint64_t update_wait;
 typedef struct {
     const char *method;
     uint32_t caller;
-    unsigned waits, early_answers, open_state_answers, delay_answers, dsp_clock_answers;
+    unsigned waits, early_answers, open_state_answers, delay_answers, dsp_clock_answers, known_answers;
     uint64_t longest_us, queued_before_us;
     int on_presenter;
 } GateSample;
 static GateSample gate_sample;
 static int sampling_gate;
 static pthread_t gate_presenter;
+
+/* Called with X.mu before handing this block to the worker. Use an
+ * integer upper bound on the cursor so fractional rates round safely. */
+static uint8_t known_block_status(const canal_t *ch, unsigned frames)
+{
+    if (!ch->vivant || !ch->joue) return 1;
+    if (ch->pause) return 2;
+    if (ch->dsp) return 0;
+    const son_t *sound = &X.s[ch->son];
+    if (!sound->vivant || !sound->frames) return 0;
+    uint64_t end_clock = X.horloge + frames;
+    if (end_clock < X.horloge) return 0;
+    if (ch->debut > X.horloge && ch->debut >= end_clock) return 2;
+    if (ch->fin && ch->fin < end_clock) return 0;
+
+    double step = (ch->freq > 0 ? ch->freq : (float)sound->rate) / (double)X.freq;
+    if (!(step >= 0 && step <= UINT32_MAX && ch->pos >= 0 && ch->pos < sound->frames))
+        return 0;
+    uint64_t limit = sound->frames;
+    if ((ch->mode & (M_LOOP_NORMAL | M_LOOP_BIDI)) && ch->boucles && ch->bfin)
+        if ((uint64_t)ch->bfin + 1 < limit) limit = (uint64_t)ch->bfin + 1;
+    if (sound->flux) {
+        if (ch->tdeb < 0 || ch->tlen <= 0 || ch->pos < ch->tdeb) return 0;
+        uint64_t buffered = (uint64_t)ch->tdeb + ch->tlen;
+        if (buffered < limit) limit = buffered;
+    }
+    return (uint64_t)ceil(ch->pos) + (uint64_t)frames * (uint64_t)ceil(step) < limit ? 2 : 0;
+}
 
 static void publish_mixed_channels(unsigned count)
 {
@@ -83,6 +112,15 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
         else if (!strcmp(method, "Channel::getDelay")) query = c_getDelay;
         if (query)
             slot = (unsigned)sc2_fmod_index(args[0], G_CHANNEL) & 0xffffu;
+        if (query == c_isPlaying && slot < MAX_CANAUX && slot >= audio.mixed_channels &&
+            !audio.status_mismatches && audio.known_playing[slot]) {
+            canal_t *ch = canal_de(args[0]); /* lifetime and generation are stable in this job */
+            if (ch && args[1]) wr8(args[1], audio.known_playing[slot] == 2);
+            *result = ch ? 0 : ERR_INVALID_HANDLE;
+            if (sampling_gate) ++gate_sample.known_answers;
+            pthread_mutex_unlock(&audio.mu);
+            return 1;
+        }
         int blocked = audio.mixed_channels <= slot;
         if (blocked) {
             if (slot < MAX_CANAUX) ++audio.query_waiters;
@@ -170,6 +208,11 @@ static void *audio_loop(void *unused)
         pthread_mutex_lock(&audio.mu);
         audio.clock_ok = valid && last >= first;
         if (audio.clock_ok) audio.cpu += last - first;
+        for (unsigned i = 0; i < MAX_CANAUX; ++i) {
+            uint8_t known = audio.known_playing[i];
+            if (known && known != (X.c[i].vivant && X.c[i].joue ? 2 : 1))
+                ++audio.status_mismatches;
+        }
         if (end_clock != audio.job_end_clock) ++audio.clock_mismatches;
         ++audio.jobs;
         audio.frames = 0;
@@ -202,6 +245,8 @@ static int queue_mix(uint32_t n)
     audio.mixed_channels = 0;
     audio.frames = n > MAX_MIX_FRAMES ? MAX_MIX_FRAMES : n;
     audio.job_end_clock = X.horloge + audio.frames;
+    for (unsigned i = 0; i < MAX_CANAUX; ++i)
+        audio.known_playing[i] = known_block_status(&X.c[i], audio.frames);
     queued = 1;
 done:
     if (!queued) ++audio.sync;
@@ -240,7 +285,7 @@ void sc2_audio_sample(uint32_t frame, int begin)
                  audio.gate_wait, audio.wake, audio.jobs, audio.sync,
                  audio.clock_ok && !audio.running };
     GateSample gate = gate_sample;
-    uint64_t clock_mismatches = audio.clock_mismatches;
+    uint64_t clock_mismatches = audio.clock_mismatches, status_mismatches = audio.status_mismatches;
     sampling_gate = begin;
     if (begin) {
         gate_sample = (GateSample){0};
@@ -249,12 +294,13 @@ void sc2_audio_sample(uint32_t frame, int begin)
     pthread_mutex_unlock(&audio.mu);
     if (begin) { first = s; return; }
     /* A job straddling a sample boundary has no exact interval CPU delta. */
-    sc2_log("[audio-worker] #%u jobs=%llu sync=%llu mix_cpu_us=%lld audio_wait_us=%llu fmod_gate_us=%llu worker_idle_us=%llu wake_us=%llu early_isplaying=%u early_openstate=%u early_getdelay=%u early_dspclock=%u clock_mismatches=%llu",
+    sc2_log("[audio-worker] #%u jobs=%llu sync=%llu mix_cpu_us=%lld audio_wait_us=%llu fmod_gate_us=%llu worker_idle_us=%llu wake_us=%llu early_isplaying=%u early_openstate=%u early_getdelay=%u early_dspclock=%u clock_mismatches=%llu known_playing=%u status_mismatches=%llu",
             frame, (unsigned long long)(s.jobs-first.jobs), (unsigned long long)(s.sync-first.sync),
             first.valid && s.valid ? (long long)(s.cpu-first.cpu) : -1LL,
             (unsigned long long)(s.wait-first.wait), (unsigned long long)(s.gate-first.gate),
             (unsigned long long)(s.idle-first.idle), (unsigned long long)(s.wake-first.wake), gate.early_answers, gate.open_state_answers, gate.delay_answers,
-            gate.dsp_clock_answers, (unsigned long long)clock_mismatches);
+            gate.dsp_clock_answers, (unsigned long long)clock_mismatches, gate.known_answers,
+            (unsigned long long)status_mismatches);
     if (gate.waits)
         sc2_log("[audio-gate] #%u waits=%u longest_us=%llu method=%s guest_ret=%08x presenter=%d queued_before_us=%llu",
                 frame, gate.waits, (unsigned long long)gate.longest_us, gate.method, gate.caller,
