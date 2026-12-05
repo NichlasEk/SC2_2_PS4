@@ -1,5 +1,6 @@
 #include "psbc_compile.h"
 #include <pthread.h>
+#include <orbis/libkernel.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,15 @@ static CachedStage *stages;
 static size_t used;
 static const size_t budget = 32u * 1024u * 1024u;
 static unsigned hits, compiles;
+/* Attribute synchronous compiler time to the presenting thread's frame. */
+static __thread uint64_t frame_compile_us;
+
+uint64_t sc2_take_frame_compile_us(void)
+{
+    uint64_t elapsed = frame_compile_us;
+    frame_compile_us = 0;
+    return elapsed;
+}
 
 #ifdef SC2_OFFLINE_STAGES
 typedef struct {
@@ -133,7 +143,9 @@ PsbcResult __wrap_psbc_compile_shader(const uint32_t *spirv, size_t size,
 
     ++compiles;
     record("compile", options->stage);
+    uint64_t start = sceKernelGetProcessTime();
     PsbcResult result = __real_psbc_compile_shader(spirv, size, options, out);
+    frame_compile_us += sceKernelGetProcessTime() - start;
     if (result == PSBC_RESULT_OK && out->size && out->data) {
         size_t entry_size = strlen(entry) + 1;
         size_t available = budget - used;

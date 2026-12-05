@@ -2810,8 +2810,7 @@ int d3dv_present(int id, const char *chemin, double moy[3])
             terrain_draws = 0;
         }
         if (!ps4_layer_probe && V.n_present % 25 == 0) {
-            int requested = unlink("/data/sc2/layer-probe.flag") == 0;
-            ps4_layer_probe = requested || V.n_present == 1200;
+            ps4_layer_probe = unlink("/data/sc2/layer-probe.flag") == 0;
         }
         if (ps4_scene_capture && id >= 0 && id < V.nc) {
             if (V.n_present == 750 || V.n_present == 1000 ||
@@ -2846,6 +2845,14 @@ int d3dv_present(int id, const char *chemin, double moy[3])
         double pnow = maintenant_ms();
         double frame_ms = g_ps4_perf.last_present_ms > 0.0 ? (pnow - g_ps4_perf.last_present_ms) : 0.0;
         g_ps4_perf.last_present_ms = pnow;
+        extern uint64_t sc2_take_frame_compile_us(void);
+        uint64_t compile_us = sc2_take_frame_compile_us();
+        if (R.npipe >= 10 && frame_ms >= 400.0) {
+            LOG("[slow-frame] #%llu wall_ms=%.1f draws=%u compile_us=%llu queue_idle_us=%llu flip_us=%llu",
+                (unsigned long long)V.n_present, frame_ms, g_ps4_perf.draws,
+                (unsigned long long)compile_us, (unsigned long long)g_ps4_perf.queue_idle_us,
+                (unsigned long long)g_ps4_perf.flip_us);
+        }
         int log_perf = (R.npipe >= 10) ? ((V.n_present % 25) == 0) : ((V.n_present % 250) == 0);
         extern uint64_t vk_ps4_take_upload_coords_saved(void);
         uint64_t upload_coords_saved = vk_ps4_take_upload_coords_saved();
