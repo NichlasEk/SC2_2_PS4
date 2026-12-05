@@ -354,7 +354,7 @@ HOOKED_TARGETS = frozenset({
 
 def branch_target_call(target: int, funcs) -> str:
     if target in funcs and target not in HOOKED_TARGETS:
-        return f"fn_{target:08x}(cpu); return;"
+        return f"fn_{target:08x}(cpu, _mem); return;"
     return f"recomp_call(cpu, 0x{target:08x}u); return;"
 
 
@@ -576,7 +576,7 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
             if t == next_pc:
                 return f"push32(cpu, 0x{next_pc:08x}u);"
             if t in func_addrs and t not in HOOKED_TARGETS:
-                return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu); if (cpu->halted) return;"
+                return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu, _mem); if (cpu->halted) return;"
             return f"push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, 0x{t:08x}u); if (cpu->halted) return;"
         target_expr = read_op(ops[0], 4)
         return f"{{ uint32_t _t = {target_expr}; push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, _t); if (cpu->halted) return; }}"
@@ -1677,7 +1677,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         local_labels &= set(local_ins.keys())
 
         # Emit C function
-        lines = [f"void fn_{faddr:08x}(RecompCpu *restrict cpu) {{"]
+        lines = [f"void fn_{faddr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem) {{ (void)_mem;"]
         ordered_pcs = sorted(local_ins.keys())
         flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets)
         # Identify backward-branch targets (loop headers) to place a compiler
@@ -1749,7 +1749,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
     with open(out_dir / "funcs.h", "w") as f:
         f.write("#ifndef RECOMP_FUNCS_H\n#define RECOMP_FUNCS_H\n#include \"recomp_cpu.h\"\n")
         for addr, _ in func_bodies:
-            f.write(f"void fn_{addr:08x}(RecompCpu *cpu);\n")
+            f.write(f"void fn_{addr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem);\n")
         f.write("#endif\n")
 
     # Write sharded chunks
@@ -1757,7 +1757,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
     for ci in range(num_chunks):
         sub = func_bodies[ci * chunk_size : (ci + 1) * chunk_size]
         with open(out_dir / f"chunk_{ci:02d}.c", "w") as f:
-            f.write('#include "recomp_cpu.h"\n#include "funcs.h"\n\n')
+            f.write('#define RECOMP_LIFTED_UNIT 1\n#include "recomp_cpu.h"\n#include "funcs.h"\n\n')
             for _, body in sub:
                 f.write(body)
                 f.write("\n\n")

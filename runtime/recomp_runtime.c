@@ -508,7 +508,7 @@ static __thread volatile struct {
     uint32_t count, phase, esp, stream, state, bounds, result;
 } inflate_trace;
 
-static void call_lifted(RecompCpu *cpu, uint32_t addr, RecompFn fn) {
+static void call_lifted(RecompCpu *cpu, uint32_t addr, RecompLiftedFn fn) {
 #ifdef __PS4__
     mark_gap_phase(cpu, GP_GUEST);
     if (addr == 0x00c80a80u || addr == 0x00cccd50u) {
@@ -522,14 +522,14 @@ static void call_lifted(RecompCpu *cpu, uint32_t addr, RecompFn fn) {
         scene_list_trace.capacity = scene_list_trace.header_valid ? mem_r32(cpu, list + 8) : 0;
         scene_list_trace.index = addr == 0x00c80a80u ? scene_list_trace.size : cpu->edx;
         scene_list_trace.result = scene_list_trace.returned = 0;
-        fn(cpu);
+        fn(cpu, cpu->mem);
         scene_list_trace.result = cpu->eax;
         scene_list_trace.returned = 1;
         return;
     }
 #endif
     if (addr != 0x009e0c10u) {
-        fn(cpu);
+        fn(cpu, cpu->mem);
         return;
     }
     inflate_trace.phase = 1;
@@ -550,12 +550,12 @@ static void call_lifted(RecompCpu *cpu, uint32_t addr, RecompFn fn) {
         }
     }
     inflate_trace.phase = 2;
-    fn(cpu);
+    fn(cpu, cpu->mem);
     inflate_trace.result = cpu->eax;
     inflate_trace.phase = 3;
 }
 #else
-#define call_lifted(cpu, addr, fn) (fn)(cpu)
+#define call_lifted(cpu, addr, fn) (fn)((cpu), (cpu)->mem)
 #endif
 
 void recomp_dump_call_ring(void) {
@@ -748,7 +748,7 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         slot = NULL; /* Always pass through the allocator lock. */
         static pthread_mutex_t s_dlm_mtx;
         static int s_dlm_inited = 0;
-        static RecompFn s_dlm_fn[5];
+        static RecompLiftedFn s_dlm_fn[5];
         static const uint32_t s_dlm_addr[5] = {
             0x009b9f20u, 0x009ba140u, 0x009ba3d0u, 0x009ba8e0u, 0x009bab20u
         };
@@ -789,7 +789,7 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
 #ifdef __PS4__
             mark_gap_phase(cpu, GP_GUEST);
 #endif
-            s_dlm_fn[idx](cpu);
+            s_dlm_fn[idx](cpu, cpu->mem);
             pthread_mutex_unlock(&s_dlm_mtx);
             return;
         }
@@ -995,7 +995,7 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
             &dispatch_cache[(addr ^ (addr >> 16)) & 0xFFFFu], __ATOMIC_RELAXED);
         if (__builtin_expect(entry && entry->addr == addr, 1)) {
             cpu->call_count++;
-            entry->fn(cpu);
+            entry->fn(cpu, cpu->mem);
             return;
         }
     }

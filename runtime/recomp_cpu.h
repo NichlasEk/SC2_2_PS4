@@ -77,10 +77,11 @@ typedef struct RecompCpu {
 } RecompCpu;
 
 typedef void (*RecompFn)(RecompCpu *cpu);
+typedef void (*RecompLiftedFn)(RecompCpu *restrict cpu, uint8_t *restrict _mem);
 
 typedef struct RecompDispatchEntry {
     uint32_t addr;
-    RecompFn fn;
+    RecompLiftedFn fn;
 } RecompDispatchEntry;
 
 /* Runtime dispatch & loader API */
@@ -782,5 +783,42 @@ static inline uint32_t op_rcr32(RecompCpu *cpu, uint32_t cur, uint32_t cnt) {
     if ((r >> 32) & 1ull) cpu->eflags |= EFLAGS_CF; else cpu->eflags &= ~EFLAGS_CF;
     return (uint32_t)r;
 }
+
+#if defined(RECOMP_LIFTED_UNIT) && defined(__PS4__) && defined(SC2_PS4_NONVOLATILE_MEM)
+/* Inside lifted functions, both cpu and _mem are restrict parameters so Clang
+ * keeps _mem and cpu->eax..edi/esp/ebp in hardware registers across stores. */
+static inline uint8_t  _mr8 (uint8_t *restrict m, uint32_t a) { return m[a]; }
+static inline uint16_t _mr16(uint8_t *restrict m, uint32_t a) { uint16_t v; memcpy(&v, m + a, 2); return v; }
+static inline uint32_t _mr32(uint8_t *restrict m, uint32_t a) { uint32_t v; memcpy(&v, m + a, 4); return v; }
+static inline uint64_t _mr64(uint8_t *restrict m, uint32_t a) { uint64_t v; memcpy(&v, m + a, 8); return v; }
+static inline float    _mrf32(uint8_t *restrict m, uint32_t a) { float v; memcpy(&v, m + a, 4); return v; }
+static inline double   _mrf64(uint8_t *restrict m, uint32_t a) { double v; memcpy(&v, m + a, 8); return v; }
+static inline void     _mw8 (uint8_t *restrict m, uint32_t a, uint8_t v)  { m[a] = v; }
+static inline void     _mw16(uint8_t *restrict m, uint32_t a, uint16_t v) { memcpy(m + a, &v, 2); }
+static inline void     _mw32(uint8_t *restrict m, uint32_t a, uint32_t v) { memcpy(m + a, &v, 4); }
+static inline void     _mw64(uint8_t *restrict m, uint32_t a, uint64_t v) { memcpy(m + a, &v, 8); }
+static inline void     _mwf32(uint8_t *restrict m, uint32_t a, float v)   { memcpy(m + a, &v, 4); }
+static inline void     _mwf64(uint8_t *restrict m, uint32_t a, double v)  { memcpy(m + a, &v, 8); }
+static inline void     _push32(RecompCpu *restrict cpu, uint8_t *restrict m, uint32_t v) { cpu->esp -= 4u; _mw32(m, cpu->esp, v); }
+static inline uint32_t _pop32 (RecompCpu *restrict cpu, uint8_t *restrict m) { uint32_t v = _mr32(m, cpu->esp); cpu->esp += 4u; return v; }
+static inline void     _push16(RecompCpu *restrict cpu, uint8_t *restrict m, uint16_t v) { cpu->esp -= 2u; _mw16(m, cpu->esp, v); }
+static inline uint16_t _pop16 (RecompCpu *restrict cpu, uint8_t *restrict m) { uint16_t v = _mr16(m, cpu->esp); cpu->esp += 2u; return v; }
+#define mem_r8(cpu, a)      _mr8(_mem, (a))
+#define mem_r16(cpu, a)     _mr16(_mem, (a))
+#define mem_r32(cpu, a)     _mr32(_mem, (a))
+#define mem_r64(cpu, a)     _mr64(_mem, (a))
+#define mem_rf32(cpu, a)    _mrf32(_mem, (a))
+#define mem_rf64(cpu, a)    _mrf64(_mem, (a))
+#define mem_w8(cpu, a, v)   _mw8(_mem, (a), (v))
+#define mem_w16(cpu, a, v)  _mw16(_mem, (a), (v))
+#define mem_w32(cpu, a, v)  _mw32(_mem, (a), (v))
+#define mem_w64(cpu, a, v)  _mw64(_mem, (a), (v))
+#define mem_wf32(cpu, a, v) _mwf32(_mem, (a), (v))
+#define mem_wf64(cpu, a, v) _mwf64(_mem, (a), (v))
+#define push32(cpu, v)      _push32((cpu), _mem, (v))
+#define pop32(cpu)          _pop32((cpu), _mem)
+#define push16(cpu, v)      _push16((cpu), _mem, (v))
+#define pop16(cpu)          _pop16((cpu), _mem)
+#endif
 
 #endif /* RECOMP_CPU_H */
