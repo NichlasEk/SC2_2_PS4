@@ -850,18 +850,6 @@ static RecompCpu *profile_cpu;
 static uint64_t profile_pair;
 extern uint32_t sc2_frames_presentees(void);
 
-void recomp_call(RecompCpu *cpu, uint32_t addr)
-{
-    if (__builtin_expect(__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) == cpu, 0)) {
-        uint64_t parent = __atomic_load_n(&profile_pair, __ATOMIC_RELAXED);
-        __atomic_store_n(&profile_pair, (parent << 32) | addr, __ATOMIC_RELAXED);
-        dispatch_call(cpu, addr);
-        __atomic_store_n(&profile_pair, parent, __ATOMIC_RELAXED);
-        return;
-    }
-    dispatch_call(cpu, addr);
-}
-
 typedef struct {
     uint32_t addr, hits;
 } GuestSamples;
@@ -869,7 +857,13 @@ typedef struct {
 /* Only the presenting guest writes these ranges. Publish completed pairs so
  * samples from a start followed by a different COM caller cannot leak in. */
 enum { GAP_RANGE_CAP = 4096 };
-static struct { uint64_t start, end; } gap_ranges[GAP_RANGE_CAP];
+typedef struct {
+    uint64_t wall, cpu, requested_ms;
+    unsigned calls, clocked;
+} GapCost;
+enum { GAP_FMOD, GAP_SLEEP, GAP_COST_COUNT };
+static struct { uint64_t start, end; GapCost cost[GAP_COST_COUNT]; } gap_ranges[GAP_RANGE_CAP];
+static GapCost pending_cost[GAP_COST_COUNT];
 static unsigned gap_count, gap_depth;
 static uint64_t gap_start;
 
@@ -882,6 +876,7 @@ int sc2_gap_com_enter(RecompCpu *cpu, uint32_t ret)
             if (n < GAP_RANGE_CAP) {
                 gap_ranges[n].start = gap_start;
                 gap_ranges[n].end = sceKernelGetProcessTime();
+                memcpy(gap_ranges[n].cost, pending_cost, sizeof pending_cost);
                 __atomic_store_n(&gap_count, n + 1, __ATOMIC_RELEASE);
             }
         }
@@ -892,7 +887,63 @@ int sc2_gap_com_enter(RecompCpu *cpu, uint32_t ret)
 
 void sc2_gap_com_leave(uint32_t ret)
 {
-    if (--gap_depth == 0 && ret == 0x009ff1d0u) gap_start = sceKernelGetProcessTime();
+    if (--gap_depth == 0 && ret == 0x009ff1d0u) {
+        memset(pending_cost, 0, sizeof pending_cost);
+        gap_start = sceKernelGetProcessTime();
+    }
+}
+
+/* Read the presenting thread's own CPU clock, including guest callbacks. */
+static int64_t gap_cpu_us(void)
+{
+    static clockid_t clock;
+    static int ready;
+    struct timespec ts;
+    if (!ready) ready = scePthreadGetcpuclockid(scePthreadSelf(), &clock) ? -1 : 1;
+    if (ready < 0 || clock_gettime(clock, &ts)) return -1;
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+static void profile_import(RecompCpu *cpu, uint32_t addr)
+{
+    const char *name = recomp_import_name((addr - RECOMP_IAT_TRAMPOLINE_BASE) >> 2);
+    unsigned kind;
+    if (!strcmp(name, "Sleep")) kind = GAP_SLEEP;
+    else if (!strcmp(name, "?update@System@FMOD@@QAG?AW4FMOD_RESULT@@H@Z")) kind = GAP_FMOD;
+    else { dispatch_call(cpu, addr); return; }
+
+    uint64_t window = gap_start;
+    uint32_t requested = kind == GAP_SLEEP ? mem_r32(cpu, cpu->esp + 4) : 0;
+    int64_t cpu_start = gap_cpu_us();
+    uint64_t start = sceKernelGetProcessTime();
+    dispatch_call(cpu, addr);
+    uint64_t wall = sceKernelGetProcessTime() - start;
+    int64_t cpu_end = gap_cpu_us();
+    if (gap_start == window) {
+        GapCost *cost = &pending_cost[kind];
+        ++cost->calls;
+        cost->requested_ms += requested;
+        cost->wall += wall;
+        if (cpu_start >= 0 && cpu_end >= cpu_start) {
+            cost->cpu += cpu_end - cpu_start;
+            ++cost->clocked;
+        }
+    }
+}
+
+void recomp_call(RecompCpu *cpu, uint32_t addr)
+{
+    if (__builtin_expect(__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) == cpu, 0)) {
+        uint64_t parent = __atomic_load_n(&profile_pair, __ATOMIC_RELAXED);
+        __atomic_store_n(&profile_pair, (parent << 32) | addr, __ATOMIC_RELAXED);
+        if (gap_start && addr >= RECOMP_IAT_TRAMPOLINE_BASE && addr < RECOMP_COM_TRAMPOLINE_BASE)
+            profile_import(cpu, addr);
+        else
+            dispatch_call(cpu, addr);
+        __atomic_store_n(&profile_pair, parent, __ATOMIC_RELAXED);
+        return;
+    }
+    dispatch_call(cpu, addr);
 }
 
 static int sample_address_order(const void *a, const void *b)
@@ -928,6 +979,22 @@ static void report_gap_samples(uint32_t *addresses, const uint64_t *times,
     snprintf(line, sizeof line, "[gap-profile] windows=%u capacity=%u samples=%u total=%u",
              ranges, GAP_RANGE_CAP, matched, samples);
     ps4_trace(line);
+    for (unsigned k = 0; k < GAP_COST_COUNT; ++k) {
+        GapCost total = {0};
+        for (unsigned i = 0; i < ranges; ++i) {
+            const GapCost *cost = &gap_ranges[i].cost[k];
+            total.calls += cost->calls;
+            total.clocked += cost->clocked;
+            total.wall += cost->wall;
+            total.cpu += cost->cpu;
+            total.requested_ms += cost->requested_ms;
+        }
+        snprintf(line, sizeof line, "[gap-cost] name=%s windows=%u calls=%u wall_us=%llu cpu_us=%llu clocked=%u requested_ms=%llu",
+                 k == GAP_FMOD ? "FMOD.update" : "Sleep", ranges, total.calls,
+                 (unsigned long long)total.wall, (unsigned long long)total.cpu,
+                 total.clocked, (unsigned long long)total.requested_ms);
+        ps4_trace(line);
+    }
     for (unsigned i = 0; i < used && i < 16; ++i) {
         uint32_t addr = groups[i].addr;
         const char *name = addr >= RECOMP_IAT_TRAMPOLINE_BASE && addr < RECOMP_COM_TRAMPOLINE_BASE
