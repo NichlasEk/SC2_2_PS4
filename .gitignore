@@ -1,0 +1,32 @@
+# Copyrighted game data & extracted files (never commit!)
+data/
+extracted/
+*.iso
+*.ISO
+*.mpq
+*.MPQ
+*.mpqe
+*.MPQE
+*.exe
+*.EXE
+*.dll
+*.DLL
+*.bin
+*.pkg
+*.PKG
+*.elf
+*.oelf
+
+# Generated recompiled C99 code & build artifacts
+generated/
+build/
+build-ps4/
+__pycache__/
+*.pyc
+*.o
+*.a
+recomp.log
+
+# Local captures and package artwork
+/frames/
+/assets/*.png

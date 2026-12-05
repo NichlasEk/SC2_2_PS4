@@ -1,0 +1,113 @@
+--- vk_ps4_pipeline.c
++++ vk_ps4_pipeline.c
+@@ -1101,6 +1101,19 @@
+     if (set->resource_table.allocated) sceGnmDirectMemoryRelease(&set->resource_table);
+     vk_ps4_free(alloc, set);
+ }
++/* A reset ends the lifetime of the sets. Retain their backing allocations
++ * in this pool until the next allocation or pool destruction. Never inspect
++ * the old layout handle here: the application may have destroyed it. */
++static bool reusable_set(const VkPs4DescriptorSet *set, const VkPs4DescriptorSetLayout *layout) {
++    if (set->binding_count != layout->binding_count) return false;
++    for (uint32_t i = 0; i < set->binding_count; ++i) {
++        if (set->bindings[i].binding_number != layout->bindings[i].binding ||
++            set->bindings[i].type != layout->bindings[i].descriptorType)
++            return false;
++    }
++    return true;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vk_ps4_ResetDescriptorPool(VkDevice device, VkDescriptorPool descriptorPool, VkDescriptorPoolResetFlags flags) {
+     (void)device; (void)flags;
+@@ -1109,7 +1122,10 @@
+     while (pool->live_sets) {
+         VkPs4DescriptorSet *set = pool->live_sets;
+         pool->live_sets = set->next;
+-        release_set(set);
++        if (pool->free_count < VK_PS4_MAX_POOLED_SETS)
++            pool->free_list[pool->free_count++] = set;
++        else
++            release_set(set);
+     }
+     pool->sets_allocated = 0;
+     return VK_SUCCESS;
+@@ -1118,7 +1134,9 @@
+ vk_ps4_DestroyDescriptorPool(VkDevice device, VkDescriptorPool descriptorPool, const VkAllocationCallbacks *pAllocator) {
+     if (!device || !descriptorPool) return;
+     VkPs4Device *dev = (VkPs4Device *)device;
++    VkPs4DescriptorPool *pool = (VkPs4DescriptorPool *)descriptorPool;
+     vk_ps4_ResetDescriptorPool(device, descriptorPool, 0);
++    while (pool->free_count) release_set(pool->free_list[--pool->free_count]);
+     vk_ps4_free(pAllocator ? pAllocator : &dev->allocator, (void *)descriptorPool);
+ }
+ VKAPI_ATTR VkResult VKAPI_CALL
+@@ -1148,30 +1166,45 @@
+         return VK_ERROR_OUT_OF_POOL_MEMORY;
+     VkResult result = VK_ERROR_OUT_OF_HOST_MEMORY;
+     for (uint32_t i = 0; i < info->descriptorSetCount; ++i) {
+-        VkPs4DescriptorSet *set = vk_ps4_alloc_zero(&dev->allocator, sizeof(*set), 16);
+-        if (!set) goto fail;
+-        set->type = VK_PS4_OBJ_DESCRIPTOR_SET; set->device = dev; set->pool = pool;
+-        set->layout = (VkPs4DescriptorSetLayout *)info->pSetLayouts[i];
+-        set->binding_count = set->layout->binding_count;
+-        if (sceGnmDirectMemoryAllocate(&set->resource_table, 1280, 65536,
+-                GNM_DIRECT_MEMORY_TYPE_WC_GARLIC, GNM_PROT_CPU_GPU_RW) != GNM_ERROR_OK) {
+-            release_set(set); result = VK_ERROR_OUT_OF_DEVICE_MEMORY; goto fail;
+-        }
++        VkPs4DescriptorSetLayout *layout = (VkPs4DescriptorSetLayout *)info->pSetLayouts[i];
++        VkPs4DescriptorSet *set = pool->free_count ? pool->free_list[--pool->free_count] : NULL;
++        if (set && !reusable_set(set, layout)) {
++            release_set(set);
++            set = NULL;
++        }
++        if (set) {
++            for (uint32_t b = 0; b < set->binding_count; ++b) {
++                VkPs4DescriptorBinding *dst = &set->bindings[b];
++                if (dst->buffers) memset(dst->buffers, 0, sizeof(*dst->buffers));
++                if (dst->textures) memset(dst->textures, 0, sizeof(*dst->textures));
++                if (dst->samplers) memset(dst->samplers, 0, sizeof(*dst->samplers));
++            }
++        } else {
++            set = vk_ps4_alloc_zero(&dev->allocator, sizeof(*set), 16);
++            if (!set) goto fail;
++            set->type = VK_PS4_OBJ_DESCRIPTOR_SET; set->device = dev; set->pool = pool;
++            set->binding_count = layout->binding_count;
++            if (sceGnmDirectMemoryAllocate(&set->resource_table, 1280, 65536,
++                    GNM_DIRECT_MEMORY_TYPE_WC_GARLIC, GNM_PROT_CPU_GPU_RW) != GNM_ERROR_OK) {
++                release_set(set); result = VK_ERROR_OUT_OF_DEVICE_MEMORY; goto fail;
++            }
++            for (uint32_t b = 0; b < set->binding_count; ++b) {
++                VkPs4DescriptorBinding *dst = &set->bindings[b];
++                dst->binding_number = layout->bindings[b].binding;
++                dst->type = layout->bindings[b].descriptorType; dst->count = 1;
++                if (dst->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
++                    dst->buffers = vk_ps4_alloc_zero(&dev->allocator, sizeof(GnmBuffer), 16);
++                    if (!dst->buffers) { release_set(set); goto fail; }
++                } else {
++                    dst->textures = vk_ps4_alloc_zero(&dev->allocator, sizeof(GnmTexture), 16);
++                    dst->samplers = vk_ps4_alloc_zero(&dev->allocator, sizeof(GnmSampler), 16);
++                    if (!dst->textures || !dst->samplers) { release_set(set); goto fail; }
++                }
++                dst->resources_allocated = true;
++            }
++        }
++        set->layout = layout;
+         memset(set->resource_table.mapped, 0, 1280);
+-        for (uint32_t b = 0; b < set->binding_count; ++b) {
+-            VkPs4DescriptorBinding *dst = &set->bindings[b];
+-            dst->binding_number = set->layout->bindings[b].binding;
+-            dst->type = set->layout->bindings[b].descriptorType; dst->count = 1;
+-            if (dst->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
+-                dst->buffers = vk_ps4_alloc_zero(&dev->allocator, sizeof(GnmBuffer), 16);
+-                if (!dst->buffers) { release_set(set); goto fail; }
+-            } else {
+-                dst->textures = vk_ps4_alloc_zero(&dev->allocator, sizeof(GnmTexture), 16);
+-                dst->samplers = vk_ps4_alloc_zero(&dev->allocator, sizeof(GnmSampler), 16);
+-                if (!dst->textures || !dst->samplers) { release_set(set); goto fail; }
+-            }
+-            dst->resources_allocated = true;
+-        }
+         set->next = pool->live_sets; pool->live_sets = set; ++pool->sets_allocated;
+         out[i] = (VkDescriptorSet)set;
+     }

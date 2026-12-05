@@ -1,0 +1,21 @@
+#pragma once
+
+#include "recomp_cpu.h"
+
+/* Sample the active dispatch on the presenting context once per launch. */
+void sc2_ps4_profile_guest(RecompCpu *cpu);
+
+#ifdef __PS4__
+#include <orbis/libkernel.h>
+
+typedef struct Sc2WorkerClock {
+    clockid_t clock;
+    uint32_t tid, entry, frame;
+    uint64_t wall_us, cpu_us;
+    int valid;
+} Sc2WorkerClock;
+
+void sc2_worker_checkpoint(void);
+void sc2_worker_enter(Sc2WorkerClock *worker, uint32_t tid, uint32_t entry);
+void sc2_worker_leave(Sc2WorkerClock *worker);
+#endif
