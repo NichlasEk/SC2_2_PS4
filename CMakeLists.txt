@@ -19,6 +19,11 @@ target_include_directories(sc2_lifted PRIVATE
 if(CMAKE_CROSSCOMPILING)
     # Keep -O1 on lifted x86 chunks (prevents -O2 UB crashes at [INST]); mem_r*/mem_w* are now non-volatile for speed!
     target_compile_options(sc2_lifted PRIVATE -O1 -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
+    option(SC2_VECTORIZE_CHUNK11 "Vectorize guest arithmetic in the chunk containing 009c3c10" OFF)
+    if(SC2_VECTORIZE_CHUNK11)
+        set_property(SOURCE generated/chunk_11.c APPEND PROPERTY COMPILE_OPTIONS
+            -funroll-loops -fvectorize -fslp-vectorize -ffp-contract=off)
+    endif()
 else()
     # Keep -O1 on lifted x86 chunks (prevents spinloop hoisting); runtime/d3d9/audio stay at -O3
     target_compile_options(sc2_lifted PRIVATE -O1 -march=native -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
