@@ -16,7 +16,8 @@ extern const sc2_audio_impl_t sc2_audio_impl[];         /* méthodes réelles (s
 extern const unsigned sc2_audio_nb_impl;
 
 #ifdef SC2_AUDIO_THREAD
-void sc2_audio_enter(const char *method, CPU *c);
+/* A handled query returns 1 without admission. Other calls must leave. */
+int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *result);
 void sc2_audio_leave(void);
 int sc2_audio_has_effect(void);
 void sc2_audio_sample(uint32_t frame, int begin);

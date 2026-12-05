@@ -111,10 +111,11 @@ static uint32_t appel(int k, CPU *c, const uint32_t *a)
             o += (size_t)snprintf(args + o, sizeof args - o, "%s0x%X", j ? ", " : "", a[j]);
         sc2_trace("[AUDIO] FMOD::%s(%s)  ← 0x%08X%s", SC2_FMOD[k].court, args, rd32(c->esp), n == 2 ? "  (suivants comptés)" : "");
     }
+    uint32_t result;
 #ifdef SC2_AUDIO_THREAD
-    sc2_audio_enter(SC2_FMOD[k].court, c);
+    if (sc2_audio_enter(SC2_FMOD[k].court, c, a, &result)) return result;
 #endif
-    uint32_t result = g_impl[k] ? g_impl[k](c, a) : generique(k, c, a);
+    result = g_impl[k] ? g_impl[k](c, a) : generique(k, c, a);
 #ifdef SC2_AUDIO_THREAD
     sc2_audio_leave();
 #endif

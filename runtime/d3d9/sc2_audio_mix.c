@@ -458,6 +458,9 @@ static void canal_3d(CPU *c, canal_t *ch, float *gain, float *pan)
     *pan = (1.f - nv) * *pan + nv * x;
     ch->pan3d = *pan; X.n3d_blocs++;
 }
+#ifdef SC2_AUDIO_THREAD
+static void publish_mixed_channels(unsigned count);
+#endif
 static void mixer(CPU *c, uint32_t n)
 {
     static float acc[2 * 11025]; static int16_t out[2 * 11025];
@@ -467,6 +470,10 @@ static void mixer(CPU *c, uint32_t n)
     for (int k = 0; k < MAX_CANAUX; k++) {
         canal_t *ch = &X.c[k];
         if (!ch->vivant || !ch->joue || ch->pause) continue;
+#ifdef SC2_AUDIO_THREAD
+        /* Earlier slots have their final playing state, including skipped slots. */
+        if (!c && k) publish_mixed_channels((unsigned)k);
+#endif
         float g = ch->muet ? 0.f : ch->vol;
         if (ch->groupe >= 0 && ch->groupe < X.ng) g *= X.g[ch->groupe].muet ? 0.f : X.g[ch->groupe].vol;
         float pan = ch->pan;
@@ -527,6 +534,9 @@ static void mixer(CPU *c, uint32_t n)
         PISTE_SEG(i);
 #undef PISTE_SEG
     }
+#ifdef SC2_AUDIO_THREAD
+    if (!c) publish_mixed_channels(MAX_CANAUX);
+#endif
     if (c) { pthread_mutex_unlock(&X.mu); sc2_dsp_effets(c, acc, n); pthread_mutex_lock(&X.mu); }   /* passe 7w6 : effets addDSP */
     for (uint32_t i = 0; i < 2 * n; i++) {
         float v = acc[i];
