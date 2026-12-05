@@ -16,7 +16,7 @@ extern const sc2_audio_impl_t sc2_audio_impl[];         /* méthodes réelles (s
 extern const unsigned sc2_audio_nb_impl;
 
 #ifdef SC2_AUDIO_THREAD
-void sc2_audio_enter(void);
+void sc2_audio_enter(const char *method, CPU *c);
 void sc2_audio_leave(void);
 int sc2_audio_has_effect(void);
 void sc2_audio_sample(uint32_t frame, int begin);

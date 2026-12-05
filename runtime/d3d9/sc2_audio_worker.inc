@@ -23,13 +23,38 @@ static struct {
 } audio = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 static uint64_t update_wait;
 
-void sc2_audio_enter(void)
+/* All fields are protected by audio.mu. Attribute waits at completion, as
+ * for gate_wait. Import names point into the static FMOD table. */
+typedef struct {
+    const char *method;
+    uint32_t caller;
+    unsigned waits;
+    uint64_t longest_us, queued_before_us;
+    int on_presenter;
+} GateSample;
+static GateSample gate_sample;
+static int sampling_gate;
+static pthread_t gate_presenter;
+
+void sc2_audio_enter(const char *method, CPU *c)
 {
     pthread_mutex_lock(&audio.mu);
     if (audio.frames) {
         uint64_t start = audio_now();
+        uint64_t queued = audio.queued_at;
         while (audio.frames) pthread_cond_wait(&audio.cv, &audio.mu);
-        audio.gate_wait += audio_now() - start;
+        uint64_t waited = audio_now() - start;
+        audio.gate_wait += waited;
+        if (sampling_gate) {
+            ++gate_sample.waits;
+            if (!gate_sample.method || waited > gate_sample.longest_us) {
+                gate_sample.method = method;
+                gate_sample.caller = rd32(c->esp);
+                gate_sample.longest_us = waited;
+                gate_sample.queued_before_us = start - queued;
+                gate_sample.on_presenter = pthread_equal(pthread_self(), gate_presenter) != 0;
+            }
+        }
     }
     ++audio.calls;
     pthread_mutex_unlock(&audio.mu);
@@ -145,6 +170,12 @@ void sc2_audio_sample(uint32_t frame, int begin)
     Sample s = { audio.cpu, idle, __atomic_load_n(&update_wait, __ATOMIC_RELAXED),
                  audio.gate_wait, audio.wake, audio.jobs, audio.sync,
                  audio.clock_ok && !audio.running };
+    GateSample gate = gate_sample;
+    sampling_gate = begin;
+    if (begin) {
+        gate_sample = (GateSample){0};
+        gate_presenter = pthread_self();
+    }
     pthread_mutex_unlock(&audio.mu);
     if (begin) { first = s; return; }
     /* A job straddling a sample boundary has no exact interval CPU delta. */
@@ -153,4 +184,8 @@ void sc2_audio_sample(uint32_t frame, int begin)
             first.valid && s.valid ? (long long)(s.cpu-first.cpu) : -1LL,
             (unsigned long long)(s.wait-first.wait), (unsigned long long)(s.gate-first.gate),
             (unsigned long long)(s.idle-first.idle), (unsigned long long)(s.wake-first.wake));
+    if (gate.waits)
+        sc2_log("[audio-gate] #%u waits=%u longest_us=%llu method=%s guest_ret=%08x presenter=%d queued_before_us=%llu",
+                frame, gate.waits, (unsigned long long)gate.longest_us, gate.method, gate.caller,
+                gate.on_presenter, (unsigned long long)gate.queued_before_us);
 }
