@@ -22,6 +22,12 @@ int sc2_gap_com_enter(RecompCpu *cpu, uint32_t ret);
 #define SC2_GAP_END_RET   0x009fd605u
 void sc2_gap_com_leave(RecompCpu *cpu, uint32_t ret);
 
+typedef struct {
+    uint64_t import_start, before_gate, lock_us, condition_us;
+    unsigned entries;
+} Sc2QueryTiming;
+extern __thread Sc2QueryTiming *sc2_query_timing;
+
 void sc2_worker_checkpoint(void);
 void sc2_worker_enter(Sc2WorkerClock *worker, uint32_t tid, uint32_t entry);
 void sc2_worker_leave(Sc2WorkerClock *worker);

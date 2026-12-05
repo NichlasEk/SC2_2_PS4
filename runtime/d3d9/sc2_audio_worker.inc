@@ -2,7 +2,7 @@
  * never shares a CPU context with the worker. Audio imports admit one mix
  * job only when the submitting update is the sole active FMOD call. */
 #ifdef __PS4__
-#include <orbis/libkernel.h>
+#include "ps4_guest_profile.h"
 #endif
 
 static uint64_t audio_now(void)
@@ -47,7 +47,18 @@ static void publish_mixed_channels(unsigned count)
 
 int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *result)
 {
+#ifdef __PS4__
+    Sc2QueryTiming *timing = sc2_query_timing;
+    uint64_t before_lock = timing ? sceKernelGetProcessTime() : 0;
+#endif
     pthread_mutex_lock(&audio.mu);
+#ifdef __PS4__
+    if (timing) {
+        ++timing->entries;
+        timing->before_gate += before_lock - timing->import_start;
+        timing->lock_us += sceKernelGetProcessTime() - before_lock;
+    }
+#endif
     /* The worker reads sound lifetime but never changes it. Other FMOD
      * imports that create or release sounds still wait for the full job. */
     if (audio.running && !strcmp(method, "Sound::getOpenState")) {
@@ -75,8 +86,14 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
         int blocked = audio.mixed_channels <= slot;
         if (blocked) {
             if (slot < MAX_CANAUX) ++audio.query_waiters;
+#ifdef __PS4__
+            uint64_t before_wait = timing ? sceKernelGetProcessTime() : 0;
+#endif
             while (audio.frames && audio.mixed_channels <= slot)
                 pthread_cond_wait(&audio.cv, &audio.mu);
+#ifdef __PS4__
+            if (timing) timing->condition_us += sceKernelGetProcessTime() - before_wait;
+#endif
             if (slot < MAX_CANAUX) --audio.query_waiters;
         }
         uint64_t waited = audio_now() - start;

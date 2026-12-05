@@ -883,9 +883,11 @@ typedef struct {
 /* Only the presenting guest writes these ranges. Publish completed pairs so
  * samples from a start followed by a different COM caller cannot leak in. */
 enum { GAP_RANGE_CAP = 4096 };
+__thread Sc2QueryTiming *sc2_query_timing;
 typedef struct {
     uint64_t wall, cpu, requested_ms;
     unsigned calls, clocked;
+    Sc2QueryTiming query;
 } GapCost;
 enum { GAP_FMOD, GAP_SLEEP, GAP_IS_PLAYING, GAP_COST_COUNT };
 static struct { uint64_t start, end; int64_t cpu_us; GapCost cost[GAP_COST_COUNT]; } gap_ranges[GAP_RANGE_CAP];
@@ -949,13 +951,21 @@ static void profile_import(RecompCpu *cpu, uint32_t addr)
     uint32_t requested = kind == GAP_SLEEP ? mem_r32(cpu, cpu->esp + 4) : 0;
     int64_t cpu_start = gap_cpu_us();
     uint64_t start = sceKernelGetProcessTime();
+    Sc2QueryTiming query = { .import_start = start };
+    Sc2QueryTiming *previous = sc2_query_timing;
+    sc2_query_timing = kind == GAP_IS_PLAYING ? &query : NULL;
     dispatch_call(cpu, addr);
+    sc2_query_timing = previous;
     uint64_t wall = sceKernelGetProcessTime() - start;
     int64_t cpu_end = gap_cpu_us();
     if (gap_start == window) {
         GapCost *cost = &pending_cost[kind];
         ++cost->calls;
         cost->requested_ms += requested;
+        cost->query.entries += query.entries;
+        cost->query.before_gate += query.before_gate;
+        cost->query.lock_us += query.lock_us;
+        cost->query.condition_us += query.condition_us;
         cost->wall += wall;
         if (cpu_start >= 0 && cpu_end >= cpu_start) {
             cost->cpu += cpu_end - cpu_start;
@@ -1043,12 +1053,22 @@ static void report_gap_samples(uint32_t *addresses, const uint64_t *times,
             total.wall += cost->wall;
             total.cpu += cost->cpu;
             total.requested_ms += cost->requested_ms;
+            total.query.entries += cost->query.entries;
+            total.query.before_gate += cost->query.before_gate;
+            total.query.lock_us += cost->query.lock_us;
+            total.query.condition_us += cost->query.condition_us;
         }
         snprintf(line, sizeof line, "[gap-cost] name=%s windows=%u calls=%u wall_us=%llu cpu_us=%llu clocked=%u requested_ms=%llu",
                  cost_names[k], ranges, total.calls,
                  (unsigned long long)total.wall, (unsigned long long)total.cpu,
                  total.clocked, (unsigned long long)total.requested_ms);
         ps4_trace(line);
+        if (k == GAP_IS_PLAYING) {
+            snprintf(line, sizeof line, "[gap-query] calls=%u gate_entries=%u before_gate_us=%llu lock_us=%llu condition_us=%llu",
+                     total.calls, total.query.entries, (unsigned long long)total.query.before_gate,
+                     (unsigned long long)total.query.lock_us, (unsigned long long)total.query.condition_us);
+            ps4_trace(line);
+        }
     }
     for (unsigned i = 0; i < used && i < 16; ++i) {
         uint32_t addr = groups[i].addr;
