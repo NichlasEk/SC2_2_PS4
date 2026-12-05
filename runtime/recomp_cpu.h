@@ -115,7 +115,49 @@ static inline void w16(uint32_t *r, uint16_t v)   { *r = (*r & 0xFFFF0000u) | (u
 /* --------------------------------------------------------------------------
  * Flat memory access helpers (little-endian, unaligned-safe via memcpy)
  * -------------------------------------------------------------------------- */
-#if defined(__PS4__) && !defined(SC2_PS4_NONVOLATILE_MEM)
+#if defined(__PS4__) && defined(SC2_PS4_NONVOLATILE_MEM)
+/* Global arena base is not derived from RecompCpu *restrict cpu, so Clang can
+ * keep cpu->eax..edi/esp/ebp in registers across guest memory stores. Loop
+ * headers emit a compiler memory barrier to prevent cross-thread spinloop hoisting. */
+extern uint8_t *g_recomp_mem;
+static inline uint8_t mem_r8(const RecompCpu *cpu, uint32_t addr) {
+    (void)cpu; return g_recomp_mem[addr];
+}
+static inline uint16_t mem_r16(const RecompCpu *cpu, uint32_t addr) {
+    (void)cpu; uint16_t v; memcpy(&v, g_recomp_mem + addr, 2); return v;
+}
+static inline uint32_t mem_r32(const RecompCpu *cpu, uint32_t addr) {
+    (void)cpu; uint32_t v; memcpy(&v, g_recomp_mem + addr, 4); return v;
+}
+static inline uint64_t mem_r64(const RecompCpu *cpu, uint32_t addr) {
+    (void)cpu; uint64_t v; memcpy(&v, g_recomp_mem + addr, 8); return v;
+}
+static inline float mem_rf32(const RecompCpu *cpu, uint32_t addr) {
+    (void)cpu; float v; memcpy(&v, g_recomp_mem + addr, 4); return v;
+}
+static inline double mem_rf64(const RecompCpu *cpu, uint32_t addr) {
+    (void)cpu; double v; memcpy(&v, g_recomp_mem + addr, 8); return v;
+}
+
+static inline void mem_w8(RecompCpu *cpu, uint32_t addr, uint8_t v) {
+    (void)cpu; g_recomp_mem[addr] = v;
+}
+static inline void mem_w16(RecompCpu *cpu, uint32_t addr, uint16_t v) {
+    (void)cpu; memcpy(g_recomp_mem + addr, &v, 2);
+}
+static inline void mem_w32(RecompCpu *cpu, uint32_t addr, uint32_t v) {
+    (void)cpu; memcpy(g_recomp_mem + addr, &v, 4);
+}
+static inline void mem_w64(RecompCpu *cpu, uint32_t addr, uint64_t v) {
+    (void)cpu; memcpy(g_recomp_mem + addr, &v, 8);
+}
+static inline void mem_wf32(RecompCpu *cpu, uint32_t addr, float v) {
+    (void)cpu; memcpy(g_recomp_mem + addr, &v, 4);
+}
+static inline void mem_wf64(RecompCpu *cpu, uint32_t addr, double v) {
+    (void)cpu; memcpy(g_recomp_mem + addr, &v, 8);
+}
+#elif defined(__PS4__)
 /* x86-64 Jaguar supports unaligned loads/stores natively; volatile prevents cross-thread hoisting/UB */
 static inline uint8_t mem_r8(const RecompCpu *cpu, uint32_t addr) {
     return *(const volatile uint8_t *)(cpu->mem + addr);

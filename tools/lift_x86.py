@@ -1680,6 +1680,22 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         lines = [f"void fn_{faddr:08x}(RecompCpu *restrict cpu) {{"]
         ordered_pcs = sorted(local_ins.keys())
         flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets)
+        # Identify backward-branch targets (loop headers) to place a compiler
+        # memory barrier there, preventing cross-thread spinloop hoisting at -O2.
+        loop_headers = set()
+        for pc in ordered_pcs:
+            ins = local_ins[pc]
+            m = strip_mnem_prefix(ins.mnemonic)
+            ops = ins.operands
+            if m == "jmp" or (m.startswith("j") and m[1:] in CC_MAP) or m in ("jecxz", "loop", "loope", "loopz", "loopne", "loopnz"):
+                if ops and ops[0].type == cx86.X86_OP_IMM:
+                    t = ops[0].imm & 0xFFFFFFFF
+                    if t in local_labels and t <= pc:
+                        loop_headers.add(t)
+                elif m == "jmp" and pc in switch_targets:
+                    for t in switch_targets[pc]:
+                        if t in local_labels and t <= pc:
+                            loop_headers.add(t)
         if ordered_pcs and ordered_pcs[0] != faddr and faddr in local_labels:
             lines.append(f"    goto L_{faddr:08x};")
         i = 0
@@ -1689,6 +1705,8 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
             ins = local_ins[pc]
             if pc in local_labels:
                 lines.append(f"L_{pc:08x}:;")
+                if pc in loop_headers:
+                    lines.append('    __asm__ volatile("" ::: "memory");')
             # Try fusing contiguous (cmp|test) + jcc when flags are dead after jcc
             if i + 1 < n_pcs:
                 npc = ordered_pcs[i + 1]
