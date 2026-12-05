@@ -2829,15 +2829,16 @@ static uint64_t thread_us(void)
 static void sample_present(CPU *cpu, uint64_t entered, int sampled, uint32_t ret)
 {
     uint32_t frame = sc2_frames_presentees();
-    static uint64_t previous_draws;
-    static unsigned gameplay_frames;
-    if (frame >= 1250 && g_n_reels - previous_draws >= 900) {
-        if (gameplay_frames < 25 && ++gameplay_frames == 25)
-            sc2_ps4_profile_guest(cpu);
-    } else {
-        gameplay_frames = 0;
+    if (sampled && frame >= 1250) {
+        for (unsigned i = 0; i < 3; ++i) {
+            const GuestGap *g = &gaps.longest[i];
+            if (g->previous_ret == SC2_GAP_START_RET && g->next_ret == SC2_GAP_END_RET &&
+                g->calls >= SC2_BUSY_GAP_CALLS) {
+                sc2_ps4_profile_guest(cpu);
+                break;
+            }
+        }
     }
-    previous_draws = g_n_reels;
     if (sampled) {
         uint64_t thread_end = sample_thread_clock ? thread_us() : 0;
         uint64_t end = sceKernelGetProcessTime();
@@ -2978,7 +2979,7 @@ int sc2_com_call(CPU *c, uint32_t va)
     c->eax = r;
     c->esp += (k->thiscall ? 4u : 8u) + 4u * (uint32_t)m->argc;
 #ifdef __PS4__
-    if (gap_profile) sc2_gap_com_leave(ret);
+    if (gap_profile) sc2_gap_com_leave(c, ret);
 #endif
     return 1;
 }

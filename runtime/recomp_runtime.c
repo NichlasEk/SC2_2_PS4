@@ -865,13 +865,13 @@ enum { GAP_FMOD, GAP_SLEEP, GAP_COST_COUNT };
 static struct { uint64_t start, end; GapCost cost[GAP_COST_COUNT]; } gap_ranges[GAP_RANGE_CAP];
 static GapCost pending_cost[GAP_COST_COUNT];
 static unsigned gap_count, gap_depth;
-static uint64_t gap_start;
+static uint64_t gap_start, gap_start_calls;
 
 int sc2_gap_com_enter(RecompCpu *cpu, uint32_t ret)
 {
     if (__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) != cpu) return 0;
     if (gap_depth++ == 0 && gap_start) {
-        if (ret == 0x009fd605u) {
+        if (ret == SC2_GAP_END_RET && cpu->call_count - gap_start_calls >= SC2_BUSY_GAP_CALLS) {
             unsigned n = __atomic_load_n(&gap_count, __ATOMIC_RELAXED);
             if (n < GAP_RANGE_CAP) {
                 gap_ranges[n].start = gap_start;
@@ -885,9 +885,10 @@ int sc2_gap_com_enter(RecompCpu *cpu, uint32_t ret)
     return 1;
 }
 
-void sc2_gap_com_leave(uint32_t ret)
+void sc2_gap_com_leave(RecompCpu *cpu, uint32_t ret)
 {
-    if (--gap_depth == 0 && ret == 0x009ff1d0u) {
+    if (--gap_depth == 0 && ret == SC2_GAP_START_RET) {
+        gap_start_calls = cpu->call_count;
         memset(pending_cost, 0, sizeof pending_cost);
         gap_start = sceKernelGetProcessTime();
     }

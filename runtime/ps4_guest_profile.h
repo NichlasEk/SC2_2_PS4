@@ -16,7 +16,11 @@ typedef struct Sc2WorkerClock {
 } Sc2WorkerClock;
 
 int sc2_gap_com_enter(RecompCpu *cpu, uint32_t ret);
-void sc2_gap_com_leave(uint32_t ret);
+/* Short intervals measured about 15k calls, busy Mar Sara intervals about 105k. */
+#define SC2_BUSY_GAP_CALLS 80000u
+#define SC2_GAP_START_RET 0x009ff1d0u
+#define SC2_GAP_END_RET   0x009fd605u
+void sc2_gap_com_leave(RecompCpu *cpu, uint32_t ret);
 
 void sc2_worker_checkpoint(void);
 void sc2_worker_enter(Sc2WorkerClock *worker, uint32_t tid, uint32_t entry);
