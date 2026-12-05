@@ -866,6 +866,35 @@ typedef struct {
     uint32_t addr, hits;
 } GuestSamples;
 
+/* Only the presenting guest writes these ranges. Publish completed pairs so
+ * samples from a start followed by a different COM caller cannot leak in. */
+enum { GAP_RANGE_CAP = 4096 };
+static struct { uint64_t start, end; } gap_ranges[GAP_RANGE_CAP];
+static unsigned gap_count, gap_depth;
+static uint64_t gap_start;
+
+int sc2_gap_com_enter(RecompCpu *cpu, uint32_t ret)
+{
+    if (__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) != cpu) return 0;
+    if (gap_depth++ == 0 && gap_start) {
+        if (ret == 0x009fd605u) {
+            unsigned n = __atomic_load_n(&gap_count, __ATOMIC_RELAXED);
+            if (n < GAP_RANGE_CAP) {
+                gap_ranges[n].start = gap_start;
+                gap_ranges[n].end = sceKernelGetProcessTime();
+                __atomic_store_n(&gap_count, n + 1, __ATOMIC_RELEASE);
+            }
+        }
+        gap_start = 0;
+    }
+    return 1;
+}
+
+void sc2_gap_com_leave(uint32_t ret)
+{
+    if (--gap_depth == 0 && ret == 0x009ff1d0u) gap_start = sceKernelGetProcessTime();
+}
+
 static int sample_address_order(const void *a, const void *b)
 {
     uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
@@ -878,11 +907,42 @@ static int sample_hit_order(const void *a, const void *b)
     return (int)y->hits - (int)x->hits;
 }
 
+static void report_gap_samples(uint32_t *addresses, const uint64_t *times,
+                               unsigned samples, GuestSamples *groups)
+{
+    unsigned ranges = __atomic_load_n(&gap_count, __ATOMIC_ACQUIRE);
+    unsigned range = 0, matched = 0, used = 0;
+    for (unsigned i = 0; i < samples && range < ranges; ++i) {
+        while (range < ranges && times[i] >= gap_ranges[range].end) ++range;
+        if (range < ranges && times[i] >= gap_ranges[range].start)
+            addresses[matched++] = addresses[i];
+    }
+    qsort(addresses, matched, sizeof *addresses, sample_address_order);
+    for (unsigned i = 0; i < matched; ) {
+        unsigned first = i++;
+        while (i < matched && addresses[i] == addresses[first]) ++i;
+        groups[used++] = (GuestSamples){addresses[first], i - first};
+    }
+    qsort(groups, used, sizeof *groups, sample_hit_order);
+    char line[160];
+    snprintf(line, sizeof line, "[gap-profile] windows=%u capacity=%u samples=%u total=%u",
+             ranges, GAP_RANGE_CAP, matched, samples);
+    ps4_trace(line);
+    for (unsigned i = 0; i < used && i < 16; ++i) {
+        uint32_t addr = groups[i].addr;
+        const char *name = addr >= RECOMP_IAT_TRAMPOLINE_BASE && addr < RECOMP_COM_TRAMPOLINE_BASE
+            ? recomp_import_name((addr - RECOMP_IAT_TRAMPOLINE_BASE) >> 2) : "";
+        snprintf(line, sizeof line, "[gap-hot] addr=%08x hits=%u %.80s", addr, groups[i].hits, name);
+        ps4_trace(line);
+    }
+}
+
 static void *sample_guest_thread(void *arg)
 {
     enum { COUNT = 6144 };
     /* Single run per launch. Keep sample storage off the pthread stack. */
-    static uint32_t addresses[COUNT], callers[COUNT];
+    static uint32_t addresses[COUNT], callers[COUNT], gap_addresses[COUNT];
+    static uint64_t times[COUNT];
     static GuestSamples groups[COUNT];
     uint32_t first_frame = sc2_frames_presentees();
     uint32_t seed = 1;
@@ -891,8 +951,9 @@ static void *sample_guest_thread(void *arg)
     for (unsigned i = 0; i < COUNT; ++i) {
         seed = 1664525u * seed + 1013904223u;
         sceKernelUsleep(2000 + (seed >> 22));
+        times[i] = sceKernelGetProcessTime();
         uint64_t pair = __atomic_load_n(&profile_pair, __ATOMIC_RELAXED);
-        addresses[i] = (uint32_t)pair;
+        gap_addresses[i] = addresses[i] = (uint32_t)pair;
         callers[i] = addresses[i] && addresses[i] < RECOMP_COM_TRAMPOLINE_BASE ?
             (uint32_t)(pair >> 32) : 0;
     }
@@ -942,6 +1003,7 @@ static void *sample_guest_thread(void *arg)
                  groups[i].addr, groups[i].hits);
         ps4_trace(line);
     }
+    report_gap_samples(gap_addresses, times, COUNT, groups);
     return NULL;
 }
 

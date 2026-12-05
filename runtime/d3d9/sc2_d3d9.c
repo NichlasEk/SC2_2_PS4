@@ -2943,6 +2943,7 @@ int sc2_com_call(CPU *c, uint32_t va)
         sc2_trace("[D3D9] %s::%s(%s)  ← 0x%08X%s", k->iface, m->nom, args, ret, cnt == 3 ? "  (suivants comptés)" : "");
     }
 #ifdef __PS4__
+    int gap_profile = sc2_gap_com_enter(c, ret);
     int sampled = __atomic_load_n(&sample_cpu, __ATOMIC_ACQUIRE) == c;
     uint64_t entered = sampled ? sceKernelGetProcessTime() : 0;
     int gap_outer = sampled && gaps.last_end;
@@ -2976,6 +2977,9 @@ int sc2_com_call(CPU *c, uint32_t va)
 #endif
     c->eax = r;
     c->esp += (k->thiscall ? 4u : 8u) + 4u * (uint32_t)m->argc;
+#ifdef __PS4__
+    if (gap_profile) sc2_gap_com_leave(ret);
+#endif
     return 1;
 }
 

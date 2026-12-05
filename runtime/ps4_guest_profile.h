@@ -15,6 +15,9 @@ typedef struct Sc2WorkerClock {
     int valid;
 } Sc2WorkerClock;
 
+int sc2_gap_com_enter(RecompCpu *cpu, uint32_t ret);
+void sc2_gap_com_leave(uint32_t ret);
+
 void sc2_worker_checkpoint(void);
 void sc2_worker_enter(Sc2WorkerClock *worker, uint32_t tid, uint32_t entry);
 void sc2_worker_leave(Sc2WorkerClock *worker);
