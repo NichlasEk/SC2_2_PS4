@@ -323,7 +323,11 @@ typedef struct { uint64_t cle; int genre; uint32_t w, h, d, fmt, gen, niv; int c
 #define MAX_TAMPONS    4096                   /* banc mission : 1 024 atteint (17,9 Mio) */
 #define DALLE_TAILLE (8u << 20)               /* 21/10 : grandes dalles de sous-allocation des petits tampons */
 #define MAX_DALLES   48
+#ifdef __PS4__
+#define TAMPONS_PLAFOND (64u << 20)           /* PS4: cap static VB/IB cache to 64 MiB */
+#else
 #define TAMPONS_PLAFOND (256u << 20)          /* octets mis en cache au plus : au-delà, anneau */
+#endif
 typedef struct { uint32_t cle, gen, taille; VkBuffer buf; VkDeviceMemory mem; uint8_t *map;
                  uint32_t remplacements; int volatil; int dalle; uint32_t off;
                  } tam10;   /* passe 10r : garde de volatilité, voir tampon_puiser ; 21/10 : dalle ≥ 0 =
@@ -4464,14 +4468,17 @@ int d3dv_dessiner(const d3dv_dessin *d)
     int direct = reason == FETCH_DIRECT;
     if (direct) {
         ps4_d = *d;
-        /* Use per-draw snapshots until guest buffer lifetimes and cache
-         * invalidation have been validated independently on the console. */
+        /* Keep static VB/IB object IDs so tampon_puiser() caches immutable GPU buffers
+         * in slabs instead of re-copying them into the ring every draw. Constant streams
+         * (stride == 0) and rebased index slices still use the ring snapshot path. */
         for (uint32_t i = 0; i < ps4_d.nflux; ++i) {
-            ps4_d.flux[i].obj = 0;
-            if (!ps4_d.flux[i].stride) constant_fetch = 1;
+            if (!ps4_d.flux[i].stride) {
+                constant_fetch = 1;
+                ps4_d.flux[i].obj = 0;
+            }
         }
-        ps4_d.index_obj = 0;
         direct_first = 0u - (uint32_t)d->decalage_sommet;
+        if (direct_first) ps4_d.index_obj = 0;
         ps4_d.decalage_sommet = 0;
         d = &ps4_d;
     } else if (d->nattr > 0 && d->nombre > 0) {

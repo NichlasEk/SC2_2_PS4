@@ -17,8 +17,17 @@ target_include_directories(sc2_lifted PRIVATE
 )
 
 if(CMAKE_CROSSCOMPILING)
-    # Keep -O1 on lifted x86 chunks (prevents -O2 UB crashes at [INST]); mem_r*/mem_w* are now non-volatile for speed!
-    target_compile_options(sc2_lifted PRIVATE -O1 -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
+    option(SC2_LIFTED_O2 "Compile lifted x86 chunks with -O2 -fno-strict-aliasing" OFF)
+    option(SC2_PS4_NONVOLATILE_MEM "Use non-volatile memcpy guest memory accessors on PS4" OFF)
+    if(SC2_LIFTED_O2)
+        target_compile_options(sc2_lifted PRIVATE -O2 -fno-strict-aliasing -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
+    else()
+        # Keep -O1 on lifted x86 chunks by default.
+        target_compile_options(sc2_lifted PRIVATE -O1 -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
+    endif()
+    if(SC2_PS4_NONVOLATILE_MEM)
+        target_compile_definitions(sc2_lifted PRIVATE SC2_PS4_NONVOLATILE_MEM=1)
+    endif()
     option(SC2_VECTORIZE_CHUNK11 "Vectorize guest arithmetic in the chunk containing 009c3c10" OFF)
     if(SC2_VECTORIZE_CHUNK11)
         set_property(SOURCE generated/chunk_11.c APPEND PROPERTY COMPILE_OPTIONS

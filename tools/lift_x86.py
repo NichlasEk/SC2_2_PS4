@@ -337,7 +337,197 @@ def rmw_op(op, fn_builder, size_override=None) -> str:
 # ---------------------------------------------------------------------------
 # Instruction lifter
 # ---------------------------------------------------------------------------
-def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts):
+# Guest function addresses intercepted by runtime/recomp_runtime.c (must stay via recomp_call)
+HOOKED_TARGETS = frozenset({
+    0x010412d1,  # pre_c_init CLR check
+    0x00803040,  # Offline Battle.net bypass
+    0x00bc3130,  # Battle.net stub
+    0x00c7fa20,  # scene-node validation guard
+    0x00b171c0,  # Offline license check
+    0x009b9f20,  # dlmalloc mutex
+    0x009ba140,  # dlmalloc mutex
+    0x009ba3d0,  # dlmalloc mutex + free(0x1) guard
+    0x009ba8e0,  # dlmalloc mutex
+    0x009bab20,  # dlmalloc mutex
+})
+
+
+def branch_target_call(target: int, funcs) -> str:
+    if target in funcs and target not in HOOKED_TARGETS:
+        return f"fn_{target:08x}(cpu); return;"
+    return f"recomp_call(cpu, 0x{target:08x}u); return;"
+
+
+FULL_FLAG_WRITERS = frozenset({"add", "sub", "cmp", "and", "or", "xor", "test", "neg"})
+FLAG_READERS_EXACT = frozenset({
+    "adc", "sbb", "rcl", "rcr", "pushf", "pushfd", "lahf", "cmc",
+    "daa", "das", "aaa", "aas", "loope", "loopz", "loopne", "loopnz", "int", "into",
+})
+
+
+def strip_mnem_prefix(mnem: str) -> str:
+    if mnem.startswith("rep "):
+        return mnem[4:]
+    if mnem.startswith("repe "):
+        return mnem[5:]
+    if mnem.startswith("repne "):
+        return mnem[6:]
+    if mnem.startswith("lock "):
+        return mnem[5:]
+    return mnem
+
+
+def ins_reads_flags(ins) -> bool:
+    m = strip_mnem_prefix(ins.mnemonic)
+    if m in FLAG_READERS_EXACT:
+        return True
+    if m.startswith("j") and m[1:] in CC_MAP:
+        return True
+    if m.startswith("set") and m[3:] in CC_MAP:
+        return True
+    if m.startswith("cmov") and m[4:] in CC_MAP:
+        return True
+    if m.startswith("fcmov"):
+        return True
+    return False
+
+
+def ins_kills_flags(ins) -> bool:
+    m = strip_mnem_prefix(ins.mnemonic)
+    if m in FULL_FLAG_WRITERS:
+        return True
+    if m == "call":
+        ops = ins.operands
+        if ops and ops[0].type == cx86.X86_OP_IMM and (ops[0].imm & 0xFFFFFFFF) == ins.address + ins.size:
+            return False  # call $+5 PIC idiom does not call a callee
+        return True
+    return False
+
+
+def compute_flags_live_out(local_ins, ordered_pcs, switch_targets):
+    """Intra-function backward dataflow liveness for arithmetic EFLAGS.
+    Returns dict pc -> bool (True if flags may be read after pc)."""
+    succs = {}
+    exit_live = {}
+    reads = {}
+    kills = {}
+    for pc in ordered_pcs:
+        ins = local_ins[pc]
+        m = strip_mnem_prefix(ins.mnemonic)
+        ops = ins.operands
+        reads[pc] = ins_reads_flags(ins)
+        kills[pc] = ins_kills_flags(ins)
+        s = []
+        el = False
+        nxt = pc + ins.size
+        if m in ("ret", "retn", "retf", "iret", "ud2", "int3", "hlt"):
+            el = True
+        elif m == "jmp":
+            if ops and ops[0].type == cx86.X86_OP_IMM:
+                t = ops[0].imm & 0xFFFFFFFF
+                if t in local_ins:
+                    s.append(t)
+                else:
+                    el = True
+            elif pc in switch_targets:
+                for t in switch_targets[pc]:
+                    if t in local_ins:
+                        s.append(t)
+                    else:
+                        el = True
+                el = True  # conservative for default branch
+            else:
+                el = True
+        elif (m.startswith("j") and m[1:] in CC_MAP) or m in ("jecxz", "loop", "loope", "loopz", "loopne", "loopnz"):
+            if nxt in local_ins:
+                s.append(nxt)
+            else:
+                el = True
+            if ops and ops[0].type == cx86.X86_OP_IMM:
+                t = ops[0].imm & 0xFFFFFFFF
+                if t in local_ins:
+                    s.append(t)
+                else:
+                    el = True
+            else:
+                el = True
+        else:
+            if nxt in local_ins:
+                s.append(nxt)
+            else:
+                el = True
+        succs[pc] = s
+        exit_live[pc] = el
+
+    live_in = {pc: False for pc in ordered_pcs}
+    live_out = {pc: False for pc in ordered_pcs}
+    changed = True
+    while changed:
+        changed = False
+        for pc in reversed(ordered_pcs):
+            lo = exit_live[pc]
+            if not lo:
+                for sp in succs[pc]:
+                    if live_in[sp]:
+                        lo = True
+                        break
+            li = reads[pc] or (not kills[pc] and lo)
+            if lo != live_out[pc] or li != live_in[pc]:
+                live_out[pc] = lo
+                live_in[pc] = li
+                changed = True
+    return live_out
+
+
+def try_fuse_cmp_test_jcc(ins, next_ins, func_addrs, local_labels):
+    """Fuse (cmp|test) + jcc into a single C if (...) when flags are dead after jcc."""
+    if ins.mnemonic not in ("cmp", "test"):
+        return None
+    nm = next_ins.mnemonic
+    if not (nm.startswith("j") and nm[1:] in CC_MAP):
+        return None
+    cc = nm[1:]
+    ops = ins.operands
+    sz = ops[0].size
+    if sz not in (1, 2, 4):
+        return None
+    ty = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t"}[sz]
+    sty = {1: "int8_t", 2: "int16_t", 4: "int32_t"}[sz]
+    a = read_op(ops[0], sz)
+    b = read_op(ops[1], sz)
+    if ins.mnemonic == "cmp":
+        cond_map = {
+            "e": f"(({ty})({a}) == ({ty})({b}))", "z": f"(({ty})({a}) == ({ty})({b}))",
+            "ne": f"(({ty})({a}) != ({ty})({b}))", "nz": f"(({ty})({a}) != ({ty})({b}))",
+            "b": f"(({ty})({a}) < ({ty})({b}))", "c": f"(({ty})({a}) < ({ty})({b}))", "nae": f"(({ty})({a}) < ({ty})({b}))",
+            "ae": f"(({ty})({a}) >= ({ty})({b}))", "nb": f"(({ty})({a}) >= ({ty})({b}))", "nc": f"(({ty})({a}) >= ({ty})({b}))",
+            "be": f"(({ty})({a}) <= ({ty})({b}))", "na": f"(({ty})({a}) <= ({ty})({b}))",
+            "a": f"(({ty})({a}) > ({ty})({b}))", "nbe": f"(({ty})({a}) > ({ty})({b}))",
+            "l": f"(({sty})({a}) < ({sty})({b}))", "nge": f"(({sty})({a}) < ({sty})({b}))",
+            "ge": f"(({sty})({a}) >= ({sty})({b}))", "nl": f"(({sty})({a}) >= ({sty})({b}))",
+            "le": f"(({sty})({a}) <= ({sty})({b}))", "ng": f"(({sty})({a}) <= ({sty})({b}))",
+            "g": f"(({sty})({a}) > ({sty})({b}))", "nle": f"(({sty})({a}) > ({sty})({b}))",
+            "s": f"(({sty})(({ty})({a}) - ({ty})({b})) < 0)",
+            "ns": f"(({sty})(({ty})({a}) - ({ty})({b})) >= 0)",
+        }
+    else:  # test
+        cond_map = {
+            "e": f"(({ty})(({a}) & ({b})) == 0)", "z": f"(({ty})(({a}) & ({b})) == 0)",
+            "ne": f"(({ty})(({a}) & ({b})) != 0)", "nz": f"(({ty})(({a}) & ({b})) != 0)",
+            "s": f"(({sty})(({a}) & ({b})) < 0)", "l": f"(({sty})(({a}) & ({b})) < 0)", "nge": f"(({sty})(({a}) & ({b})) < 0)",
+            "ns": f"(({sty})(({a}) & ({b})) >= 0)", "ge": f"(({sty})(({a}) & ({b})) >= 0)", "nl": f"(({sty})(({a}) & ({b})) >= 0)",
+            "le": f"(({sty})(({a}) & ({b})) <= 0)", "ng": f"(({sty})(({a}) & ({b})) <= 0)",
+            "g": f"(({sty})(({a}) & ({b})) > 0)", "nle": f"(({sty})(({a}) & ({b})) > 0)",
+        }
+    cond = cond_map.get(cc)
+    if cond is None:
+        return None
+    t = next_ins.operands[0].imm & 0xFFFFFFFF
+    br = f"goto L_{t:08x};" if t in local_labels else branch_target_call(t, func_addrs)
+    return f"if {cond} {{ {br} }}"
+
+
+def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False):
     mnem = ins.mnemonic
     ops = ins.operands
     pc = ins.address
@@ -362,7 +552,7 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
     def branch_to(target: int) -> str:
         if target in local_labels:
             return f"goto L_{target:08x};"
-        return f"recomp_call(cpu, 0x{target:08x}u); return;"
+        return branch_target_call(target, func_addrs)
 
     # ---- NOP / INT3 / WAIT ----
     if mnem in ("nop", "fwait", "wait", "fnop"):
@@ -385,6 +575,8 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
             t = ops[0].imm & 0xFFFFFFFF
             if t == next_pc:
                 return f"push32(cpu, 0x{next_pc:08x}u);"
+            if t in func_addrs and t not in HOOKED_TARGETS:
+                return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu); if (cpu->halted) return;"
             return f"push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, 0x{t:08x}u); if (cpu->halted) return;"
         target_expr = read_op(ops[0], 4)
         return f"{{ uint32_t _t = {target_expr}; push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, _t); if (cpu->halted) return; }}"
@@ -514,23 +706,33 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         sz = ops[0].size
         is_add = mnem in ("add", "adc")
         use_c = mnem in ("adc", "sbb")
+        rhs = read_op(ops[1], sz)
+        if flags_dead and not use_c:
+            c_op = "+" if is_add else "-"
+            return rmw_op(ops[0], lambda lhs: f"(({lhs}) {c_op} ({rhs}))", sz)
         fn = ("op_add" if is_add else "op_sub") + str(sz * 8)
         c_arg = "((cpu->eflags & EFLAGS_CF) ? 1u : 0u)" if use_c else "0u"
-        rhs = read_op(ops[1], sz)
         return rmw_op(ops[0], lambda lhs: f"{fn}(cpu, {lhs}, {rhs}, {c_arg})", sz)
 
     if mnem == "cmp":
+        if flags_dead:
+            return "/* dead cmp */"
         sz = ops[0].size
         fn = f"op_sub{sz * 8}"
         return f"(void){fn}(cpu, {read_op(ops[0], sz)}, {read_op(ops[1], sz)}, 0u);"
 
     if mnem in ("inc", "dec"):
         sz = ops[0].size
+        if flags_dead:
+            c_op = "+" if mnem == "inc" else "-"
+            return rmw_op(ops[0], lambda lhs: f"(({lhs}) {c_op} 1u)", sz)
         fn = f"op_{mnem}{sz * 8}"
         return rmw_op(ops[0], lambda lhs: f"{fn}(cpu, {lhs})", sz)
 
     if mnem == "neg":
         sz = ops[0].size
+        if flags_dead:
+            return rmw_op(ops[0], lambda lhs: f"(0u - ({lhs}))", sz)
         fn = f"op_sub{sz * 8}"
         return rmw_op(ops[0], lambda lhs: f"{fn}(cpu, 0u, {lhs}, 0u)", sz)
 
@@ -545,10 +747,16 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         rhs = read_op(ops[1], sz)
         # Fast path for xor reg, reg
         if mnem == "xor" and ops[0].type == cx86.X86_OP_REG and ops[1].type == cx86.X86_OP_REG and ops[0].reg == ops[1].reg:
+            if flags_dead:
+                return write_op(ops[0], '0u', sz)
             return f"{write_op(ops[0], '0u', sz)} set_flags_logic{sz*8}(cpu, 0u);"
+        if flags_dead:
+            return rmw_op(ops[0], lambda lhs: f"(({lhs}) {c_op} ({rhs}))", sz)
         return f"{{ {ty} _r = ({ty})({read_op(ops[0], sz)} {c_op} {rhs}); {write_op(ops[0], '_r', sz)} set_flags_logic{sz*8}(cpu, _r); }}"
 
     if mnem == "test":
+        if flags_dead:
+            return "/* dead test */"
         sz = ops[0].size
         ty = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t"}[sz]
         return f"set_flags_logic{sz*8}(cpu, ({ty})({read_op(ops[0], sz)} & {read_op(ops[1], sz)}));"
@@ -558,6 +766,12 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         sz = ops[0].size
         opn = "shl" if mnem == "sal" else mnem
         cnt = read_op(ops[1], 1) if len(ops) > 1 else "1u"
+        if flags_dead and sz == 4 and opn in ("shl", "shr", "sar"):
+            if opn == "shl":
+                return rmw_op(ops[0], lambda lhs: f"((uint32_t)({lhs}) << ((uint8_t)({cnt}) & 31u))", 4)
+            if opn == "shr":
+                return rmw_op(ops[0], lambda lhs: f"((uint32_t)({lhs}) >> ((uint8_t)({cnt}) & 31u))", 4)
+            return rmw_op(ops[0], lambda lhs: f"((uint32_t)((int32_t)({lhs}) >> ((uint8_t)({cnt}) & 31u)))", 4)
         if opn in ("rol", "ror") and sz == 2:
             # 16-bit rotate fallback
             return f"{{ uint16_t _v = {read_op(ops[0], 2)}; uint8_t _c = (uint8_t)({cnt}) & 15u; if (_c) {{ _v = (uint16_t)({'(_v << _c) | (_v >> (16u - _c))' if opn=='rol' else '(_v >> _c) | (_v << (16u - _c))'}); }} {write_op(ops[0], '_v', 2)} }}"
@@ -575,6 +789,8 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
             sz = ops[0].size
             src = read_op(ops[0], sz)
             if sz == 4:
+                if flags_dead:
+                    return f"{{ int64_t _p = (int64_t)(int32_t)cpu->eax * (int64_t)(int32_t)({src}); cpu->eax = (uint32_t)_p; cpu->edx = (uint32_t)((uint64_t)_p >> 32); }}"
                 return f"{{ int64_t _p = (int64_t)(int32_t)cpu->eax * (int64_t)(int32_t)({src}); cpu->eax = (uint32_t)_p; cpu->edx = (uint32_t)((uint64_t)_p >> 32); int _ov = (_p != (int64_t)(int32_t)cpu->eax); cpu->eflags = (cpu->eflags & ~(EFLAGS_CF|EFLAGS_OF)) | (_ov ? (EFLAGS_CF|EFLAGS_OF) : 0u); }}"
             if sz == 2:
                 return f"{{ int32_t _p = (int32_t)(int16_t)r16(cpu->eax) * (int32_t)(int16_t)({src}); w16(&cpu->eax, (uint16_t)_p); w16(&cpu->edx, (uint16_t)((uint32_t)_p >> 16)); }}"
@@ -583,12 +799,16 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         elif len(ops) == 2:
             sz = ops[0].size
             if sz == 4:
+                if flags_dead:
+                    return write_op(ops[0], f"(uint32_t)((uint32_t)({read_op(ops[0], 4)}) * (uint32_t)({read_op(ops[1], 4)}))", 4)
                 return f"{{ int64_t _p = (int64_t)(int32_t)({read_op(ops[0], 4)}) * (int64_t)(int32_t)({read_op(ops[1], 4)}); uint32_t _r = (uint32_t)_p; {write_op(ops[0], '_r', 4)} int _ov = (_p != (int64_t)(int32_t)_r); cpu->eflags = (cpu->eflags & ~(EFLAGS_CF|EFLAGS_OF)) | (_ov ? (EFLAGS_CF|EFLAGS_OF) : 0u); }}"
             if sz == 2:
                 return f"{{ int32_t _p = (int32_t)(int16_t)({read_op(ops[0], 2)}) * (int32_t)(int16_t)({read_op(ops[1], 2)}); {write_op(ops[0], '(uint16_t)_p', 2)} }}"
         elif len(ops) == 3:
             sz = ops[0].size
             if sz == 4:
+                if flags_dead:
+                    return write_op(ops[0], f"(uint32_t)((uint32_t)({read_op(ops[1], 4)}) * (uint32_t)({read_op(ops[2], 4)}))", 4)
                 return f"{{ int64_t _p = (int64_t)(int32_t)({read_op(ops[1], 4)}) * (int64_t)(int32_t)({read_op(ops[2], 4)}); uint32_t _r = (uint32_t)_p; {write_op(ops[0], '_r', 4)} int _ov = (_p != (int64_t)(int32_t)_r); cpu->eflags = (cpu->eflags & ~(EFLAGS_CF|EFLAGS_OF)) | (_ov ? (EFLAGS_CF|EFLAGS_OF) : 0u); }}"
             if sz == 2:
                 return f"{{ int32_t _p = (int32_t)(int16_t)({read_op(ops[1], 2)}) * (int32_t)(int16_t)({read_op(ops[2], 2)}); {write_op(ops[0], '(uint16_t)_p', 2)} }}"
@@ -1457,16 +1677,38 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         local_labels &= set(local_ins.keys())
 
         # Emit C function
-        lines = [f"void fn_{faddr:08x}(RecompCpu *cpu) {{"]
+        lines = [f"void fn_{faddr:08x}(RecompCpu *restrict cpu) {{"]
         ordered_pcs = sorted(local_ins.keys())
+        flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets)
         if ordered_pcs and ordered_pcs[0] != faddr and faddr in local_labels:
             lines.append(f"    goto L_{faddr:08x};")
-        for i, pc in enumerate(ordered_pcs):
+        i = 0
+        n_pcs = len(ordered_pcs)
+        while i < n_pcs:
+            pc = ordered_pcs[i]
             ins = local_ins[pc]
             if pc in local_labels:
                 lines.append(f"L_{pc:08x}:;")
+            # Try fusing contiguous (cmp|test) + jcc when flags are dead after jcc
+            if i + 1 < n_pcs:
+                npc = ordered_pcs[i + 1]
+                if npc == pc + ins.size and npc not in local_labels and not flags_live_out[npc]:
+                    fused = try_fuse_cmp_test_jcc(ins, local_ins[npc], funcs, local_labels)
+                    if fused is not None:
+                        lines.append(f"    {fused}")
+                        # Check fallthrough after fused jcc
+                        jins = local_ins[npc]
+                        fall = npc + jins.size
+                        if i + 2 >= n_pcs or ordered_pcs[i + 2] != fall:
+                            if fall in local_labels:
+                                lines.append(f"    goto L_{fall:08x};")
+                            elif fall in funcs:
+                                lines.append(f"    {branch_target_call(fall, funcs)}")
+                        i += 2
+                        continue
             try:
-                stmt = lift_instruction(ins, funcs, local_labels, switch_targets, iat, unimpl_counts)
+                stmt = lift_instruction(ins, funcs, local_labels, switch_targets, iat, unimpl_counts,
+                                        flags_dead=not flags_live_out[pc])
             except Exception as ex:
                 unimpl_counts[f"ERR:{ins.mnemonic}({ex})"] += 1
                 esc = f"{ins.mnemonic} {ins.op_str}".replace('"', '\\"')
@@ -1476,11 +1718,12 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
             mnem = ins.mnemonic
             if mnem not in ("ret", "retn", "jmp", "int3", "ud2"):
                 fall = pc + ins.size
-                if i + 1 >= len(ordered_pcs) or ordered_pcs[i + 1] != fall:
+                if i + 1 >= n_pcs or ordered_pcs[i + 1] != fall:
                     if fall in local_labels:
                         lines.append(f"    goto L_{fall:08x};")
                     elif fall in funcs:
-                        lines.append(f"    recomp_call(cpu, 0x{fall:08x}u); return;")
+                        lines.append(f"    {branch_target_call(fall, funcs)}")
+            i += 1
         lines.append("}")
         func_bodies.append((faddr, "\n".join(lines)))
 

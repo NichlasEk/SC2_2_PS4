@@ -63,8 +63,8 @@ typedef struct RecompCpu {
     uint32_t fs0;
     uint32_t fs_teb;
 
-    /* Flat 32-bit virtual memory arena */
-    uint8_t *mem;
+    /* Flat 32-bit virtual memory arena (never aliases RecompCpu itself) */
+    uint8_t *restrict mem;
     uint32_t mem_size;
 
     /* Simple bump/free-list heap inside mem */
@@ -115,7 +115,7 @@ static inline void w16(uint32_t *r, uint16_t v)   { *r = (*r & 0xFFFF0000u) | (u
 /* --------------------------------------------------------------------------
  * Flat memory access helpers (little-endian, unaligned-safe via memcpy)
  * -------------------------------------------------------------------------- */
-#ifdef __PS4__
+#if defined(__PS4__) && !defined(SC2_PS4_NONVOLATILE_MEM)
 /* x86-64 Jaguar supports unaligned loads/stores natively; volatile prevents cross-thread hoisting/UB */
 static inline uint8_t mem_r8(const RecompCpu *cpu, uint32_t addr) {
     return *(const volatile uint8_t *)(cpu->mem + addr);
@@ -228,10 +228,7 @@ static inline uint16_t pop16(RecompCpu *cpu) {
  * EFLAGS helpers
  * -------------------------------------------------------------------------- */
 static inline uint32_t parity8(uint8_t v) {
-    v ^= (uint8_t)(v >> 4);
-    v ^= (uint8_t)(v >> 2);
-    v ^= (uint8_t)(v >> 1);
-    return ((~v) & 1u) ? EFLAGS_PF : 0u;
+    return __builtin_parity((unsigned)v) ? 0u : EFLAGS_PF;
 }
 
 static inline void set_flags_logic8(RecompCpu *cpu, uint8_t res) {
