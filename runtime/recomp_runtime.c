@@ -887,7 +887,7 @@ typedef struct {
     uint64_t wall, cpu, requested_ms;
     unsigned calls, clocked;
 } GapCost;
-enum { GAP_FMOD, GAP_SLEEP, GAP_COST_COUNT };
+enum { GAP_FMOD, GAP_SLEEP, GAP_IS_PLAYING, GAP_COST_COUNT };
 static struct { uint64_t start, end; int64_t cpu_us; GapCost cost[GAP_COST_COUNT]; } gap_ranges[GAP_RANGE_CAP];
 static GapCost pending_cost[GAP_COST_COUNT];
 static unsigned gap_count, gap_depth;
@@ -942,6 +942,7 @@ static void profile_import(RecompCpu *cpu, uint32_t addr)
     unsigned kind;
     if (!strcmp(name, "Sleep")) kind = GAP_SLEEP;
     else if (!strcmp(name, "?update@System@FMOD@@QAG?AW4FMOD_RESULT@@H@Z")) kind = GAP_FMOD;
+    else if (!strcmp(name, "?isPlaying@Channel@FMOD@@QAG?AW4FMOD_RESULT@@PA_N@Z")) kind = GAP_IS_PLAYING;
     else { dispatch_call(cpu, addr); return; }
 
     uint64_t window = gap_start;
@@ -1031,6 +1032,8 @@ static void report_gap_samples(uint32_t *addresses, const uint64_t *times,
     snprintf(line, sizeof line, "[gap-phase] wall_samples=%u dispatch=%u guest=%u import=%u unknown=%u",
              matched, phase_hits[GP_DISPATCH], phase_hits[GP_GUEST], phase_hits[GP_IMPORT], phase_hits[GP_UNKNOWN]);
     ps4_trace(line);
+    static const char *const cost_names[GAP_COST_COUNT] = { [GAP_SLEEP] = "Sleep", [GAP_FMOD] = "FMOD.update",
+                                                          [GAP_IS_PLAYING] = "Channel.isPlaying" };
     for (unsigned k = 0; k < GAP_COST_COUNT; ++k) {
         GapCost total = {0};
         for (unsigned i = 0; i < ranges; ++i) {
@@ -1042,7 +1045,7 @@ static void report_gap_samples(uint32_t *addresses, const uint64_t *times,
             total.requested_ms += cost->requested_ms;
         }
         snprintf(line, sizeof line, "[gap-cost] name=%s windows=%u calls=%u wall_us=%llu cpu_us=%llu clocked=%u requested_ms=%llu",
-                 k == GAP_FMOD ? "FMOD.update" : "Sleep", ranges, total.calls,
+                 cost_names[k], ranges, total.calls,
                  (unsigned long long)total.wall, (unsigned long long)total.cpu,
                  total.clocked, (unsigned long long)total.requested_ms);
         ps4_trace(line);
