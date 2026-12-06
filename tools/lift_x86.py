@@ -841,6 +841,15 @@ _X87_MID_INT = {
     "mov", "movzx", "movsx", "lea", "nop", "push", "pop",
     "add", "sub", "inc", "dec", "and", "or", "xor", "shl", "shr", "sar", "imul",
     "cdq", "cwde", "cbw", "cwd", "not", "bswap",
+    "movss", "movsd", "movaps", "movups", "movapd", "movupd", "movdqa", "movdqu",
+    "movd", "movq", "movlps", "movhps", "movlhps", "movhlps",
+    "xorps", "xorpd", "andps", "andnps", "orps", "pxor", "pand", "por",
+    "addss", "subss", "mulss", "divss", "minss", "maxss", "sqrtss", "rsqrtss", "rcpss",
+    "addsd", "subsd", "mulsd", "divsd", "minsd", "maxsd", "sqrtsd",
+    "addps", "subps", "mulps", "divps", "minps", "maxps", "sqrtps", "rsqrtps", "rcpps",
+    "addpd", "subpd", "mulpd", "divpd", "shufps", "shufpd", "unpcklps", "unpckhps",
+    "cvtsi2ss", "cvtsi2sd", "cvttss2si", "cvtss2si", "cvttsd2si", "cvtsd2si",
+    "cvtss2sd", "cvtsd2ss",
 }
 
 
@@ -873,6 +882,11 @@ def _x87_chain_start(ins):
     ops = ins.operands
     if m == "fldz": return "0.0"
     if m == "fld1": return "1.0"
+    if m == "fldpi": return "3.14159265358979323846"
+    if m == "fldl2e": return "1.44269504088896340736"
+    if m == "fldlg2": return "0.30102999566398119521"
+    if m == "fldln2": return "0.69314718055994530942"
+    if m == "fldl2t": return "3.32192809488736234787"
     if m == "fld" and ops and ops[0].type == cx86.X86_OP_MEM and ops[0].size in (4, 8):
         return _x87_read_mem(ops[0], False)
     if m == "fild" and ops and ops[0].type == cx86.X86_OP_MEM and ops[0].size in (2, 4, 8):
@@ -880,9 +894,9 @@ def _x87_chain_start(ins):
     return None
 
 
-def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i):
+def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=None, thunk_iat=None):
     """Try to promote a closed multi-depth x87 chain (entry depth 0 -> exit depth 0,
-    max depth 6, up to 36 instructions) into local `double _f0.._f5` registers.
+    max depth 8, up to 96 instructions) into local `double _f0.._f7` registers.
     Returns (end_k, max_depth, steps) where steps is a list of (kind, payload) or None."""
     n_pcs = len(ordered_pcs)
     ins0 = local_ins[ordered_pcs[start_i]]
@@ -894,7 +908,7 @@ def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i):
     steps = [("raw", f"_f0 = {init0};")]
     prev_pc = ordered_pcs[start_i]
     prev_sz = ins0.size
-    for k in range(start_i + 1, min(start_i + 36, n_pcs)):
+    for k in range(start_i + 1, min(start_i + 96, n_pcs)):
         kpc = ordered_pcs[k]
         if kpc != prev_pc + prev_sz or kpc in local_labels:
             return None
@@ -903,8 +917,8 @@ def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i):
         ops = ins.operands
         top = depth - 1
         # Push ops
-        if m in ("fld", "fild", "fldz", "fld1"):
-            if depth >= 6:
+        if m in ("fld", "fild", "fldz", "fld1", "fldpi", "fldl2e", "fldlg2", "fldln2", "fldl2t"):
+            if depth >= 8:
                 return None
             if m == "fld" and ops and ops[0].type == cx86.X86_OP_REG:
                 idx = ST_REGS.get(ops[0].reg)
@@ -1005,7 +1019,30 @@ def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i):
                 return None
             if depth == 0:
                 return (k, max_depth, steps)
-        # Safe intervening integer op
+        # Inlined _CI* unary/binary CRT math calls directly on promoted _f{top}
+        elif m == "call" and ops and (iat or thunk_iat):
+            sym = None
+            if ops[0].type == cx86.X86_OP_IMM and thunk_iat:
+                sym = thunk_iat.get(ops[0].imm & 0xFFFFFFFF)
+            elif (ops[0].type == cx86.X86_OP_MEM and ops[0].mem.base == 0
+                  and ops[0].mem.index == 0 and iat):
+                sym = iat.get(ops[0].mem.disp & 0xFFFFFFFF)
+            if sym and "!" in sym:
+                dll, cname = sym.split("!", 1)
+                if dll.lower().startswith("msvcr"):
+                    if cname in _CRT_UNARY_CI:
+                        steps.append(("raw", f"_f{top} = {_CRT_UNARY_CI[cname]}(_f{top});"))
+                        prev_pc = kpc
+                        prev_sz = ins.size
+                        continue
+                    if cname in _CRT_BINARY_CI and depth >= 2:
+                        steps.append(("raw", f"_f{top - 1} = {_CRT_BINARY_CI[cname]}(_f{top - 1}, _f{top});"))
+                        depth -= 1
+                        prev_pc = kpc
+                        prev_sz = ins.size
+                        continue
+            return None
+        # Safe intervening integer/SSE op
         elif m in _X87_MID_INT:
             steps.append(("int", kpc))
         else:
@@ -2511,7 +2548,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     continue
             # Try promoting closed multi-depth x87 chains (depth 0 -> 1..6 -> 0) into local
             # `double _f0.._f5` registers so Clang keeps full 3D expressions in XMM registers.
-            x87_res = _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, i)
+            x87_res = _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, i, iat=iat, thunk_iat=thunk_iat)
             if x87_res is not None:
                 x87_end_k, x87_max_d, x87_steps = x87_res
                 end_ins = local_ins[ordered_pcs[x87_end_k]]
