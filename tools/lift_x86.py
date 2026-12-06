@@ -497,14 +497,22 @@ def compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=Fals
     return live_out
 
 
-def build_cmp_test_jcc_cond(ins, jins):
-    """Return C condition string for (cmp|test) + jcc, or None if not fusible."""
+def extract_flag_consumer_cc(kins):
+    """If kins is jcc/setcc/cmovcc, return (kind, cc); otherwise (None, None)."""
+    km = kins.mnemonic
+    if km.startswith("j") and km[1:] in CC_MAP:
+        return ("jcc", km[1:])
+    if km.startswith("set") and km[3:] in CC_MAP:
+        return ("setcc", km[3:])
+    if km.startswith("cmov") and km[4:] in CC_MAP:
+        return ("cmovcc", km[4:])
+    return (None, None)
+
+
+def build_cmp_test_cc_cond(ins, cc):
+    """Return C condition string for (cmp|test) + cc, or None if not fusible."""
     if ins.mnemonic not in ("cmp", "test"):
         return None
-    nm = jins.mnemonic
-    if not (nm.startswith("j") and nm[1:] in CC_MAP):
-        return None
-    cc = nm[1:]
     ops = ins.operands
     sz = ops[0].size
     if sz not in (1, 2, 4):
@@ -540,21 +548,96 @@ def build_cmp_test_jcc_cond(ins, jins):
     return cond_map.get(cc)
 
 
-def try_fuse_cmp_test_jcc(ins, next_ins, func_addrs, local_labels):
-    """Fuse (cmp|test) + jcc into a single C if (...) when flags are dead after jcc."""
-    cond = build_cmp_test_jcc_cond(ins, next_ins)
+def build_alu_cc_stmt(ins, cc):
+    """Return C statements that execute ALU op (sub/dec/add/inc/and/or/xor) and define `int _fc = ...;`,
+    or None if (ins, cc) is not fusible without full EFLAGS."""
+    m = ins.mnemonic
+    if m not in ("sub", "dec", "add", "inc", "and", "or", "xor"):
+        return None
+    ops = ins.operands
+    sz = ops[0].size
+    if sz not in (1, 2, 4):
+        return None
+    ty = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t"}[sz]
+    sty = {1: "int8_t", 2: "int16_t", 4: "int32_t"}[sz]
+
+    if m in ("and", "or", "xor"):
+        cond_map = {
+            "e": "(_r == 0)", "z": "(_r == 0)",
+            "ne": "(_r != 0)", "nz": "(_r != 0)",
+            "s": f"(({sty})_r < 0)", "l": f"(({sty})_r < 0)", "nge": f"(({sty})_r < 0)",
+            "ns": f"(({sty})_r >= 0)", "ge": f"(({sty})_r >= 0)", "nl": f"(({sty})_r >= 0)",
+            "le": f"(({sty})_r <= 0)", "ng": f"(({sty})_r <= 0)",
+            "g": f"(({sty})_r > 0)", "nle": f"(({sty})_r > 0)",
+        }
+    elif m == "sub":
+        cond_map = {
+            "e": "(_r == 0)", "z": "(_r == 0)",
+            "ne": "(_r != 0)", "nz": "(_r != 0)",
+            "s": f"(({sty})_r < 0)", "ns": f"(({sty})_r >= 0)",
+            "b": "(_a < _b)", "c": "(_a < _b)", "nae": "(_a < _b)",
+            "ae": "(_a >= _b)", "nb": "(_a >= _b)", "nc": "(_a >= _b)",
+            "be": "(_a <= _b)", "na": "(_a <= _b)",
+            "a": "(_a > _b)", "nbe": "(_a > _b)",
+            "l": f"(({sty})_a < ({sty})_b)", "nge": f"(({sty})_a < ({sty})_b)",
+            "ge": f"(({sty})_a >= ({sty})_b)", "nl": f"(({sty})_a >= ({sty})_b)",
+            "le": f"(({sty})_a <= ({sty})_b)", "ng": f"(({sty})_a <= ({sty})_b)",
+            "g": f"(({sty})_a > ({sty})_b)", "nle": f"(({sty})_a > ({sty})_b)",
+        }
+    else:  # add, inc, dec (never read CF/OF)
+        cond_map = {
+            "e": "(_r == 0)", "z": "(_r == 0)",
+            "ne": "(_r != 0)", "nz": "(_r != 0)",
+            "s": f"(({sty})_r < 0)", "ns": f"(({sty})_r >= 0)",
+        }
+    cond = cond_map.get(cc)
     if cond is None:
         return None
-    t = next_ins.operands[0].imm & 0xFFFFFFFF
-    br = f"goto L_{t:08x};" if t in local_labels else branch_target_call(t, func_addrs)
-    return f"if {cond} {{ {br} }}"
+
+    is_mem = ops[0].type == cx86.X86_OP_MEM
+    if is_mem:
+        ea_decl = f"uintptr_t _ea = {mem_addr_fast(ops[0])}; "
+        read_a = f"mem_r{sz*8}(cpu, _ea)"
+        write_r = f"mem_w{sz*8}(cpu, _ea, _r);"
+    else:
+        ea_decl = ""
+        read_a = read_op(ops[0], sz)
+        write_r = write_op(ops[0], "_r", sz)
+
+    if m == "inc":
+        return f"{ea_decl}{ty} _r = ({ty})({read_a} + 1u); {write_r} int _fc = {cond};"
+    if m == "dec":
+        return f"{ea_decl}{ty} _r = ({ty})({read_a} - 1u); {write_r} int _fc = {cond};"
+    rhs = read_op(ops[1], sz)
+    if m == "sub":
+        return f"{ea_decl}{ty} _a = ({ty})({read_a}); {ty} _b = ({ty})({rhs}); {ty} _r = ({ty})(_a - _b); {write_r} int _fc = {cond};"
+    c_op = {"add": "+", "and": "&", "or": "|", "xor": "^"}[m]
+    return f"{ea_decl}{ty} _r = ({ty})(({ty})({read_a}) {c_op} ({ty})({rhs})); {write_r} int _fc = {cond};"
+
+
+def emit_fused_consumer(kind, kins, cond_expr, func_addrs, local_labels):
+    """Emit C statement for jcc/setcc/cmovcc given a boolean C condition expression."""
+    kops = kins.operands
+    if kind == "jcc":
+        t = kops[0].imm & 0xFFFFFFFF
+        br = f"goto L_{t:08x};" if t in local_labels else branch_target_call(t, func_addrs)
+        return f"if ({cond_expr}) {{ {br} }}"
+    if kind == "setcc":
+        return write_op(kops[0], f"(({cond_expr}) ? 1u : 0u)", 1)
+    # cmovcc
+    ksz = kops[0].size
+    return f"if ({cond_expr}) {{ {write_op(kops[0], read_op(kops[1], ksz), ksz)} }}"
 
 
 # Instructions that neither read nor write EFLAGS and never transfer control.
 FLAG_PRESERVING_SAFE = {
     "mov", "movzx", "movsx", "lea", "nop", "push", "pop",
+    "cdq", "cwde", "cbw", "cwd", "not", "bswap",
     "movss", "movsd", "movaps", "movups", "movdqa", "movdqu", "movq", "movd",
-    "fld", "fst", "fstp",
+    "fld", "fst", "fstp", "fild", "fistp",
+    "xorps", "andps", "orps", "addss", "subss", "mulss", "divss",
+    "addps", "subps", "mulps", "divps", "cvtsi2ss", "cvttss2si",
+    "cvtss2sd", "cvtsd2ss", "shufps", "unpcklps", "unpckhps",
 }
 
 
@@ -1803,9 +1886,13 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 lines.append(f"L_{pc:08x}:;")
                 if pc in loop_headers:
                     lines.append('    __asm__ volatile("" ::: "memory");')
-            # Try fusing (cmp|test) + [0..5 flag-preserving ops] + jcc when flags are dead after jcc
-            if ins.mnemonic in ("cmp", "test") and i + 1 < n_pcs:
+            # Try fusing (cmp|test|sub|dec|add|inc|and|or|xor) + [0..5 flag-preserving ops] + (jcc|setcc|cmovcc)
+            # when flags are dead after the consumer.
+            if ins.mnemonic in ("cmp", "test", "sub", "dec", "add", "inc", "and", "or", "xor") and i + 1 < n_pcs:
+                is_cmp_test = ins.mnemonic in ("cmp", "test")
                 fused_k = None
+                fused_kind = None
+                fused_cc = None
                 prev_pc = pc
                 prev_sz = ins.size
                 for k in range(i + 1, min(i + 7, n_pcs)):
@@ -1813,26 +1900,31 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     if kpc != prev_pc + prev_sz or kpc in local_labels:
                         break
                     kins = local_ins[kpc]
-                    km = kins.mnemonic
-                    if km.startswith("j") and km[1:] in CC_MAP:
-                        if not flags_live_out[kpc] and build_cmp_test_jcc_cond(ins, kins) is not None:
-                            fused_k = k
+                    kind, cc = extract_flag_consumer_cc(kins)
+                    if kind is not None:
+                        if not flags_live_out[kpc]:
+                            if is_cmp_test and build_cmp_test_cc_cond(ins, cc) is not None:
+                                fused_k, fused_kind, fused_cc = k, kind, cc
+                            elif not is_cmp_test and build_alu_cc_stmt(ins, cc) is not None:
+                                fused_k, fused_kind, fused_cc = k, kind, cc
                         break
-                    if km not in FLAG_PRESERVING_SAFE:
+                    if kins.mnemonic not in FLAG_PRESERVING_SAFE:
                         break
                     prev_pc = kpc
                     prev_sz = kins.size
                 if fused_k is not None:
                     jpc = ordered_pcs[fused_k]
                     jins = local_ins[jpc]
-                    if fused_k == i + 1:
-                        fused = try_fuse_cmp_test_jcc(ins, jins, funcs, local_labels)
-                        lines.append(f"    {fused}")
+                    if is_cmp_test and fused_k == i + 1:
+                        cond = build_cmp_test_cc_cond(ins, fused_cc)
+                        lines.append(f"    {emit_fused_consumer(fused_kind, jins, cond, funcs, local_labels)}")
                     else:
-                        cond = build_cmp_test_jcc_cond(ins, jins)
-                        t = jins.operands[0].imm & 0xFFFFFFFF
-                        br = f"goto L_{t:08x};" if t in local_labels else branch_target_call(t, funcs)
-                        lines.append(f"    {{ int _fc = {cond};")
+                        if is_cmp_test:
+                            cond = build_cmp_test_cc_cond(ins, fused_cc)
+                            lines.append(f"    {{ int _fc = {cond};")
+                        else:
+                            alu_stmt = build_alu_cc_stmt(ins, fused_cc)
+                            lines.append(f"    {{ {alu_stmt}")
                         for mid_i in range(i + 1, fused_k):
                             mins = local_ins[ordered_pcs[mid_i]]
                             try:
@@ -1840,7 +1932,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                             except Exception as e:
                                 ms = f"/* LIFT ERR 0x{mins.address:08x}: {e} */"
                             lines.append(f"    {ms}")
-                        lines.append(f"    if (_fc) {{ {br} }} }}")
+                        lines.append(f"    {emit_fused_consumer(fused_kind, jins, '_fc', funcs, local_labels)} }}")
                     fall = jpc + jins.size
                     if fused_k + 1 >= n_pcs or ordered_pcs[fused_k + 1] != fall:
                         if fall in local_labels:

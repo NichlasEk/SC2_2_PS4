@@ -164,6 +164,7 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
             else if (!strcmp(method, "Channel::get3DOcclusion")) fast = c_get3DOcclusion;
             else if (!strcmp(method, "Channel::getAudibility")) fast = c_getAudibility;
             else if (!strcmp(method, "Channel::getMode")) fast = c_getMode;
+            else if (!strcmp(method, "Channel::setLoopCount")) fast = c_setLoopCount;
             else if (!strcmp(method, "Channel::getLoopCount")) fast = c_getLoopCount;
             else if (!strcmp(method, "Channel::getLoopPoints")) fast = c_getLoopPoints;
             else if (!strcmp(method, "Channel::getUserData")) fast = c_getUserData;
@@ -177,6 +178,7 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
             else if (!strcmp(method, "Sound::getFormat")) fast = s_getFormat;
             else if (!strcmp(method, "Sound::getMode")) fast = s_getMode;
             else if (!strcmp(method, "Sound::getLoopPoints")) fast = s_getLoopPoints;
+            else if (!strcmp(method, "Sound::setLoopCount")) fast = s_setLoopCount;
             else if (!strcmp(method, "Sound::getLoopCount")) fast = s_getLoopCount;
             if (fast) {
                 *result = fast(c, args);
