@@ -53,7 +53,7 @@ enum { ERR_FILE_NOTFOUND = 23, ERR_FORMAT = 25, ERR_INVALID_HANDLE = 36, ERR_INV
 #define M_OPENRAW      0x00001000u
 
 typedef struct {
-    int vivant, flux, nch, rate;
+    int vivant, flux, nch, rate, pcm_cached;
     uint32_t mode, objet;
     char nom[160];
     uint8_t *brut; uint32_t nbrut;     /* fichier Ogg (gardé pour un flux) */
@@ -437,20 +437,52 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
         s->flux = 1; s->brut = brut; s->nbrut = n; s->nch = inf.channels; s->rate = (int)inf.sample_rate;
         s->frames = stb_vorbis_stream_length_in_samples(s->v);
     } else {
+#ifdef __PS4__
+        /* Vorbis PCM cache in WB_ONION (512 entries, max 64 MiB): avoids re-decoding
+         * repeated battle SFX / unit voices synchronously on the main thread. */
+        enum { VCAP = 512 };
+        static struct { uint64_t h; uint32_t n; int16_t *pcm; uint32_t frames; int nch, rate; } vc[VCAP];
+        static size_t vc_bytes = 0;
+        uint64_t h = 14695981039346656037ull;
+        for (uint32_t bi = 0; bi < n; ++bi) { h ^= brut[bi]; h *= 1099511628211ull; }
+        uint32_t slot = (uint32_t)h & (VCAP - 1u);
+        int hit = -1, free_s = -1;
+        for (uint32_t p = 0; p < 16u; ++p) {
+            uint32_t idx = (slot + p) & (VCAP - 1u);
+            if (vc[idx].pcm && vc[idx].h == h && vc[idx].n == n) { hit = (int)idx; break; }
+            if (!vc[idx].pcm && free_s < 0) free_s = (int)idx;
+        }
+        if (hit >= 0) {
+            audio_onion_free(brut);
+            s->pcm = vc[hit].pcm; s->frames = vc[hit].frames;
+            s->nch = vc[hit].nch; s->rate = vc[hit].rate; s->pcm_cached = 1;
+        } else {
+            int nch = 0, rate = 0; short *pcm = NULL;
+            int fr = stb_vorbis_decode_memory(brut, (int)n, &nch, &rate, &pcm);
+            audio_onion_free(brut);
+            if (fr <= 0 || !pcm) { X.sons_ko++; return ERR_FORMAT; }
+            size_t pcm_bytes = (size_t)fr * (size_t)nch * sizeof(int16_t);
+            int16_t *opcm = (int16_t *)audio_onion_alloc(pcm_bytes);
+            if (opcm) {
+                memcpy(opcm, pcm, pcm_bytes);
+                free(pcm);
+                pcm = opcm;
+                if (free_s >= 0 && vc_bytes + pcm_bytes <= (64u * 1024u * 1024u)) {
+                    vc[free_s].h = h; vc[free_s].n = n; vc[free_s].pcm = pcm;
+                    vc[free_s].frames = (uint32_t)fr; vc[free_s].nch = nch; vc[free_s].rate = rate;
+                    vc_bytes += pcm_bytes;
+                    s->pcm_cached = 1;
+                }
+            }
+            s->pcm = pcm; s->frames = (uint32_t)fr; s->nch = nch; s->rate = rate;
+        }
+#else
         int nch = 0, rate = 0; short *pcm = NULL;
         int fr = stb_vorbis_decode_memory(brut, (int)n, &nch, &rate, &pcm);
         audio_onion_free(brut);
         if (fr <= 0 || !pcm) { X.sons_ko++; return ERR_FORMAT; }
-#ifdef __PS4__
-        size_t pcm_bytes = (size_t)fr * (size_t)nch * sizeof(int16_t);
-        int16_t *opcm = (int16_t *)audio_onion_alloc(pcm_bytes);
-        if (opcm) {
-            memcpy(opcm, pcm, pcm_bytes);
-            free(pcm);
-            pcm = opcm;
-        }
-#endif
         s->pcm = pcm; s->frames = (uint32_t)fr; s->nch = nch; s->rate = rate;
+#endif
     }
     s->vivant = 1;
     s->objet = sc2_fmod_objet(G_SOUND, id);
@@ -833,6 +865,7 @@ static void write_dsp_clock(const uint32_t *a, uint64_t value)
 }
 #ifdef SC2_AUDIO_THREAD
 static uint32_t s_getOpenState(CPU *c, const uint32_t *a);
+static uint32_t s_release(CPU *c, const uint32_t *a);
 static uint32_t s_getLength(CPU *c, const uint32_t *a);
 static uint32_t s_getDefaults(CPU *c, const uint32_t *a);
 static uint32_t s_getFormat(CPU *c, const uint32_t *a);
@@ -917,7 +950,9 @@ static uint32_t s_release(CPU *c, const uint32_t *a)
         int id = (int)(s - X.s);
         JOURNAL("Sound::release « %s »", s->nom);
         for (int k = 0; k < MAX_CANAUX; k++) if (X.c[k].vivant && X.c[k].son == id) X.c[k].joue = 0;
-        audio_onion_free(s->pcm); if (s->v) stb_vorbis_close(s->v); audio_onion_free(s->brut);
+        if (!s->pcm_cached) audio_onion_free(s->pcm);
+        if (s->v) stb_vorbis_close(s->v);
+        audio_onion_free(s->brut);
         memset(s, 0, sizeof *s);
     }
     pthread_mutex_unlock(&X.mu);

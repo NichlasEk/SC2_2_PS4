@@ -21,6 +21,8 @@ static struct {
     uint64_t queued_at, idle_since, idle_total, cpu, jobs, sync, gate_wait, wake;
     uint64_t job_end_clock, clock_mismatches, status_mismatches;
     uint8_t known_playing[MAX_CANAUX]; /* 0 unknown, 1 stopped, 2 playing */
+    uint32_t pending_rel[64];
+    unsigned pending_rel_n;
     int clock_ok;
 } audio = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 static uint64_t update_wait;
@@ -96,11 +98,20 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
 #endif
     /* The worker reads sound lifetime but never changes it. Other FMOD
      * imports that create or release sounds still wait for the full job. */
-    if (audio.running && !strcmp(method, "Sound::getOpenState")) {
+    if (audio.frames && !strcmp(method, "Sound::getOpenState")) {
         *result = s_getOpenState(c, args);
         if (sampling_gate) ++gate_sample.open_state_answers;
         pthread_mutex_unlock(&audio.mu);
         return 1;
+    }
+    if (audio.frames && !strcmp(method, "Sound::release")) {
+        static uint32_t pending_rel_guard_unused; (void)pending_rel_guard_unused;
+        if (audio.pending_rel_n < 64u) {
+            audio.pending_rel[audio.pending_rel_n++] = args[0];
+            *result = 0;
+            pthread_mutex_unlock(&audio.mu);
+            return 1;
+        }
     }
     if (audio.frames && !audio.clock_mismatches && !strcmp(method, "System::getDSPClock")) {
         write_dsp_clock(args, audio.job_end_clock);
@@ -272,6 +283,18 @@ static void *audio_loop(void *unused)
         }
         if (end_clock != audio.job_end_clock) ++audio.clock_mismatches;
         ++audio.jobs;
+        while (audio.pending_rel_n) {
+            uint32_t rel_batch[64];
+            unsigned rn = audio.pending_rel_n;
+            memcpy(rel_batch, audio.pending_rel, rn * sizeof(uint32_t));
+            audio.pending_rel_n = 0;
+            pthread_mutex_unlock(&audio.mu);
+            for (unsigned ri = 0; ri < rn; ++ri) {
+                uint32_t a1[1] = { rel_batch[ri] };
+                s_release(NULL, a1);
+            }
+            pthread_mutex_lock(&audio.mu);
+        }
         audio.frames = 0;
         audio.running = 0;
         pthread_cond_broadcast(&audio.cv);
