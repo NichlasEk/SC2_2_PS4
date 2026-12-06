@@ -479,11 +479,11 @@ def compute_flags_live_out(local_ins, ordered_pcs, switch_targets):
     return live_out
 
 
-def try_fuse_cmp_test_jcc(ins, next_ins, func_addrs, local_labels):
-    """Fuse (cmp|test) + jcc into a single C if (...) when flags are dead after jcc."""
+def build_cmp_test_jcc_cond(ins, jins):
+    """Return C condition string for (cmp|test) + jcc, or None if not fusible."""
     if ins.mnemonic not in ("cmp", "test"):
         return None
-    nm = next_ins.mnemonic
+    nm = jins.mnemonic
     if not (nm.startswith("j") and nm[1:] in CC_MAP):
         return None
     cc = nm[1:]
@@ -519,12 +519,25 @@ def try_fuse_cmp_test_jcc(ins, next_ins, func_addrs, local_labels):
             "le": f"(({sty})(({a}) & ({b})) <= 0)", "ng": f"(({sty})(({a}) & ({b})) <= 0)",
             "g": f"(({sty})(({a}) & ({b})) > 0)", "nle": f"(({sty})(({a}) & ({b})) > 0)",
         }
-    cond = cond_map.get(cc)
+    return cond_map.get(cc)
+
+
+def try_fuse_cmp_test_jcc(ins, next_ins, func_addrs, local_labels):
+    """Fuse (cmp|test) + jcc into a single C if (...) when flags are dead after jcc."""
+    cond = build_cmp_test_jcc_cond(ins, next_ins)
     if cond is None:
         return None
     t = next_ins.operands[0].imm & 0xFFFFFFFF
     br = f"goto L_{t:08x};" if t in local_labels else branch_target_call(t, func_addrs)
     return f"if {cond} {{ {br} }}"
+
+
+# Instructions that neither read nor write EFLAGS and never transfer control.
+FLAG_PRESERVING_SAFE = {
+    "mov", "movzx", "movsx", "lea", "nop", "push", "pop",
+    "movss", "movsd", "movaps", "movups", "movdqa", "movdqu", "movq", "movd",
+    "fld", "fst", "fstp",
+}
 
 
 def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False):
@@ -1680,9 +1693,16 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         lines = [f"void fn_{faddr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem) {{ (void)_mem;"]
         ordered_pcs = sorted(local_ins.keys())
         flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets)
-        # Identify backward-branch targets (loop headers) to place a compiler
-        # memory barrier there, preventing cross-thread spinloop hoisting at -O2.
+        # Identify potential cross-thread spinloop headers only, so tight compute
+        # loops (e.g. fog-of-war / skinning / rendering) keep cpu->regs in registers!
+        # A backward branch (t <= pc) gets a compiler memory barrier if the loop body:
+        #   - contains any atomic/sync op (lock/xchg/cmpxchg/xadd/pause/*fence), OR
+        #   - is a pure read-only wait loop (no guest memory writes and no calls), OR
+        #   - is tiny (<= 6 instructions) with no calls.
         loop_headers = set()
+        _SYNC_OPS = {"xchg", "cmpxchg", "cmpxchg8b", "xadd", "pause", "mfence", "lfence", "sfence"}
+        _MEM_WRITE_OPS = {"push", "pushad", "pushfd", "stosb", "stosw", "stosd", "movsb", "movsw", "movsd", "fst", "fstp", "fist", "fistp", "fisttp"}
+        back_edges = []
         for pc in ordered_pcs:
             ins = local_ins[pc]
             m = strip_mnem_prefix(ins.mnemonic)
@@ -1691,11 +1711,39 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 if ops and ops[0].type == cx86.X86_OP_IMM:
                     t = ops[0].imm & 0xFFFFFFFF
                     if t in local_labels and t <= pc:
-                        loop_headers.add(t)
+                        back_edges.append((t, pc))
                 elif m == "jmp" and pc in switch_targets:
                     for t in switch_targets[pc]:
                         if t in local_labels and t <= pc:
-                            loop_headers.add(t)
+                            back_edges.append((t, pc))
+        if back_edges:
+            pc_to_idx = {p: idx for idx, p in enumerate(ordered_pcs)}
+            for t, bpc in back_edges:
+                if t in loop_headers:
+                    continue
+                i0 = pc_to_idx.get(t)
+                i1 = pc_to_idx.get(bpc)
+                if i0 is None or i1 is None or i0 > i1:
+                    loop_headers.add(t)
+                    continue
+                has_sync = False
+                has_call = False
+                has_write = False
+                for idx in range(i0, i1 + 1):
+                    lins = local_ins[ordered_pcs[idx]]
+                    lm = lins.mnemonic
+                    base = strip_mnem_prefix(lm)
+                    if lm.startswith("lock ") or base in _SYNC_OPS:
+                        has_sync = True
+                        break
+                    if base == "call":
+                        has_call = True
+                    elif base in _MEM_WRITE_OPS:
+                        has_write = True
+                    elif base not in ("cmp", "test") and lins.operands and lins.operands[0].type == cx86.X86_OP_MEM:
+                        has_write = True
+                if has_sync or (not has_call and (not has_write or (i1 - i0 + 1) <= 6)):
+                    loop_headers.add(t)
         if ordered_pcs and ordered_pcs[0] != faddr and faddr in local_labels:
             lines.append(f"    goto L_{faddr:08x};")
         i = 0
@@ -1707,23 +1755,52 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 lines.append(f"L_{pc:08x}:;")
                 if pc in loop_headers:
                     lines.append('    __asm__ volatile("" ::: "memory");')
-            # Try fusing contiguous (cmp|test) + jcc when flags are dead after jcc
-            if i + 1 < n_pcs:
-                npc = ordered_pcs[i + 1]
-                if npc == pc + ins.size and npc not in local_labels and not flags_live_out[npc]:
-                    fused = try_fuse_cmp_test_jcc(ins, local_ins[npc], funcs, local_labels)
-                    if fused is not None:
+            # Try fusing (cmp|test) + [0..5 flag-preserving ops] + jcc when flags are dead after jcc
+            if ins.mnemonic in ("cmp", "test") and i + 1 < n_pcs:
+                fused_k = None
+                prev_pc = pc
+                prev_sz = ins.size
+                for k in range(i + 1, min(i + 7, n_pcs)):
+                    kpc = ordered_pcs[k]
+                    if kpc != prev_pc + prev_sz or kpc in local_labels:
+                        break
+                    kins = local_ins[kpc]
+                    km = kins.mnemonic
+                    if km.startswith("j") and km[1:] in CC_MAP:
+                        if not flags_live_out[kpc] and build_cmp_test_jcc_cond(ins, kins) is not None:
+                            fused_k = k
+                        break
+                    if km not in FLAG_PRESERVING_SAFE:
+                        break
+                    prev_pc = kpc
+                    prev_sz = kins.size
+                if fused_k is not None:
+                    jpc = ordered_pcs[fused_k]
+                    jins = local_ins[jpc]
+                    if fused_k == i + 1:
+                        fused = try_fuse_cmp_test_jcc(ins, jins, funcs, local_labels)
                         lines.append(f"    {fused}")
-                        # Check fallthrough after fused jcc
-                        jins = local_ins[npc]
-                        fall = npc + jins.size
-                        if i + 2 >= n_pcs or ordered_pcs[i + 2] != fall:
-                            if fall in local_labels:
-                                lines.append(f"    goto L_{fall:08x};")
-                            elif fall in funcs:
-                                lines.append(f"    {branch_target_call(fall, funcs)}")
-                        i += 2
-                        continue
+                    else:
+                        cond = build_cmp_test_jcc_cond(ins, jins)
+                        t = jins.operands[0].imm & 0xFFFFFFFF
+                        br = f"goto L_{t:08x};" if t in local_labels else branch_target_call(t, funcs)
+                        lines.append(f"    {{ int _fc = {cond};")
+                        for mid_i in range(i + 1, fused_k):
+                            mins = local_ins[ordered_pcs[mid_i]]
+                            try:
+                                ms = lift_instruction(mins, funcs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=True)
+                            except Exception as e:
+                                ms = f"/* LIFT ERR 0x{mins.address:08x}: {e} */"
+                            lines.append(f"    {ms}")
+                        lines.append(f"    if (_fc) {{ {br} }} }}")
+                    fall = jpc + jins.size
+                    if fused_k + 1 >= n_pcs or ordered_pcs[fused_k + 1] != fall:
+                        if fall in local_labels:
+                            lines.append(f"    goto L_{fall:08x};")
+                        elif fall in funcs:
+                            lines.append(f"    {branch_target_call(fall, funcs)}")
+                    i = fused_k + 1
+                    continue
             try:
                 stmt = lift_instruction(ins, funcs, local_labels, switch_targets, iat, unimpl_counts,
                                         flags_dead=not flags_live_out[pc])

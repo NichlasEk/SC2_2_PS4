@@ -1,5 +1,11 @@
 # StarCraft II på fysisk PS4 · Handoff (6 december 2026)
 
+**MediumLoopOpt verifierat på fysisk PS4 — ny arbetsbas (10,93 fps / 91,5 ms vid 1 013 draws, 125,3 MB PKG, 3 625 bilder helt stabilt)!** Installerad app.pkg matchade SHA-256 `41817984c70093e4cb2576b491de877b9da7b4580d43f8fe975ff068b9a550fe`. Körningen gick stabilt genom `#3625` med `soum=1`, `fallbacks=0`, 0 frysningar (spinloop-barriärfiltret var 100 % säkert!). Loggen (`build-ps4/diagnostics/mediumloopopt/recomp.log`) visar:
+- **~1 013 draws (`#825–900`):** **`[real-fps]` 91,5–92,4 ms = `10,82–10,93 fps`** (nytt rekord! ned **−2,1 ms** från `MediumGcnPackNoTimer` 93,6–94,0 ms / 10,68 fps), `outside` **72,6–73,8 ms**, `com` **44,5 ms**.
+- **~512 draws (`#725`):** **`[real-fps]` 83,2 ms = `12,01 fps`**.
+- **~1 441 draws (`#3525–3550`):** **`[real-fps]` 131,3–131,9 ms = `7,58–7,62 fps`**.
+- **Kodstorlek:** PKG krympte ytterligare **−1,8 MB** (127,1 → **125,3 MB**) tack vare spinloop-specifik minnesbarriär och icke-intilliggande `cmp/test ... jcc`-fusion i `tools/lift_x86.py`. *(Observera att `MediumGcnPackNoTimer` dessförinnan spelades helt igenom bana 1 till `#8850` utan krasch; vid bana 2 / Cantina visades lite HUD men svart 3D-grafik, troligen en annan 3D-volym-LUT färggraderingsshader som saknar `neutral_grade`-patchen — logg sparad i `build-ps4/diagnostics/mission2_peek/recomp.log`.)*
+
 **MediumGcnPackNoTimer verifierat på fysisk PS4 — ny arbetsbas (10,68 fps / 93,6 ms vid 1 011 draws, 8,66 fps vid 1 408 draws, och 0 runtime-kompileringar av SC2-shaders)!** Installerad app.pkg matchade SHA-256 `4311c3b0f536727ae46640a0a2458588081d0b2dd8b438b91c874814f5edfcac`. Stabil körning med `soum=1`, `fallbacks=0`, `[SPV-MISS]=0`. Loggen (`build-ps4/diagnostics/mediumgcnpacknotimer/recomp.log`) visar:
 - **Extern förkompilerad GCN-cache (`/data/sc2/sc2-gcn.pak`, 116,14 MiB, 71 597/71 597 unika shaders, 0 fel, SHA-256 `ec2afc40...`):** `[gcn-pack] hits=32 runtime_compiles=3` (de 3 var enbart inbyggda blit/cursor-shaders vid uppstart före packöppning — **0** SC2-shaders kompilerades via `libpsbc.orbis.a`!). Eliminerar både `libpsbc`-kraschen i `spirv_to_nir` och shader-stutter i hela spelet.
 - **Verklig snitt-FPS över 25-bildersfönster (`[real-fps]` med `full_draw_timing=0`):**
