@@ -123,6 +123,40 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
             pthread_mutex_unlock(&audio.mu);
             return 1;
         }
+        /* Scalar property getters/setters that never allocate, free, or invalidate handles. */
+        {
+            sc2_audio_fn fast = NULL;
+            if (!strcmp(method, "Channel::set3DAttributes")) fast = c_set3DAttributes;
+            else if (!strcmp(method, "Channel::getPosition")) fast = c_getPosition;
+            else if (!strcmp(method, "Channel::setVolume")) fast = c_setVolume;
+            else if (!strcmp(method, "Channel::getVolume")) fast = c_getVolume;
+            else if (!strcmp(method, "Channel::setMute")) fast = c_setMute;
+            else if (!strcmp(method, "Channel::getMute")) fast = c_getMute;
+            else if (!strcmp(method, "Channel::setPaused")) fast = c_setPaused;
+            else if (!strcmp(method, "Channel::getPaused")) fast = c_getPaused;
+            else if (!strcmp(method, "Channel::setPan")) fast = c_setPan;
+            else if (!strcmp(method, "Channel::setFrequency")) fast = c_setFrequency;
+            else if (!strcmp(method, "Channel::getFrequency")) fast = c_getFrequency;
+            else if (!strcmp(method, "Channel::set3DPanLevel")) fast = c_set3DPanLevel;
+            else if (!strcmp(method, "Channel::get3DPanLevel")) fast = c_get3DPanLevel;
+            else if (!strcmp(method, "Channel::set3DOcclusion")) fast = c_set3DOcclusion;
+            else if (!strcmp(method, "Channel::get3DOcclusion")) fast = c_get3DOcclusion;
+            else if (!strcmp(method, "Channel::getAudibility")) fast = c_getAudibility;
+            else if (!strcmp(method, "Channel::getMode")) fast = c_getMode;
+            else if (!strcmp(method, "Channel::getLoopCount")) fast = c_getLoopCount;
+            else if (!strcmp(method, "Channel::getLoopPoints")) fast = c_getLoopPoints;
+            else if (!strcmp(method, "Channel::getUserData")) fast = c_getUserData;
+            else if (!strcmp(method, "Channel::getSystemObject")) fast = c_getSystemObject;
+            else if (!strcmp(method, "System::set3DListenerAttributes")) fast = m_set3DListenerAttributes;
+            else if (!strcmp(method, "ChannelGroup::setVolume")) fast = g_setVolume;
+            else if (!strcmp(method, "ChannelGroup::getVolume")) fast = g_getVolume;
+            else if (!strcmp(method, "ChannelGroup::setMute")) fast = g_setMute;
+            if (fast) {
+                *result = fast(c, args);
+                pthread_mutex_unlock(&audio.mu);
+                return 1;
+            }
+        }
         if (query == c_isPlaying && slot < MAX_CANAUX && slot >= audio.mixed_channels &&
             !audio.status_mismatches && audio.known_playing[slot]) {
             canal_t *ch = canal_de(args[0]); /* lifetime and generation are stable in this job */

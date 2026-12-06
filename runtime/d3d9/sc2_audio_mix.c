@@ -729,6 +729,31 @@ static void write_dsp_clock(const uint32_t *a, uint64_t value)
 static uint32_t s_getOpenState(CPU *c, const uint32_t *a);
 static uint32_t c_isPlaying(CPU *c, const uint32_t *a);
 static uint32_t c_getDelay(CPU *c, const uint32_t *a);
+static uint32_t c_set3DAttributes(CPU *c, const uint32_t *a);
+static uint32_t c_getPosition(CPU *c, const uint32_t *a);
+static uint32_t c_setVolume(CPU *c, const uint32_t *a);
+static uint32_t c_getVolume(CPU *c, const uint32_t *a);
+static uint32_t c_setMute(CPU *c, const uint32_t *a);
+static uint32_t c_getMute(CPU *c, const uint32_t *a);
+static uint32_t c_setPaused(CPU *c, const uint32_t *a);
+static uint32_t c_getPaused(CPU *c, const uint32_t *a);
+static uint32_t c_setPan(CPU *c, const uint32_t *a);
+static uint32_t c_setFrequency(CPU *c, const uint32_t *a);
+static uint32_t c_getFrequency(CPU *c, const uint32_t *a);
+static uint32_t c_set3DPanLevel(CPU *c, const uint32_t *a);
+static uint32_t c_get3DPanLevel(CPU *c, const uint32_t *a);
+static uint32_t c_set3DOcclusion(CPU *c, const uint32_t *a);
+static uint32_t c_get3DOcclusion(CPU *c, const uint32_t *a);
+static uint32_t c_getAudibility(CPU *c, const uint32_t *a);
+static uint32_t c_getMode(CPU *c, const uint32_t *a);
+static uint32_t c_getLoopCount(CPU *c, const uint32_t *a);
+static uint32_t c_getLoopPoints(CPU *c, const uint32_t *a);
+static uint32_t c_getUserData(CPU *c, const uint32_t *a);
+static uint32_t c_getSystemObject(CPU *c, const uint32_t *a);
+static uint32_t m_set3DListenerAttributes(CPU *c, const uint32_t *a);
+static uint32_t g_setVolume(CPU *c, const uint32_t *a);
+static uint32_t g_getVolume(CPU *c, const uint32_t *a);
+static uint32_t g_setMute(CPU *c, const uint32_t *a);
 #include "sc2_audio_worker.inc"
 #endif
 static uint32_t m_update(CPU *c, const uint32_t *a)
