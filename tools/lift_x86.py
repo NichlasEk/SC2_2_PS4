@@ -641,7 +641,67 @@ FLAG_PRESERVING_SAFE = {
 }
 
 
-def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False):
+_CRT_UNARY_CI = {
+    "_CIsqrt": "sqrt", "_CIsin": "sin", "_CIcos": "cos", "_CItan": "tan",
+    "_CIasin": "asin", "_CIacos": "acos", "_CIatan": "atan",
+    "_CIexp": "exp", "_CIlog": "log", "_CIlog10": "log10",
+}
+_CRT_BINARY_CI = {
+    "_CIpow": "pow", "_CIatan2": "atan2", "_CIfmod": "fmod",
+}
+_CRT_UNARY_DBL = {
+    "floor": "floor", "ceil": "ceil", "sqrt": "sqrt",
+    "sin": "sin", "cos": "cos", "tan": "tan", "asin": "asin", "acos": "acos",
+}
+
+
+def emit_inline_iat(sym: str, is_jmp: bool):
+    """Inline ultra-hot MSVCR80 math/mem & Interlocked IAT calls directly into lifted C."""
+    if "!" not in sym:
+        return None
+    dll, name = sym.split("!", 1)
+    dl = dll.lower()
+    off = 4 if is_jmp else 0
+    tail = " cpu->esp += 4u; return;" if is_jmp else ""
+    if dl.startswith("msvcr"):
+        if name in ("memcpy", "memmove"):
+            return (f"{{ uint32_t _d = mem_r32(cpu, cpu->esp + {off}u), "
+                    f"_s = mem_r32(cpu, cpu->esp + {off+4}u), "
+                    f"_n = mem_r32(cpu, cpu->esp + {off+8}u); "
+                    f"if (_n && (uint64_t)_d + _n <= cpu->mem_size && (uint64_t)_s + _n <= cpu->mem_size) "
+                    f"memmove(_mem + _d, _mem + _s, _n); "
+                    f"cpu->eax = _d;{tail} }}")
+        if name == "memset":
+            return (f"{{ uint32_t _d = mem_r32(cpu, cpu->esp + {off}u), "
+                    f"_v = mem_r32(cpu, cpu->esp + {off+4}u), "
+                    f"_n = mem_r32(cpu, cpu->esp + {off+8}u); "
+                    f"if (_n && (uint64_t)_d + _n <= cpu->mem_size) "
+                    f"memset(_mem + _d, (uint8_t)_v, _n); "
+                    f"cpu->eax = _d;{tail} }}")
+        if name in _CRT_UNARY_CI:
+            fn = _CRT_UNARY_CI[name]
+            return f"{{ double *_p = fpu_slot(cpu, 0); *_p = {fn}(*_p);{tail} }}"
+        if name in _CRT_BINARY_CI:
+            fn = _CRT_BINARY_CI[name]
+            return f"{{ double _y = fpu_pop(cpu); double *_p = fpu_slot(cpu, 0); *_p = {fn}(*_p, _y);{tail} }}"
+        if name in _CRT_UNARY_DBL:
+            fn = _CRT_UNARY_DBL[name]
+            return f"{{ double _x = mem_rf64(cpu, cpu->esp + {off}u); fpu_push(cpu, {fn}(_x)); cpu->eax = 0u;{tail} }}"
+    elif dl == "kernel32.dll":
+        st_pop = 8 if is_jmp else 4
+        st_ret = " return;" if is_jmp else ""
+        if name == "InterlockedIncrement":
+            return (f"{{ uint32_t _p = mem_r32(cpu, cpu->esp + {off}u); "
+                    f"cpu->eax = _p ? (uint32_t)__sync_add_and_fetch((int32_t *)(_mem + _p), 1) : 1u; "
+                    f"cpu->esp += {st_pop}u;{st_ret} }}")
+        if name == "InterlockedDecrement":
+            return (f"{{ uint32_t _p = mem_r32(cpu, cpu->esp + {off}u); "
+                    f"cpu->eax = _p ? (uint32_t)__sync_sub_and_fetch((int32_t *)(_mem + _p), 1) : 0u; "
+                    f"cpu->esp += {st_pop}u;{st_ret} }}")
+    return None
+
+
+def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False, thunk_iat=None):
     mnem = ins.mnemonic
     ops = ins.operands
     pc = ins.address
@@ -689,9 +749,23 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
             t = ops[0].imm & 0xFFFFFFFF
             if t == next_pc:
                 return f"push32(cpu, 0x{next_pc:08x}u);"
+            if thunk_iat and t in thunk_iat:
+                inl = emit_inline_iat(thunk_iat[t], is_jmp=False)
+                if inl is not None:
+                    return inl
             if t in func_addrs and t not in HOOKED_TARGETS:
                 return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu, _mem);"
             return f"push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, 0x{t:08x}u);"
+        if (
+            ops[0].type == cx86.X86_OP_MEM
+            and ops[0].mem.base == 0
+            and ops[0].mem.index == 0
+            and (ops[0].mem.disp & 0xFFFFFFFF) in iat
+        ):
+            ea = ops[0].mem.disp & 0xFFFFFFFF
+            inl = emit_inline_iat(iat[ea], is_jmp=False)
+            if inl is not None:
+                return inl
         target_expr = read_op(ops[0], 4)
         return f"{{ uint32_t _t = {target_expr}; push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, _t); }}"
 
@@ -707,6 +781,9 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
             and (ops[0].mem.disp & 0xFFFFFFFF) in iat
         ):
             ea = ops[0].mem.disp & 0xFFFFFFFF
+            inl = emit_inline_iat(iat[ea], is_jmp=True)
+            if inl is not None:
+                return inl
             return f"recomp_call(cpu, mem_r32(cpu, 0x{ea:08x}u)); return;"
         # Switch / indirect jump
         target_expr = read_op(ops[0], 4)
@@ -1819,6 +1896,24 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
 
     print(f"[lift] Interprocedural ret-flag analysis: {len(flags_live_on_ret)}/{len(sorted_funcs)} callees keep flags live at ret ({time.time()-t0:.2f}s)")
 
+    # Identify 1-instruction IAT jump thunks (e.g. fn_01040b96 -> MSVCR80.dll!memcpy)
+    # so direct calls to them can inline hot math/memory intrinsics directly.
+    thunk_iat = {}
+    for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
+        if len(ordered_pcs) == 1 and ordered_pcs[0] == faddr:
+            ins0 = local_ins[faddr]
+            if (
+                ins0.mnemonic == "jmp"
+                and ins0.operands
+                and ins0.operands[0].type == cx86.X86_OP_MEM
+                and ins0.operands[0].mem.base == 0
+                and ins0.operands[0].mem.index == 0
+            ):
+                ea = ins0.operands[0].mem.disp & 0xFFFFFFFF
+                if ea in iat and emit_inline_iat(iat[ea], is_jmp=False) is not None:
+                    thunk_iat[faddr] = iat[ea]
+    print(f"[lift] Inlineable IAT thunks: {len(thunk_iat)}")
+
     func_bodies = []  # (addr, code_str)
     for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
         # Emit C function
@@ -1943,7 +2038,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     continue
             try:
                 stmt = lift_instruction(ins, funcs, local_labels, switch_targets, iat, unimpl_counts,
-                                        flags_dead=not flags_live_out[pc])
+                                        flags_dead=not flags_live_out[pc], thunk_iat=thunk_iat)
             except Exception as ex:
                 unimpl_counts[f"ERR:{ins.mnemonic}({ex})"] += 1
                 esc = f"{ins.mnemonic} {ins.op_str}".replace('"', '\\"')
