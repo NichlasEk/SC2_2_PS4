@@ -1175,7 +1175,7 @@ def emit_inline_iat(sym: str, is_jmp: bool):
     return None
 
 
-def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False, thunk_iat=None, inline_leaf=None):
+def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False, thunk_iat=None, inline_leaf=None, static_inline_leaves=None):
     mnem = ins.mnemonic
     ops = ins.operands
     pc = ins.address
@@ -1229,6 +1229,8 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
                     return inl
             if inline_leaf and flags_dead and t in inline_leaf:
                 return inline_leaf[t]
+            if static_inline_leaves and t in static_inline_leaves:
+                return f"push32(cpu, 0x{next_pc:08x}u); inl_fn_{t:08x}(cpu, _mem);"
             if t in func_addrs and t not in HOOKED_TARGETS:
                 return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu, _mem);"
             return f"push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, 0x{t:08x}u);"
@@ -2460,6 +2462,38 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         inline_leaf[faddr] = "/* inline ret */" if not stmts else ("{ " + " ".join(stmts) + " }")
     print(f"[lift] Inlineable tiny leaf functions: {len(inline_leaf)}")
 
+    # Pre-scan small acyclic leaf functions (2..14 instructions, no calls/external jumps/loops)
+    # that are called directly, and emit them as `static inline inl_fn_xxxxxxxx` in leaf_inline.h
+    # so Clang -O2 can inline stack-arg getters, ebp-frame helpers, and null-check getters!
+    direct_called = set()
+    for _, local_ins, _, ordered_pcs in func_decoded:
+        for pc in ordered_pcs:
+            ins = local_ins[pc]
+            if ins.mnemonic == "call" and ins.operands and ins.operands[0].type == cx86.X86_OP_IMM:
+                direct_called.add(ins.operands[0].imm & 0xFFFFFFFF)
+    static_inline_leaves = set()
+    for faddr, local_ins, _, ordered_pcs in func_decoded:
+        if faddr not in direct_called or faddr in HOOKED_TARGETS or faddr in inline_leaf or faddr in thunk_iat:
+            continue
+        if not (2 <= len(ordered_pcs) <= 14) or ordered_pcs[0] != faddr:
+            continue
+        ok = True
+        for pc in ordered_pcs:
+            ins = local_ins[pc]
+            m = strip_mnem_prefix(ins.mnemonic)
+            if m in ("call", "int", "int3", "into", "hlt", "ud2", "retf", "iret", "iretd",
+                     "loop", "loope", "loopz", "loopne", "loopnz", "jecxz"):
+                ok = False; break
+            if m == "jmp" or (m.startswith("j") and m[1:] in CC_MAP):
+                if not ins.operands or ins.operands[0].type != cx86.X86_OP_IMM:
+                    ok = False; break
+                tgt = ins.operands[0].imm & 0xFFFFFFFF
+                if tgt not in local_ins or tgt <= pc:
+                    ok = False; break
+        if ok:
+            static_inline_leaves.add(faddr)
+    print(f"[lift] Static-inline leaf functions (leaf_inline.h): {len(static_inline_leaves)}")
+
     func_bodies = []  # (addr, code_str)
     for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
         # Emit C function
@@ -2654,7 +2688,8 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 continue
             try:
                 stmt = lift_instruction(ins, funcs, local_labels, switch_targets, iat, unimpl_counts,
-                                        flags_dead=not flags_live_out[pc], thunk_iat=thunk_iat, inline_leaf=inline_leaf)
+                                        flags_dead=not flags_live_out[pc], thunk_iat=thunk_iat,
+                                        inline_leaf=inline_leaf, static_inline_leaves=static_inline_leaves)
             except Exception as ex:
                 unimpl_counts[f"ERR:{ins.mnemonic}({ex})"] += 1
                 esc = f"{ins.mnemonic} {ins.op_str}".replace('"', '\\"')
@@ -2680,12 +2715,22 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
             f.write(f"void fn_{addr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem);\n")
         f.write("#endif\n")
 
+    # Write leaf_inline.h
+    with open(out_dir / "leaf_inline.h", "w") as f:
+        f.write("#ifndef RECOMP_LEAF_INLINE_H\n#define RECOMP_LEAF_INLINE_H\n#include \"recomp_cpu.h\"\n#include \"funcs.h\"\n\n")
+        for addr, body in func_bodies:
+            if addr in static_inline_leaves:
+                inl_body = body.replace(f"void fn_{addr:08x}(", f"static inline void inl_fn_{addr:08x}(", 1)
+                f.write(inl_body)
+                f.write("\n\n")
+        f.write("#endif\n")
+
     # Write sharded chunks
     chunk_size = (len(func_bodies) + num_chunks - 1) // num_chunks
     for ci in range(num_chunks):
         sub = func_bodies[ci * chunk_size : (ci + 1) * chunk_size]
         with open(out_dir / f"chunk_{ci:02d}.c", "w") as f:
-            f.write('#define RECOMP_LIFTED_UNIT 1\n#include "recomp_cpu.h"\n#include "funcs.h"\n\n')
+            f.write('#define RECOMP_LIFTED_UNIT 1\n#include "recomp_cpu.h"\n#include "funcs.h"\n#include "leaf_inline.h"\n\n')
             for _, body in sub:
                 f.write(body)
                 f.write("\n\n")
