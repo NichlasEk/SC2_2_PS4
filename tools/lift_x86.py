@@ -651,11 +651,16 @@ def build_fp_cc_stmt(ins, cc):
     return f"double _fa = *fpu_slot(cpu, 0), _fb = *fpu_slot(cpu, {idx});{pop_s} int _fc = {cond};"
 
 
-_X87_ST0_BIN = {
-    "fadd": ("+", False, False), "fsub": ("-", False, False), "fsubr": ("-", True, False),
-    "fmul": ("*", False, False), "fdiv": ("/", False, False), "fdivr": ("/", True, False),
-    "fiadd": ("+", False, True), "fisub": ("-", False, True), "fisubr": ("-", True, True),
-    "fimul": ("*", False, True), "fidiv": ("/", False, True), "fidivr": ("/", True, True),
+_X87_BIN_INFO = {
+    "fadd": ("+", False, False, False), "faddp": ("+", False, False, True),
+    "fsub": ("-", False, False, False), "fsubp": ("-", False, False, True),
+    "fsubr": ("-", True, False, False), "fsubrp": ("-", True, False, True),
+    "fmul": ("*", False, False, False), "fmulp": ("*", False, False, True),
+    "fdiv": ("/", False, False, False), "fdivp": ("/", False, False, True),
+    "fdivr": ("/", True, False, False), "fdivrp": ("/", True, False, True),
+    "fiadd": ("+", False, True, False), "fisub": ("-", False, True, False),
+    "fisubr": ("-", True, True, False), "fimul": ("*", False, True, False),
+    "fidiv": ("/", False, True, False), "fidivr": ("/", True, True, False),
 }
 _X87_MID_INT = {
     "mov", "movzx", "movsx", "lea", "nop", "push", "pop",
@@ -676,6 +681,18 @@ def _x87_read_mem(op, is_int: bool):
     return None
 
 
+def _x87_store_mem(mnem: str, op, var: str):
+    ea = mem_addr_fast(op)
+    if mnem in ("fst", "fstp"):
+        if op.size == 4: return f"mem_wf32(cpu, {ea}, (float){var});"
+        if op.size == 8: return f"mem_wf64(cpu, {ea}, {var});"
+    elif mnem in ("fist", "fistp"):
+        if op.size == 2: return f"mem_w16(cpu, {ea}, (uint16_t)(int16_t)fpu_round_int(cpu, {var}));"
+        if op.size == 4: return f"mem_w32(cpu, {ea}, (uint32_t)(int32_t)fpu_round_int(cpu, {var}));"
+        if op.size == 8: return f"mem_w64(cpu, {ea}, (uint64_t)fpu_round_int(cpu, {var}));"
+    return None
+
+
 def _x87_chain_start(ins):
     m = ins.mnemonic
     ops = ins.operands
@@ -688,18 +705,138 @@ def _x87_chain_start(ins):
     return None
 
 
-def _x87_chain_end(ins):
-    m = ins.mnemonic
-    ops = ins.operands
-    if m == "fstp" and ops and ops[0].type == cx86.X86_OP_MEM:
-        ea = mem_addr_fast(ops[0])
-        if ops[0].size == 4: return f"mem_wf32(cpu, {ea}, (float)_ft);"
-        if ops[0].size == 8: return f"mem_wf64(cpu, {ea}, _ft);"
-    if m == "fistp" and ops and ops[0].type == cx86.X86_OP_MEM:
-        ea = mem_addr_fast(ops[0])
-        if ops[0].size == 2: return f"mem_w16(cpu, {ea}, (uint16_t)(int16_t)fpu_round_int(cpu, _ft));"
-        if ops[0].size == 4: return f"mem_w32(cpu, {ea}, (uint32_t)(int32_t)fpu_round_int(cpu, _ft));"
-        if ops[0].size == 8: return f"mem_w64(cpu, {ea}, (uint64_t)fpu_round_int(cpu, _ft));"
+def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i):
+    """Try to promote a closed multi-depth x87 chain (entry depth 0 -> exit depth 0,
+    max depth 6, up to 36 instructions) into local `double _f0.._f5` registers.
+    Returns (end_k, max_depth, steps) where steps is a list of (kind, payload) or None."""
+    n_pcs = len(ordered_pcs)
+    ins0 = local_ins[ordered_pcs[start_i]]
+    init0 = _x87_chain_start(ins0)
+    if init0 is None or start_i + 1 >= n_pcs:
+        return None
+    depth = 1
+    max_depth = 1
+    steps = [("raw", f"_f0 = {init0};")]
+    prev_pc = ordered_pcs[start_i]
+    prev_sz = ins0.size
+    for k in range(start_i + 1, min(start_i + 36, n_pcs)):
+        kpc = ordered_pcs[k]
+        if kpc != prev_pc + prev_sz or kpc in local_labels:
+            return None
+        ins = local_ins[kpc]
+        m = ins.mnemonic
+        ops = ins.operands
+        top = depth - 1
+        # Push ops
+        if m in ("fld", "fild", "fldz", "fld1"):
+            if depth >= 6:
+                return None
+            if m == "fld" and ops and ops[0].type == cx86.X86_OP_REG:
+                idx = ST_REGS.get(ops[0].reg)
+                if idx is None or idx >= depth:
+                    return None
+                steps.append(("raw", f"_f{depth} = _f{top - idx};"))
+            else:
+                v = _x87_chain_start(ins)
+                if v is None:
+                    return None
+                steps.append(("raw", f"_f{depth} = {v};"))
+            depth += 1
+            if depth > max_depth:
+                max_depth = depth
+        # Unary ops on st(0)
+        elif m == "fchs":
+            steps.append(("raw", f"_f{top} = -_f{top};"))
+        elif m == "fabs":
+            steps.append(("raw", f"_f{top} = fabs(_f{top});"))
+        elif m == "fsqrt":
+            steps.append(("raw", f"_f{top} = sqrt(_f{top});"))
+        # Swap
+        elif m == "fxch":
+            idx = ST_REGS.get(ops[-1].reg) if ops else 1
+            if idx is None or idx >= depth:
+                return None
+            if idx != 0:
+                o = top - idx
+                steps.append(("raw", f"{{ double _t = _f{top}; _f{top} = _f{o}; _f{o} = _t; }}"))
+        # Store / Store-pop
+        elif m in ("fst", "fstp", "fist", "fistp"):
+            is_pop = m.endswith("p")
+            if ops and ops[0].type == cx86.X86_OP_REG:
+                idx = ST_REGS.get(ops[0].reg)
+                if idx is None or idx >= depth:
+                    return None
+                if idx != 0:
+                    steps.append(("raw", f"_f{top - idx} = _f{top};"))
+            elif ops and ops[0].type == cx86.X86_OP_MEM:
+                s = _x87_store_mem(m, ops[0], f"_f{top}")
+                if s is None:
+                    return None
+                steps.append(("raw", s))
+            else:
+                return None
+            if is_pop:
+                depth -= 1
+                if depth == 0:
+                    return (k, max_depth, steps)
+        # Binary arithmetic
+        elif m in _X87_BIN_INFO:
+            c_op, is_rev, is_int, is_pop = _X87_BIN_INFO[m]
+            if len(ops) == 0:
+                if depth < 2:
+                    return None
+                lhs, rhs = (f"_f{top}", f"_f{top - 1}") if is_rev else (f"_f{top - 1}", f"_f{top}")
+                steps.append(("raw", f"_f{top - 1} = ({lhs}) {c_op} ({rhs});"))
+                depth -= 1
+            elif len(ops) == 1:
+                if ops[0].type == cx86.X86_OP_MEM:
+                    if is_pop:
+                        return None
+                    rv = _x87_read_mem(ops[0], is_int)
+                    if rv is None:
+                        return None
+                    lhs, rhs = (rv, f"_f{top}") if is_rev else (f"_f{top}", rv)
+                    steps.append(("raw", f"_f{top} = ({lhs}) {c_op} ({rhs});"))
+                elif ops[0].type == cx86.X86_OP_REG:
+                    idx = ST_REGS.get(ops[0].reg)
+                    if idx is None or idx >= depth:
+                        return None
+                    if is_pop:
+                        if idx == 0:
+                            return None
+                        o = top - idx
+                        lhs, rhs = (f"_f{top}", f"_f{o}") if is_rev else (f"_f{o}", f"_f{top}")
+                        steps.append(("raw", f"_f{o} = ({lhs}) {c_op} ({rhs});"))
+                        depth -= 1
+                    else:
+                        o = top - idx
+                        lhs, rhs = (f"_f{o}", f"_f{top}") if is_rev else (f"_f{top}", f"_f{o}")
+                        steps.append(("raw", f"_f{top} = ({lhs}) {c_op} ({rhs});"))
+                else:
+                    return None
+            elif len(ops) == 2:
+                d_idx = ST_REGS.get(ops[0].reg)
+                s_idx = ST_REGS.get(ops[1].reg)
+                if d_idx is None or s_idx is None or d_idx >= depth or s_idx >= depth:
+                    return None
+                if is_pop and d_idx == 0:
+                    return None
+                dv, sv = f"_f{top - d_idx}", f"_f{top - s_idx}"
+                lhs, rhs = (sv, dv) if is_rev else (dv, sv)
+                steps.append(("raw", f"{dv} = ({lhs}) {c_op} ({rhs});"))
+                if is_pop:
+                    depth -= 1
+            else:
+                return None
+            if depth == 0:
+                return (k, max_depth, steps)
+        # Safe intervening integer op
+        elif m in _X87_MID_INT:
+            steps.append(("int", kpc))
+        else:
+            return None
+        prev_pc = kpc
+        prev_sz = ins.size
     return None
 
 
@@ -2145,78 +2282,45 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                             lines.append(f"    {branch_target_call(fall, funcs)}")
                     i = fused_k + 1
                     continue
-            # Try promoting straight-line x87 (fld/fild/fldz/fld1 -> st(0)-only ops -> fstp/fistp)
-            # into a local `double _ft` register so Clang keeps it in XMM without cpu->st[] traffic.
-            x87_init = _x87_chain_start(ins)
-            if x87_init is not None and i + 1 < n_pcs:
-                x87_end_k = None
-                x87_end_stmt = None
-                prev_pc = pc
-                prev_sz = ins.size
-                for k in range(i + 1, min(i + 14, n_pcs)):
-                    kpc = ordered_pcs[k]
-                    if kpc != prev_pc + prev_sz or kpc in local_labels:
-                        break
-                    kins = local_ins[kpc]
-                    end_s = _x87_chain_end(kins)
-                    if end_s is not None:
-                        x87_end_k = k
-                        x87_end_stmt = end_s
-                        break
-                    km = kins.mnemonic
-                    if km in ("fchs", "fabs", "fsqrt"):
-                        pass
-                    elif km in _X87_ST0_BIN and len(kins.operands) == 1 and kins.operands[0].type == cx86.X86_OP_MEM and _x87_read_mem(kins.operands[0], _X87_ST0_BIN[km][2]) is not None:
-                        pass
-                    elif km in _X87_MID_INT:
-                        pass
-                    else:
-                        break
-                    prev_pc = kpc
-                    prev_sz = kins.size
-                if x87_end_k is not None:
-                    # Fast raw copy for adjacent fld dword [src]; fstp dword [dst]
-                    if (
-                        x87_end_k == i + 1
-                        and ins.mnemonic == "fld"
-                        and local_ins[ordered_pcs[x87_end_k]].mnemonic == "fstp"
-                        and ins.operands[0].size == 4
-                        and local_ins[ordered_pcs[x87_end_k]].operands[0].size == 4
-                    ):
-                        lines.append(f"    mem_w32(cpu, {mem_addr_fast(local_ins[ordered_pcs[x87_end_k]].operands[0])}, mem_r32(cpu, {mem_addr_fast(ins.operands[0])}));")
-                    else:
-                        lines.append(f"    {{ double _ft = {x87_init};")
-                        for mid_i in range(i + 1, x87_end_k):
-                            mpc = ordered_pcs[mid_i]
-                            mins = local_ins[mpc]
-                            mm = mins.mnemonic
-                            if mm == "fchs":
-                                lines.append("    _ft = -_ft;")
-                            elif mm == "fabs":
-                                lines.append("    _ft = fabs(_ft);")
-                            elif mm == "fsqrt":
-                                lines.append("    _ft = sqrt(_ft);")
-                            elif mm in _X87_ST0_BIN:
-                                c_op, is_rev, is_int = _X87_ST0_BIN[mm]
-                                rv = _x87_read_mem(mins.operands[0], is_int)
-                                lines.append(f"    _ft = ({rv}) {c_op} _ft;" if is_rev else f"    _ft = _ft {c_op} ({rv});")
-                            else:
-                                try:
-                                    ms = lift_instruction(mins, funcs, local_labels, switch_targets, iat, unimpl_counts,
-                                                          flags_dead=not flags_live_out[mpc], thunk_iat=thunk_iat)
-                                except Exception as e:
-                                    ms = f"/* LIFT ERR 0x{mpc:08x}: {e} */"
-                                lines.append(f"    {ms}")
-                        lines.append(f"    {x87_end_stmt} }}")
-                    end_ins = local_ins[ordered_pcs[x87_end_k]]
-                    fall = ordered_pcs[x87_end_k] + end_ins.size
-                    if x87_end_k + 1 >= n_pcs or ordered_pcs[x87_end_k + 1] != fall:
-                        if fall in local_labels:
-                            lines.append(f"    goto L_{fall:08x};")
-                        elif fall in funcs:
-                            lines.append(f"    {branch_target_call(fall, funcs)}")
-                    i = x87_end_k + 1
-                    continue
+            # Try promoting closed multi-depth x87 chains (depth 0 -> 1..6 -> 0) into local
+            # `double _f0.._f5` registers so Clang keeps full 3D expressions in XMM registers.
+            x87_res = _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, i)
+            if x87_res is not None:
+                x87_end_k, x87_max_d, x87_steps = x87_res
+                end_ins = local_ins[ordered_pcs[x87_end_k]]
+                if (
+                    x87_end_k == i + 1
+                    and ins.mnemonic == "fld"
+                    and end_ins.mnemonic == "fstp"
+                    and ins.operands[0].type == cx86.X86_OP_MEM
+                    and end_ins.operands[0].type == cx86.X86_OP_MEM
+                    and ins.operands[0].size == 4
+                    and end_ins.operands[0].size == 4
+                ):
+                    lines.append(f"    mem_w32(cpu, {mem_addr_fast(end_ins.operands[0])}, mem_r32(cpu, {mem_addr_fast(ins.operands[0])}));")
+                else:
+                    decls = ", ".join(f"_f{d}" for d in range(x87_max_d))
+                    lines.append(f"    {{ double {decls};")
+                    for skind, spayload in x87_steps:
+                        if skind == "raw":
+                            lines.append(f"    {spayload}")
+                        else:
+                            mins = local_ins[spayload]
+                            try:
+                                ms = lift_instruction(mins, funcs, local_labels, switch_targets, iat, unimpl_counts,
+                                                      flags_dead=not flags_live_out[spayload], thunk_iat=thunk_iat)
+                            except Exception as e:
+                                ms = f"/* LIFT ERR 0x{spayload:08x}: {e} */"
+                            lines.append(f"    {ms}")
+                    lines.append("    }")
+                fall = ordered_pcs[x87_end_k] + end_ins.size
+                if x87_end_k + 1 >= n_pcs or ordered_pcs[x87_end_k + 1] != fall:
+                    if fall in local_labels:
+                        lines.append(f"    goto L_{fall:08x};")
+                    elif fall in funcs:
+                        lines.append(f"    {branch_target_call(fall, funcs)}")
+                i = x87_end_k + 1
+                continue
             try:
                 stmt = lift_instruction(ins, funcs, local_labels, switch_targets, iat, unimpl_counts,
                                         flags_dead=not flags_live_out[pc], thunk_iat=thunk_iat)
