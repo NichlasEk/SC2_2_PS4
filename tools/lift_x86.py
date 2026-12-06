@@ -651,6 +651,143 @@ def build_fp_cc_stmt(ins, cc):
     return f"double _fa = *fpu_slot(cpu, 0), _fb = *fpu_slot(cpu, {idx});{pop_s} int _fc = {cond};"
 
 
+_FCOM_OPS = ("fcom", "fcomp", "fucom", "fucomp", "fcompp", "ftst")
+_FCOM_MASK_CC = {
+    (0x41, "e"):  "(_fa > _fb)",               (0x41, "z"):  "(_fa > _fb)",
+    (0x41, "ne"): "(!(_fa > _fb))",            (0x41, "nz"): "(!(_fa > _fb))",
+    (0x41, "p"):  "(!(_fa <= _fb))",           (0x41, "pe"): "(!(_fa <= _fb))",
+    (0x41, "np"): "(_fa <= _fb)",              (0x41, "po"): "(_fa <= _fb)",
+    (0x05, "e"):  "(_fa >= _fb)",              (0x05, "z"):  "(_fa >= _fb)",
+    (0x05, "ne"): "(!(_fa >= _fb))",           (0x05, "nz"): "(!(_fa >= _fb))",
+    (0x05, "p"):  "(!(_fa < _fb))",            (0x05, "pe"): "(!(_fa < _fb))",
+    (0x05, "np"): "(_fa < _fb)",               (0x05, "po"): "(_fa < _fb)",
+    (0x44, "e"):  "((_fa < _fb) || (_fa > _fb))",  (0x44, "z"):  "((_fa < _fb) || (_fa > _fb))",
+    (0x44, "ne"): "(!((_fa < _fb) || (_fa > _fb)))", (0x44, "nz"): "(!((_fa < _fb) || (_fa > _fb)))",
+    (0x44, "p"):  "(!(_fa == _fb))",           (0x44, "pe"): "(!(_fa == _fb))",
+    (0x44, "np"): "(_fa == _fb)",              (0x44, "po"): "(_fa == _fb)",
+    (0x01, "e"):  "(_fa >= _fb)",              (0x01, "z"):  "(_fa >= _fb)",
+    (0x01, "ne"): "(!(_fa >= _fb))",           (0x01, "nz"): "(!(_fa >= _fb))",
+    (0x40, "e"):  "((_fa < _fb) || (_fa > _fb))",  (0x40, "z"):  "((_fa < _fb) || (_fa > _fb))",
+    (0x40, "ne"): "(!((_fa < _fb) || (_fa > _fb)))", (0x40, "nz"): "(!((_fa < _fb) || (_fa > _fb)))",
+}
+_EAX_REGS = {cx86.X86_REG_EAX, cx86.X86_REG_AX, cx86.X86_REG_AL, cx86.X86_REG_AH}
+_FCOM_SAFE_MID = {
+    "fstp", "fst", "fld", "fild", "fldz", "fld1", "fxch", "fchs", "fabs",
+    "fadd", "faddp", "fsub", "fsubp", "fsubr", "fsubrp",
+    "fmul", "fmulp", "fdiv", "fdivp", "fdivr", "fdivrp",
+    "fist", "fistp", "mov", "movzx", "movsx", "lea", "nop",
+}
+
+
+def _ins_touches_eax(ins) -> bool:
+    for op in ins.operands:
+        if op.type == cx86.X86_OP_REG and op.reg in _EAX_REGS:
+            return True
+        if op.type == cx86.X86_OP_MEM:
+            if op.mem.base in _EAX_REGS or op.mem.index in _EAX_REGS:
+                return True
+    return False
+
+
+def _try_fuse_fcom_fnstsw(ordered_pcs, local_ins, local_labels, flags_live_out, start_idx):
+    """Try fusing:
+      fcom/fcomp/fucom/fucomp/fcompp/ftst
+      + fnstsw/fstsw ax
+      + [0..3 safe ops not touching eax/ax/ah/al]
+      + test ah, imm (imm in 0x41/0x05/0x44/0x01/0x40)
+      + [0..2 FLAG_PRESERVING_SAFE ops]
+      + jcc/setcc/cmovcc (with flags dead after consumer)
+    Returns (end_idx, cmp_stmt, mid_indices, kind, jins) or None.
+    """
+    n_pcs = len(ordered_pcs)
+    if start_idx + 3 >= n_pcs:
+        return None
+    pc0 = ordered_pcs[start_idx]
+    ins0 = local_ins[pc0]
+    m0 = ins0.mnemonic
+    if m0 not in _FCOM_OPS:
+        return None
+    pc1 = ordered_pcs[start_idx + 1]
+    if pc1 != pc0 + ins0.size or pc1 in local_labels:
+        return None
+    ins1 = local_ins[pc1]
+    if ins1.mnemonic not in ("fnstsw", "fstsw"):
+        return None
+    if len(ins1.operands) != 1 or ins1.operands[0].type != cx86.X86_OP_REG or ins1.operands[0].reg != cx86.X86_REG_AX:
+        return None
+
+    # Build _fa, _fb, pop_s
+    ops0 = ins0.operands
+    if m0 == "ftst":
+        fb_expr = "0.0"
+        pop_s = ""
+    elif m0 == "fcompp":
+        fb_expr = "*fpu_slot(cpu, 1)"
+        pop_s = " fpu_pop(cpu); fpu_pop(cpu);"
+    else:
+        if len(ops0) == 0:
+            fb_expr = "*fpu_slot(cpu, 1)"
+        elif ops0[0].type == cx86.X86_OP_REG:
+            fb_expr = f"*fpu_slot(cpu, {ST_REGS[ops0[0].reg]})"
+        elif ops0[0].type == cx86.X86_OP_MEM:
+            ea = mem_addr_fast(ops0[0])
+            if ops0[0].size == 4:
+                fb_expr = f"(double)mem_rf32(cpu, {ea})"
+            elif ops0[0].size == 8:
+                fb_expr = f"mem_rf64(cpu, {ea})"
+            else:
+                return None
+        else:
+            return None
+        pop_s = " fpu_pop(cpu);" if m0.endswith("p") else ""
+
+    # Scan for `test ah, imm` after 0..3 safe mid ops
+    prev_pc, prev_sz = pc1, ins1.size
+    mid_indices = []
+    test_idx = None
+    mask = None
+    for k in range(start_idx + 2, min(start_idx + 6, n_pcs)):
+        kpc = ordered_pcs[k]
+        if kpc != prev_pc + prev_sz or kpc in local_labels:
+            return None
+        kins = local_ins[kpc]
+        if (kins.mnemonic == "test" and len(kins.operands) == 2
+                and kins.operands[0].type == cx86.X86_OP_REG
+                and kins.operands[0].reg == cx86.X86_REG_AH
+                and kins.operands[1].type == cx86.X86_OP_IMM):
+            test_idx = k
+            mask = kins.operands[1].imm & 0xFF
+            prev_pc, prev_sz = kpc, kins.size
+            break
+        if kins.mnemonic not in _FCOM_SAFE_MID or _ins_touches_eax(kins):
+            return None
+        mid_indices.append(k)
+        prev_pc, prev_sz = kpc, kins.size
+    if test_idx is None:
+        return None
+
+    # Scan for jcc/setcc/cmovcc after 0..2 FLAG_PRESERVING_SAFE ops
+    for k in range(test_idx + 1, min(test_idx + 4, n_pcs)):
+        kpc = ordered_pcs[k]
+        if kpc != prev_pc + prev_sz or kpc in local_labels:
+            return None
+        kins = local_ins[kpc]
+        kind, cc = extract_flag_consumer_cc(kins)
+        if kind is not None:
+            if flags_live_out[kpc]:
+                return None
+            cond = _FCOM_MASK_CC.get((mask, cc))
+            if cond is None:
+                return None
+            cmp_stmt = f"double _fa = *fpu_slot(cpu, 0), _fb = {fb_expr};{pop_s} int _fc = {cond};"
+            return (k, cmp_stmt, mid_indices, kind, kins)
+        if kins.mnemonic not in FLAG_PRESERVING_SAFE or _ins_touches_eax(kins):
+            return None
+        mid_indices.append(k)
+        prev_pc, prev_sz = kpc, kins.size
+    return None
+
+
 _X87_BIN_INFO = {
     "fadd": ("+", False, False, False), "faddp": ("+", False, False, True),
     "fsub": ("-", False, False, False), "fsubp": ("-", False, False, True),
@@ -1385,6 +1522,8 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         if ops[0].type == cx86.X86_OP_REG:
             idx = ST_REGS[ops[0].reg]
             if mnem == "fstp":
+                if idx == 0:
+                    return "fpu_pop(cpu);"
                 return f"{{ double _v = *fpu_slot(cpu, 0); *fpu_slot(cpu, {idx}) = _v; fpu_pop(cpu); }}"
             return f"*fpu_slot(cpu, {idx}) = *fpu_slot(cpu, 0);"
         ea = mem_addr_fast(ops[0])
@@ -2281,6 +2420,29 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         elif fall in funcs:
                             lines.append(f"    {branch_target_call(fall, funcs)}")
                     i = fused_k + 1
+                    continue
+            # Try fusing legacy x87 fcom*/fucom*/ftst + fnstsw ax + test ah, imm + jcc/setcc/cmovcc.
+            if ins.mnemonic in _FCOM_OPS:
+                fcom_res = _try_fuse_fcom_fnstsw(ordered_pcs, local_ins, local_labels, flags_live_out, i)
+                if fcom_res is not None:
+                    fcom_end_k, fcom_stmt, fcom_mids, fcom_kind, fcom_jins = fcom_res
+                    fcom_jpc = ordered_pcs[fcom_end_k]
+                    lines.append(f"    {{ {fcom_stmt}")
+                    for mid_i in fcom_mids:
+                        mins = local_ins[ordered_pcs[mid_i]]
+                        try:
+                            ms = lift_instruction(mins, funcs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=True, thunk_iat=thunk_iat)
+                        except Exception as e:
+                            ms = f"/* LIFT ERR 0x{mins.address:08x}: {e} */"
+                        lines.append(f"    {ms}")
+                    lines.append(f"    {emit_fused_consumer(fcom_kind, fcom_jins, '_fc', funcs, local_labels)} }}")
+                    fall = fcom_jpc + fcom_jins.size
+                    if fcom_end_k + 1 >= n_pcs or ordered_pcs[fcom_end_k + 1] != fall:
+                        if fall in local_labels:
+                            lines.append(f"    goto L_{fall:08x};")
+                        elif fall in funcs:
+                            lines.append(f"    {branch_target_call(fall, funcs)}")
+                    i = fcom_end_k + 1
                     continue
             # Try promoting closed multi-depth x87 chains (depth 0 -> 1..6 -> 0) into local
             # `double _f0.._f5` registers so Clang keeps full 3D expressions in XMM registers.

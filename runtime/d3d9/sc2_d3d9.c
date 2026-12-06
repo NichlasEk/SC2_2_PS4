@@ -1925,12 +1925,21 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
             }
         } else if (kind == 3 && (tusage & 2u) && d3dv_ombres()) {
             d.tex[k].source = D3DV_TEX_CIBLE;
-            d.tex[k].id = d3dv_cible(((uint64_t)t << 32) | ((uint64_t)(w & 0xFFFF) << 16) | (h & 0xFFFF), w, h, rd32(t + O_FMT), 1);
-            { static struct { uint64_t h; int k; } vus[128]; static int nvus; int deja = 0;
-              for (int q = 0; q < nvus; q++) if (vus[q].h == g_shaders[sp].hash && vus[q].k == k) { deja = 1; break; }
-              if (!deja && nvus < 128) { vus[nvus].h = g_shaders[sp].hash; vus[nvus++].k = k;
-                  sc2_log("[OMBRES] PS %016llx sampler s%d ← texture de profondeur %u×%u D3DFMT %u (drapeau profondeur_%d)",
-                          (unsigned long long)g_shaders[sp].hash, k, w, h, rd32(t + O_FMT), k); } }
+            uint32_t rt_key = (w & 0xFFFFu) | ((h & 0xFFFFu) << 16);
+            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 255u];
+            if (__builtin_expect(ftc->t == t && ftc->gen == rt_key && ftc->buf == 0x80000002u && ftc->id >= 0, 1)) {
+                d.tex[k].id = ftc->id;
+            } else {
+                d.tex[k].id = d3dv_cible(((uint64_t)t << 32) | ((uint64_t)(w & 0xFFFF) << 16) | (h & 0xFFFF), w, h, rd32(t + O_FMT), 1);
+                if (d.tex[k].id >= 0) {
+                    ftc->t = t; ftc->gen = rt_key; ftc->buf = 0x80000002u; ftc->id = d.tex[k].id;
+                }
+                { static struct { uint64_t h; int k; } vus[128]; static int nvus; int deja = 0;
+                  for (int q = 0; q < nvus; q++) if (vus[q].h == g_shaders[sp].hash && vus[q].k == k) { deja = 1; break; }
+                  if (!deja && nvus < 128) { vus[nvus].h = g_shaders[sp].hash; vus[nvus++].k = k;
+                      sc2_log("[OMBRES] PS %016llx sampler s%d ← texture de profondeur %u×%u D3DFMT %u (drapeau profondeur_%d)",
+                              (unsigned long long)g_shaders[sp].hash, k, w, h, rd32(t + O_FMT), k); } }
+            }
         } else if (kind == 3 || kind == 4) {
             uint32_t buf = rd32(t + O_BUF);
             uint32_t tgen = rd32(t + O_GEN);
