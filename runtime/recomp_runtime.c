@@ -1169,14 +1169,14 @@ static __attribute__((noinline)) void recomp_call_slow(RecompCpu *cpu, uint32_t 
         return;
     }
     if (addr >= RECOMP_IAT_TRAMPOLINE_BASE) {
+        if (__builtin_expect(addr >= 0xF2000000u && addr < 0xF20F0000u, 1)) {
+            extern int sc2_com_call(RecompCpu *cpu, uint32_t va);
+            if (sc2_com_call(cpu, addr)) return;
+        }
         if (addr < RECOMP_COM_TRAMPOLINE_BASE) {
             sc2_worker_checkpoint();
             recomp_win32_dispatch(cpu, (addr - RECOMP_IAT_TRAMPOLINE_BASE) >> 2);
             return;
-        }
-        if (addr >= 0xF2000000u && addr < 0xF20F0000u) {
-            extern int sc2_com_call(RecompCpu *cpu, uint32_t va);
-            if (sc2_com_call(cpu, addr)) return;
         }
     }
     dispatch_call(cpu, addr);

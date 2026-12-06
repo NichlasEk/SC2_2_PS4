@@ -484,8 +484,27 @@ int d3dv_dessiner(const d3dv_dessin *d)
 
     RtCmd *c = rt_reserve_slot();
     c->kind = RT_CMD_DRAW;
-    c->u.draw = *d;
     d3dv_dessin *dst = &c->u.draw;
+    /* Copy only active attr[], flux[], and tex[] slots instead of full ~2.1 KB struct */
+    dst->vs = d->vs;
+    dst->ps = d->ps;
+    dst->pixel_shader_hash = d->pixel_shader_hash;
+    dst->topo = d->topo;
+    dst->nattr = d->nattr;
+    if (d->nattr) memcpy(dst->attr, d->attr, (size_t)(d->nattr < 16u ? d->nattr : 16u) * sizeof(d->attr[0]));
+    dst->nflux = d->nflux;
+    if (d->nflux) memcpy(dst->flux, d->flux, (size_t)(d->nflux < 16u ? d->nflux : 16u) * sizeof(d->flux[0]));
+    memcpy(&dst->index, &d->index, offsetof(d3dv_dessin, tex) - offsetof(d3dv_dessin, index));
+    for (int k = 0; k < 16; ++k) {
+        if (d->tex[k].genre_shader) {
+            dst->tex[k] = d->tex[k];
+        } else {
+            dst->tex[k].genre_shader = 0;
+            dst->tex[k].source = 0;
+            dst->tex[k].id = 0;
+        }
+    }
+    memcpy(&dst->blend, &d->blend, sizeof(d3dv_dessin) - offsetof(d3dv_dessin, blend));
 
     /* Snapshot VS constants (deduplicated by gen_vs within the current half) */
     if (dst->cvs) {

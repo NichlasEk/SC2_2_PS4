@@ -3164,32 +3164,21 @@ static void sample_present(CPU *cpu, uint64_t entered, int sampled, uint32_t ret
 }
 #endif
 
-int sc2_com_call(CPU *c, uint32_t va)
+static __attribute__((noinline)) int sc2_com_call_slow(CPU *c, com_class *k, com_meth *m,
+                                                       uint32_t n, uint32_t i, uint32_t ret,
+                                                       uint32_t self, const uint32_t *a, uint64_t cnt)
 {
-    if (va < SC2_COM_BASE || va >= SC2_COM_END) return 0;
-    uint32_t off = va - SC2_COM_BASE;
-    uint32_t n = off >> 12, i = (off & 0xFFFu) >> 4;
-    if (n >= (uint32_t)N_CLASSES || i >= (uint32_t)g_classes[n]->nm) return 0;
-    com_class *k = g_classes[n];
-    com_meth *m = &k->m[i];
-    uint32_t ret = rd32(c->esp), self = k->thiscall ? c->ecx : rd32(c->esp + 4);
-    const uint32_t *a = (const uint32_t *)GPTR(c->esp + (k->thiscall ? 4u : 8u));
-#ifdef __PS4__
-    uint64_t cnt = ++m->n;
-#else
-    uint64_t cnt = __atomic_add_fetch(&m->n, 1, __ATOMIC_RELAXED);
-#endif
-    if (__builtin_expect(!m->fn, 0))
+    if (!m->fn)
         sc2_stop(11, "[D3D9] %s::%s (vtable n°%u, %d args) appelée mais NON IMPLÉMENTÉE (objet 0x%08X, appelant 0x%08X)",
                  k->iface, m->nom, i, m->argc, self, ret);
-    if (__builtin_expect(cnt <= 3, 0)) {
+    if (cnt <= 3) {
         char args[128] = ""; size_t o = 0;
         for (int j = 0; j < m->argc && j < 8; j++)
             o += (size_t)snprintf(args + o, sizeof args - o, "%s0x%X", j ? ", " : "", a[j]);
         sc2_trace("[D3D9] %s::%s(%s)  ← 0x%08X%s", k->iface, m->nom, args, ret, cnt == 3 ? "  (suivants comptés)" : "");
     }
 #ifdef __PS4__
-    int sampled = __builtin_expect(__atomic_load_n(&sample_cpu, __ATOMIC_RELAXED) == c, 0);
+    int sampled = __atomic_load_n(&sample_cpu, __ATOMIC_RELAXED) == c;
     int gap_profile = sampled ? sc2_gap_com_enter(c, ret) : 0;
     uint64_t entered = sampled ? sceKernelGetProcessTime() : 0;
     int gap_outer = sampled && gaps.last_end;
@@ -3227,6 +3216,36 @@ int sc2_com_call(CPU *c, uint32_t va)
     if (gap_profile) sc2_gap_com_leave(c, ret);
 #endif
     return 1;
+}
+
+int sc2_com_call(CPU *c, uint32_t va)
+{
+    if (__builtin_expect(va < SC2_COM_BASE || va >= SC2_COM_END, 0)) return 0;
+    uint32_t off = va - SC2_COM_BASE;
+    uint32_t n = off >> 12, i = (off & 0xFFFu) >> 4;
+    if (__builtin_expect(n >= (uint32_t)N_CLASSES || i >= (uint32_t)g_classes[n]->nm, 0)) return 0;
+    com_class *k = g_classes[n];
+    com_meth *m = &k->m[i];
+    uint32_t esp = c->esp;
+    uint32_t self = k->thiscall ? c->ecx : rd32(esp + 4u);
+    const uint32_t *a = (const uint32_t *)GPTR(esp + (k->thiscall ? 4u : 8u));
+#ifdef __PS4__
+    uint64_t cnt = ++m->n;
+    if (__builtin_expect(__atomic_load_n(&sample_cpu, __ATOMIC_RELAXED) != c &&
+                         cnt > 3u && m->fn != NULL && m->fn != m_Present, 1)) {
+        c->eax = m->fn(c, self, a);
+        c->esp = esp + (k->thiscall ? 4u : 8u) + 4u * (uint32_t)m->argc;
+        return 1;
+    }
+#else
+    uint64_t cnt = __atomic_add_fetch(&m->n, 1, __ATOMIC_RELAXED);
+    if (__builtin_expect(cnt > 3u && m->fn != NULL, 1)) {
+        c->eax = m->fn(c, self, a);
+        c->esp = esp + (k->thiscall ? 4u : 8u) + 4u * (uint32_t)m->argc;
+        return 1;
+    }
+#endif
+    return sc2_com_call_slow(c, k, m, n, i, rd32(esp), self, a, cnt);
 }
 
 void sc2_com_report(void)
