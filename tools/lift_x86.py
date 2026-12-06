@@ -240,6 +240,22 @@ def mem_addr_expr(op) -> str:
     return "(" + " + ".join(parts) + ")"
 
 
+def mem_addr_fast(op) -> str:
+    """Fast 64-bit addressing expression for direct guest memory loads/stores.
+    For [base + small_signed_disp] (|disp| <= 64 KiB, well inside the unmapped
+    Windows NULL guard page), ((uintptr_t)base + (intptr_t)sdisp) cannot wrap
+    around 32-bit zero/4GiB for any valid guest pointer, letting Clang fold the
+    displacement directly into x86-64 disp(%r14,%reg) addressing modes."""
+    m = op.mem
+    if m.base != 0 and m.index == 0 and m.disp != 0:
+        sdisp = ((m.disp + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        if -0x10000 <= sdisp <= 0x10000:
+            if sdisp > 0:
+                return f"((uintptr_t){REG32[m.base]} + (intptr_t){sdisp})"
+            return f"((uintptr_t){REG32[m.base]} - (intptr_t){-sdisp})"
+    return mem_addr_expr(op)
+
+
 def is_fs_mem(op) -> bool:
     return op.type == cx86.X86_OP_MEM and op.mem.segment == cx86.X86_REG_FS
 
@@ -277,7 +293,7 @@ def read_op(op, size_override=None) -> str:
             if disp == 0x2c and sz == 4 and not op.mem.base and not op.mem.index:
                 return "mem_r32(cpu, cpu->fs_teb + 0x2cu)"
             return "0u"
-        ea = mem_addr_expr(op)
+        ea = mem_addr_fast(op)
         if sz == 1:
             return f"mem_r8(cpu, {ea})"
         if sz == 2:
@@ -309,7 +325,7 @@ def write_op(op, val_expr: str, size_override=None) -> str:
             if disp == 0:
                 return f"cpu->fs0 = (uint32_t)({val_expr});"
             return f"(void)({val_expr});"
-        ea = mem_addr_expr(op)
+        ea = mem_addr_fast(op)
         if sz == 1:
             return f"mem_w8(cpu, {ea}, (uint8_t)({val_expr}));"
         if sz == 2:
@@ -941,7 +957,7 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
 
     # ---- x87 FPU ----
     def fpu_read_mem(op, is_int=False) -> str:
-        ea = mem_addr_expr(op)
+        ea = mem_addr_fast(op)
         if is_int:
             if op.size == 2: return f"(double)(int16_t)mem_r16(cpu, {ea})"
             if op.size == 4: return f"(double)(int32_t)mem_r32(cpu, {ea})"
@@ -1128,46 +1144,46 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
     def mm_r(op):  return f"cpu->mm[{MM_REGS[op.reg]}]"
     def read_xmm(op):
         if op.type == cx86.X86_OP_REG: return xmm_r(op)
-        return f"mem_r128(cpu, {mem_addr_expr(op)})"
+        return f"mem_r128(cpu, {mem_addr_fast(op)})"
     def read_mm(op):
         if op.type == cx86.X86_OP_REG: return mm_r(op)
-        return f"mem_rmm(cpu, {mem_addr_expr(op)})"
+        return f"mem_rmm(cpu, {mem_addr_fast(op)})"
     def read_ss(op):
         if op.type == cx86.X86_OP_REG: return f"{xmm_r(op)}.f[0]"
-        return f"mem_rf32(cpu, {mem_addr_expr(op)})"
+        return f"mem_rf32(cpu, {mem_addr_fast(op)})"
     def read_sd(op):
         if op.type == cx86.X86_OP_REG: return f"{xmm_r(op)}.d[0]"
-        return f"mem_rf64(cpu, {mem_addr_expr(op)})"
+        return f"mem_rf64(cpu, {mem_addr_fast(op)})"
 
     if mnem == "movss":
         d, s = ops[0], ops[1]
         if d.type == cx86.X86_OP_REG and s.type == cx86.X86_OP_REG:
             return f"{xmm_r(d)}.u32[0] = {xmm_r(s)}.u32[0];"
         if d.type == cx86.X86_OP_REG:
-            return f"{{ {xmm_r(d)}.u64[0] = 0; {xmm_r(d)}.u64[1] = 0; {xmm_r(d)}.u32[0] = mem_r32(cpu, {mem_addr_expr(s)}); }}"
-        return f"mem_w32(cpu, {mem_addr_expr(d)}, {xmm_r(s)}.u32[0]);"
+            return f"{{ {xmm_r(d)}.u64[0] = 0; {xmm_r(d)}.u64[1] = 0; {xmm_r(d)}.u32[0] = mem_r32(cpu, {mem_addr_fast(s)}); }}"
+        return f"mem_w32(cpu, {mem_addr_fast(d)}, {xmm_r(s)}.u32[0]);"
     if mnem == "movsd" and len(ops) == 2:
         d, s = ops[0], ops[1]
         if d.type == cx86.X86_OP_REG and s.type == cx86.X86_OP_REG:
             return f"{xmm_r(d)}.u64[0] = {xmm_r(s)}.u64[0];"
         if d.type == cx86.X86_OP_REG:
-            return f"{{ {xmm_r(d)}.u64[0] = mem_r64(cpu, {mem_addr_expr(s)}); {xmm_r(d)}.u64[1] = 0; }}"
-        return f"mem_w64(cpu, {mem_addr_expr(d)}, {xmm_r(s)}.u64[0]);"
+            return f"{{ {xmm_r(d)}.u64[0] = mem_r64(cpu, {mem_addr_fast(s)}); {xmm_r(d)}.u64[1] = 0; }}"
+        return f"mem_w64(cpu, {mem_addr_fast(d)}, {xmm_r(s)}.u64[0]);"
     if mnem in ("movaps", "movups", "movapd", "movupd", "movntps", "movntpd", "movdqa", "movdqu", "movntdq"):
         d, s = ops[0], ops[1]
         if d.type == cx86.X86_OP_REG:
             return f"{xmm_r(d)} = {read_xmm(s)};"
-        return f"mem_w128(cpu, {mem_addr_expr(d)}, {xmm_r(s)});"
+        return f"mem_w128(cpu, {mem_addr_fast(d)}, {xmm_r(s)});"
     if mnem in ("movlps", "movlpd"):
         d, s = ops[0], ops[1]
         if d.type == cx86.X86_OP_REG:
-            return f"{xmm_r(d)}.u64[0] = mem_r64(cpu, {mem_addr_expr(s)});"
-        return f"mem_w64(cpu, {mem_addr_expr(d)}, {xmm_r(s)}.u64[0]);"
+            return f"{xmm_r(d)}.u64[0] = mem_r64(cpu, {mem_addr_fast(s)});"
+        return f"mem_w64(cpu, {mem_addr_fast(d)}, {xmm_r(s)}.u64[0]);"
     if mnem in ("movhps", "movhpd"):
         d, s = ops[0], ops[1]
         if d.type == cx86.X86_OP_REG:
-            return f"{xmm_r(d)}.u64[1] = mem_r64(cpu, {mem_addr_expr(s)});"
-        return f"mem_w64(cpu, {mem_addr_expr(d)}, {xmm_r(s)}.u64[1]);"
+            return f"{xmm_r(d)}.u64[1] = mem_r64(cpu, {mem_addr_fast(s)});"
+        return f"mem_w64(cpu, {mem_addr_fast(d)}, {xmm_r(s)}.u64[1]);"
     if mnem == "movhlps":
         return f"{xmm_r(ops[0])}.u64[0] = {xmm_r(ops[1])}.u64[1];"
     if mnem == "movlhps":

@@ -1060,6 +1060,15 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
             fn(cpu, cpu->mem);
             return;
         }
+    } else if (addr < RECOMP_COM_TRAMPOLINE_BASE) {
+        sc2_worker_checkpoint();
+        recomp_win32_dispatch(cpu, (addr - RECOMP_IAT_TRAMPOLINE_BASE) >> 2);
+        return;
+    } else if (addr >= 0xF2000000u && addr < 0xF20F0000u) {
+        extern void sc2_set_active_cpu(RecompCpu *cpu);
+        extern int  sc2_com_call(RecompCpu *cpu, uint32_t va);
+        sc2_set_active_cpu(cpu);
+        if (sc2_com_call(cpu, addr)) return;
     }
     dispatch_call(cpu, addr);
 }
