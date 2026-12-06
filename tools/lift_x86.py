@@ -1773,14 +1773,14 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         if d.type == cx86.X86_OP_REG and s.type == cx86.X86_OP_REG:
             return f"{xmm_r(d)}.u32[0] = {xmm_r(s)}.u32[0];"
         if d.type == cx86.X86_OP_REG:
-            return f"{{ {xmm_r(d)}.u64[0] = 0; {xmm_r(d)}.u64[1] = 0; {xmm_r(d)}.u32[0] = mem_r32(cpu, {mem_addr_fast(s)}); }}"
+            return f"{xmm_r(d)} = sse_set_i32(mem_r32(cpu, {mem_addr_fast(s)}));"
         return f"mem_w32(cpu, {mem_addr_fast(d)}, {xmm_r(s)}.u32[0]);"
     if mnem == "movsd" and len(ops) == 2:
         d, s = ops[0], ops[1]
         if d.type == cx86.X86_OP_REG and s.type == cx86.X86_OP_REG:
             return f"{xmm_r(d)}.u64[0] = {xmm_r(s)}.u64[0];"
         if d.type == cx86.X86_OP_REG:
-            return f"{{ {xmm_r(d)}.u64[0] = mem_r64(cpu, {mem_addr_fast(s)}); {xmm_r(d)}.u64[1] = 0; }}"
+            return f"{xmm_r(d)} = sse_set_i64(mem_r64(cpu, {mem_addr_fast(s)}));"
         return f"mem_w64(cpu, {mem_addr_fast(d)}, {xmm_r(s)}.u64[0]);"
     if mnem in ("movaps", "movups", "movapd", "movupd", "movntps", "movntpd", "movdqa", "movdqu", "movntdq"):
         d, s = ops[0], ops[1]
@@ -1804,7 +1804,7 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
     if mnem == "movd":
         d, s = ops[0], ops[1]
         if d.type == cx86.X86_OP_REG and d.reg in XMM_REGS:
-            return f"{{ {xmm_r(d)}.u64[0] = 0; {xmm_r(d)}.u64[1] = 0; {xmm_r(d)}.u32[0] = {read_op(s, 4)}; }}"
+            return f"{xmm_r(d)} = sse_set_i32({read_op(s, 4)});"
         if d.type == cx86.X86_OP_REG and d.reg in MM_REGS:
             return f"{mm_r(d)}.u64 = (uint64_t){read_op(s, 4)};"
         if s.reg in XMM_REGS:
@@ -1814,7 +1814,7 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         d, s = ops[0], ops[1]
         if d.type == cx86.X86_OP_REG and d.reg in XMM_REGS:
             src = f"{xmm_r(s)}.u64[0]" if s.type == cx86.X86_OP_REG else f"mem_r64(cpu, {mem_addr_fast(s)})"
-            return f"{{ {xmm_r(d)}.u64[0] = {src}; {xmm_r(d)}.u64[1] = 0; }}"
+            return f"{xmm_r(d)} = sse_set_i64({src});"
         if s.type == cx86.X86_OP_REG and s.reg in XMM_REGS:
             return f"mem_w64(cpu, {mem_addr_fast(d)}, {xmm_r(s)}.u64[0]);"
         if d.type == cx86.X86_OP_REG:
@@ -1876,40 +1876,29 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         if opk == "rcp":
             return f"{d}.{flds} = 1.0f / ({src});"
 
-    # Packed SSE/SSE2 arithmetic & bitwise
+    # Packed SSE/SSE2 arithmetic & bitwise (native __SSE2__ intrinsics on x86-64/PS4)
     if len(mnem) >= 4 and mnem[-2:] in ("ps", "pd") and mnem[:-2] in ("add", "sub", "mul", "div", "min", "max", "sqrt", "rsqrt", "rcp", "and", "andn", "or", "xor"):
         opk, suf = mnem[:-2], mnem[-2:]
         d = xmm_r(ops[0])
         src = read_xmm(ops[1])
+        if opk == "xor" and ops[1].type == cx86.X86_OP_REG and ops[0].reg == ops[1].reg:
+            return f"{d} = sse_zero();"
         if opk in ("and", "andn", "or", "xor"):
-            bop = {"and": "&", "or": "|", "xor": "^"}
-            if opk == "andn":
-                return f"{{ RecompXmm _s = {src}; {d}.u64[0] = (~{d}.u64[0]) & _s.u64[0]; {d}.u64[1] = (~{d}.u64[1]) & _s.u64[1]; }}"
-            return f"{{ RecompXmm _s = {src}; {d}.u64[0] {bop[opk]}= _s.u64[0]; {d}.u64[1] {bop[opk]}= _s.u64[1]; }}"
-        n = 2 if suf == "pd" else 4
-        fl = "d" if suf == "pd" else "f"
-        if opk in sse_sc_bin:
-            return f"{{ RecompXmm _s = {src}; for (int _i = 0; _i < {n}; _i++) {d}.{fl}[_i] {sse_sc_bin[opk]}= _s.{fl}[_i]; }}"
-        if opk == "min":
-            return f"{{ RecompXmm _s = {src}; for (int _i = 0; _i < {n}; _i++) {d}.{fl}[_i] = ({d}.{fl}[_i] < _s.{fl}[_i]) ? {d}.{fl}[_i] : _s.{fl}[_i]; }}"
-        if opk == "max":
-            return f"{{ RecompXmm _s = {src}; for (int _i = 0; _i < {n}; _i++) {d}.{fl}[_i] = ({d}.{fl}[_i] > _s.{fl}[_i]) ? {d}.{fl}[_i] : _s.{fl}[_i]; }}"
-        if opk == "sqrt":
-            fn = "sqrt" if suf == "pd" else "sqrtf"
-            return f"{{ RecompXmm _s = {src}; for (int _i = 0; _i < {n}; _i++) {d}.{fl}[_i] = {fn}(_s.{fl}[_i]); }}"
-        if opk == "rsqrt":
-            return f"{{ RecompXmm _s = {src}; for (int _i = 0; _i < 4; _i++) {d}.f[_i] = 1.0f / sqrtf(_s.f[_i]); }}"
-        if opk == "rcp":
-            return f"{{ RecompXmm _s = {src}; for (int _i = 0; _i < 4; _i++) {d}.f[_i] = 1.0f / _s.f[_i]; }}"
+            fn = {"and": "sse_and_ps", "andn": "sse_andnot_ps", "or": "sse_or_ps", "xor": "sse_xor_ps"}[opk]
+            return f"{d} = {fn}({d}, {src});"
+        if opk in ("add", "sub", "mul", "div", "min", "max"):
+            return f"{d} = sse_{opk}_{suf}({d}, {src});"
+        if opk in ("sqrt", "rsqrt", "rcp"):
+            return f"{d} = sse_{opk}_{suf}({src});"
 
     if mnem == "shufps":
-        return f"{xmm_r(ops[0])} = sse_shufps({xmm_r(ops[0])}, {read_xmm(ops[1])}, 0x{ops[2].imm & 0xFF:02x}u);"
+        return f"{xmm_r(ops[0])} = sse_shufps_imm({xmm_r(ops[0])}, {read_xmm(ops[1])}, 0x{ops[2].imm & 0xFF:02x});"
     if mnem == "shufpd":
-        return f"{xmm_r(ops[0])} = sse_shufpd({xmm_r(ops[0])}, {read_xmm(ops[1])}, 0x{ops[2].imm & 0xFF:02x}u);"
+        return f"{xmm_r(ops[0])} = sse_shufpd_imm({xmm_r(ops[0])}, {read_xmm(ops[1])}, 0x{ops[2].imm & 0xFF:02x});"
     if mnem == "unpcklps":
-        return f"{{ RecompXmm _a = {xmm_r(ops[0])}, _b = {read_xmm(ops[1])}; {xmm_r(ops[0])}.u32[0]=_a.u32[0]; {xmm_r(ops[0])}.u32[1]=_b.u32[0]; {xmm_r(ops[0])}.u32[2]=_a.u32[1]; {xmm_r(ops[0])}.u32[3]=_b.u32[1]; }}"
+        return f"{xmm_r(ops[0])} = sse_unpckl_ps({xmm_r(ops[0])}, {read_xmm(ops[1])});"
     if mnem == "unpckhps":
-        return f"{{ RecompXmm _a = {xmm_r(ops[0])}, _b = {read_xmm(ops[1])}; {xmm_r(ops[0])}.u32[0]=_a.u32[2]; {xmm_r(ops[0])}.u32[1]=_b.u32[2]; {xmm_r(ops[0])}.u32[2]=_a.u32[3]; {xmm_r(ops[0])}.u32[3]=_b.u32[3]; }}"
+        return f"{xmm_r(ops[0])} = sse_unpckh_ps({xmm_r(ops[0])}, {read_xmm(ops[1])});"
     if mnem == "unpcklpd":
         return f"{xmm_r(ops[0])}.u64[1] = ({read_xmm(ops[1])}).u64[0];"
     if mnem == "unpckhpd":
@@ -1925,9 +1914,9 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
     if mnem == "cmpsd" and len(ops) == 3:
         return f"{xmm_r(ops[0])}.u64[0] = sse_cmp_f64({xmm_r(ops[0])}.d[0], {read_sd(ops[1])}, {ops[2].imm & 7}u);"
     if mnem == "movmskps":
-        return f"{{ RecompXmm _s = {xmm_r(ops[1])}; uint32_t _m = ((_s.u32[0]>>31)&1u) | (((_s.u32[1]>>31)&1u)<<1) | (((_s.u32[2]>>31)&1u)<<2) | (((_s.u32[3]>>31)&1u)<<3); {write_op(ops[0], '_m', 4)} }}"
+        return write_op(ops[0], f"sse_movmsk_ps({xmm_r(ops[1])})", 4)
     if mnem == "movmskpd":
-        return f"{{ RecompXmm _s = {xmm_r(ops[1])}; uint32_t _m = (uint32_t)(((_s.u64[0]>>63)&1u) | (((_s.u64[1]>>63)&1u)<<1)); {write_op(ops[0], '_m', 4)} }}"
+        return write_op(ops[0], f"sse_movmsk_pd({xmm_r(ops[1])})", 4)
 
     # MMX / SSE2 packed integer ops
     if ops and ops[0].type == cx86.X86_OP_REG and (ops[0].reg in MM_REGS or ops[0].reg in XMM_REGS):

@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 #define EFLAGS_CF 0x0001u
 #define EFLAGS_PF 0x0004u
@@ -23,6 +26,11 @@
 #define RECOMP_RETURN_SENTINEL     0xFFFFFFFCu
 
 typedef union RecompXmm {
+#ifdef __SSE2__
+    __m128   m128;
+    __m128d  m128d;
+    __m128i  m128i;
+#endif
     float    f[4];
     double   d[2];
     uint32_t u32[4];
@@ -748,6 +756,68 @@ static inline uint64_t sse_cmp_f64(double a, double b, uint8_t pred) {
     }
     return r ? 0xFFFFFFFFFFFFFFFFull : 0ull;
 }
+
+#ifdef __SSE2__
+static inline RecompXmm sse_zero(void) { RecompXmm r; r.m128 = _mm_setzero_ps(); return r; }
+static inline RecompXmm sse_set_i32(uint32_t v) { RecompXmm r; r.m128i = _mm_cvtsi32_si128((int)v); return r; }
+static inline RecompXmm sse_set_i64(uint64_t v) { RecompXmm r; r.m128i = _mm_cvtsi64_si128((long long)v); return r; }
+static inline RecompXmm sse_add_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_add_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_sub_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_sub_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_mul_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_mul_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_div_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_div_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_min_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_min_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_max_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_max_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_sqrt_ps(RecompXmm a) { RecompXmm r; r.m128 = _mm_sqrt_ps(a.m128); return r; }
+static inline RecompXmm sse_rsqrt_ps(RecompXmm a) { RecompXmm r; r.m128 = _mm_rsqrt_ps(a.m128); return r; }
+static inline RecompXmm sse_rcp_ps(RecompXmm a) { RecompXmm r; r.m128 = _mm_rcp_ps(a.m128); return r; }
+static inline RecompXmm sse_add_pd(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128d = _mm_add_pd(a.m128d, b.m128d); return r; }
+static inline RecompXmm sse_sub_pd(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128d = _mm_sub_pd(a.m128d, b.m128d); return r; }
+static inline RecompXmm sse_mul_pd(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128d = _mm_mul_pd(a.m128d, b.m128d); return r; }
+static inline RecompXmm sse_div_pd(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128d = _mm_div_pd(a.m128d, b.m128d); return r; }
+static inline RecompXmm sse_min_pd(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128d = _mm_min_pd(a.m128d, b.m128d); return r; }
+static inline RecompXmm sse_max_pd(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128d = _mm_max_pd(a.m128d, b.m128d); return r; }
+static inline RecompXmm sse_sqrt_pd(RecompXmm a) { RecompXmm r; r.m128d = _mm_sqrt_pd(a.m128d); return r; }
+static inline RecompXmm sse_and_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_and_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_andnot_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_andnot_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_or_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_or_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_xor_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_xor_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_unpckl_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_unpacklo_ps(a.m128, b.m128); return r; }
+static inline RecompXmm sse_unpckh_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.m128 = _mm_unpackhi_ps(a.m128, b.m128); return r; }
+static inline uint32_t  sse_movmsk_ps(RecompXmm a) { return (uint32_t)_mm_movemask_ps(a.m128); }
+static inline uint32_t  sse_movmsk_pd(RecompXmm a) { return (uint32_t)_mm_movemask_pd(a.m128d); }
+#define sse_shufps_imm(a, b, imm) ((RecompXmm){ .m128 = _mm_shuffle_ps((a).m128, (b).m128, (imm)) })
+#define sse_shufpd_imm(a, b, imm) ((RecompXmm){ .m128d = _mm_shuffle_pd((a).m128d, (b).m128d, (imm)) })
+#else
+static inline RecompXmm sse_zero(void) { RecompXmm r; r.u64[0] = 0; r.u64[1] = 0; return r; }
+static inline RecompXmm sse_set_i32(uint32_t v) { RecompXmm r; r.u64[0] = 0; r.u64[1] = 0; r.u32[0] = v; return r; }
+static inline RecompXmm sse_set_i64(uint64_t v) { RecompXmm r; r.u64[0] = v; r.u64[1] = 0; return r; }
+static inline RecompXmm sse_add_ps(RecompXmm a, RecompXmm b) { for (int i = 0; i < 4; i++) a.f[i] += b.f[i]; return a; }
+static inline RecompXmm sse_sub_ps(RecompXmm a, RecompXmm b) { for (int i = 0; i < 4; i++) a.f[i] -= b.f[i]; return a; }
+static inline RecompXmm sse_mul_ps(RecompXmm a, RecompXmm b) { for (int i = 0; i < 4; i++) a.f[i] *= b.f[i]; return a; }
+static inline RecompXmm sse_div_ps(RecompXmm a, RecompXmm b) { for (int i = 0; i < 4; i++) a.f[i] /= b.f[i]; return a; }
+static inline RecompXmm sse_min_ps(RecompXmm a, RecompXmm b) { for (int i = 0; i < 4; i++) a.f[i] = (a.f[i] < b.f[i]) ? a.f[i] : b.f[i]; return a; }
+static inline RecompXmm sse_max_ps(RecompXmm a, RecompXmm b) { for (int i = 0; i < 4; i++) a.f[i] = (a.f[i] > b.f[i]) ? a.f[i] : b.f[i]; return a; }
+static inline RecompXmm sse_sqrt_ps(RecompXmm a) { for (int i = 0; i < 4; i++) a.f[i] = sqrtf(a.f[i]); return a; }
+static inline RecompXmm sse_rsqrt_ps(RecompXmm a) { for (int i = 0; i < 4; i++) a.f[i] = 1.0f / sqrtf(a.f[i]); return a; }
+static inline RecompXmm sse_rcp_ps(RecompXmm a) { for (int i = 0; i < 4; i++) a.f[i] = 1.0f / a.f[i]; return a; }
+static inline RecompXmm sse_add_pd(RecompXmm a, RecompXmm b) { for (int i = 0; i < 2; i++) a.d[i] += b.d[i]; return a; }
+static inline RecompXmm sse_sub_pd(RecompXmm a, RecompXmm b) { for (int i = 0; i < 2; i++) a.d[i] -= b.d[i]; return a; }
+static inline RecompXmm sse_mul_pd(RecompXmm a, RecompXmm b) { for (int i = 0; i < 2; i++) a.d[i] *= b.d[i]; return a; }
+static inline RecompXmm sse_div_pd(RecompXmm a, RecompXmm b) { for (int i = 0; i < 2; i++) a.d[i] /= b.d[i]; return a; }
+static inline RecompXmm sse_min_pd(RecompXmm a, RecompXmm b) { for (int i = 0; i < 2; i++) a.d[i] = (a.d[i] < b.d[i]) ? a.d[i] : b.d[i]; return a; }
+static inline RecompXmm sse_max_pd(RecompXmm a, RecompXmm b) { for (int i = 0; i < 2; i++) a.d[i] = (a.d[i] > b.d[i]) ? a.d[i] : b.d[i]; return a; }
+static inline RecompXmm sse_sqrt_pd(RecompXmm a) { for (int i = 0; i < 2; i++) a.d[i] = sqrt(a.d[i]); return a; }
+static inline RecompXmm sse_and_ps(RecompXmm a, RecompXmm b) { a.u64[0] &= b.u64[0]; a.u64[1] &= b.u64[1]; return a; }
+static inline RecompXmm sse_andnot_ps(RecompXmm a, RecompXmm b) { a.u64[0] = (~a.u64[0]) & b.u64[0]; a.u64[1] = (~a.u64[1]) & b.u64[1]; return a; }
+static inline RecompXmm sse_or_ps(RecompXmm a, RecompXmm b) { a.u64[0] |= b.u64[0]; a.u64[1] |= b.u64[1]; return a; }
+static inline RecompXmm sse_xor_ps(RecompXmm a, RecompXmm b) { a.u64[0] ^= b.u64[0]; a.u64[1] ^= b.u64[1]; return a; }
+static inline RecompXmm sse_unpckl_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.u32[0]=a.u32[0]; r.u32[1]=b.u32[0]; r.u32[2]=a.u32[1]; r.u32[3]=b.u32[1]; return r; }
+static inline RecompXmm sse_unpckh_ps(RecompXmm a, RecompXmm b) { RecompXmm r; r.u32[0]=a.u32[2]; r.u32[1]=b.u32[2]; r.u32[2]=a.u32[3]; r.u32[3]=b.u32[3]; return r; }
+static inline uint32_t  sse_movmsk_ps(RecompXmm s) { return ((s.u32[0]>>31)&1u) | (((s.u32[1]>>31)&1u)<<1) | (((s.u32[2]>>31)&1u)<<2) | (((s.u32[3]>>31)&1u)<<3); }
+static inline uint32_t  sse_movmsk_pd(RecompXmm s) { return (uint32_t)(((s.u64[0]>>63)&1u) | (((s.u64[1]>>63)&1u)<<1)); }
+#define sse_shufps_imm(a, b, imm) sse_shufps((a), (b), (uint8_t)(imm))
+#define sse_shufpd_imm(a, b, imm) sse_shufpd((a), (b), (uint8_t)(imm))
+#endif
 
 static inline RecompXmm sse_shufps(RecompXmm a, RecompXmm b, uint8_t imm) {
     RecompXmm r;
