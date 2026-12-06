@@ -1064,7 +1064,11 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         step = f"int32_t _d = (cpu->eflags & EFLAGS_DF) ? -{sz} : {sz};"
         body = f"{wfn}(cpu, cpu->edi, {rfn}(cpu, cpu->esi)); cpu->esi += (uint32_t)_d; cpu->edi += (uint32_t)_d;"
         if rep_prefix:
-            return f"{{ {step} while (cpu->ecx) {{ {body} cpu->ecx--; }} }}"
+            return (f"{{ uint32_t _n = cpu->ecx * {sz}u; "
+                    f"if (__builtin_expect(!(cpu->eflags & EFLAGS_DF) && (cpu->edi >= cpu->esi + _n || cpu->esi >= cpu->edi + _n), 1)) {{ "
+                    f"if (_n) memcpy(_mem + cpu->edi, _mem + cpu->esi, _n); "
+                    f"cpu->esi += _n; cpu->edi += _n; cpu->ecx = 0u; "
+                    f"}} else {{ {step} while (cpu->ecx) {{ {body} cpu->ecx--; }} }} }}")
         return f"{{ {step} {body} }}"
 
     if mnem in ("stosb", "stosw", "stosd"):
@@ -1074,6 +1078,16 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
         step = f"int32_t _d = (cpu->eflags & EFLAGS_DF) ? -{sz} : {sz};"
         body = f"{wfn}(cpu, cpu->edi, {val}); cpu->edi += (uint32_t)_d;"
         if rep_prefix:
+            if sz == 1:
+                return (f"{{ if (__builtin_expect(!(cpu->eflags & EFLAGS_DF), 1)) {{ "
+                        f"if (cpu->ecx) memset(_mem + cpu->edi, (uint8_t)cpu->eax, cpu->ecx); "
+                        f"cpu->edi += cpu->ecx; cpu->ecx = 0u; "
+                        f"}} else {{ {step} while (cpu->ecx) {{ {body} cpu->ecx--; }} }} }}")
+            if sz == 4:
+                return (f"{{ if (__builtin_expect(!(cpu->eflags & EFLAGS_DF) && cpu->eax == 0u, 1)) {{ "
+                        f"uint32_t _n = cpu->ecx * 4u; if (_n) memset(_mem + cpu->edi, 0, _n); "
+                        f"cpu->edi += _n; cpu->ecx = 0u; "
+                        f"}} else {{ {step} while (cpu->ecx) {{ {body} cpu->ecx--; }} }} }}")
             return f"{{ {step} while (cpu->ecx) {{ {body} cpu->ecx--; }} }}"
         return f"{{ {step} {body} }}"
 

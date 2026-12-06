@@ -1710,6 +1710,24 @@ static void draw_mark(enum draw_phase next)
 #define DRAW_MARK(phase) ((void)0)
 #endif
 /* up : NULL, ou données UP (flux 0) ; up_i : index UP. Rend 0 si le draw réel a été émis. */
+/* Fast main-thread caches for dessin_reel():
+ * 1) (decl, sv) -> precomputed vertex attribute & stream mapping (avoids O(nentrees*nel) scan).
+ * 2) (tex_va, gen, buf) -> Vulkan texture id (avoids d3dv_texture_niveaux + mutex lock). */
+typedef struct {
+    uint32_t decl;
+    int      sv;
+    uint8_t  valid, bad, nattr, nflux;
+    int8_t   stream_s[17];
+    struct { uint32_t loc, flux, vkfmt, offset; } attr[16];
+} DeclLayoutCache;
+static DeclLayoutCache g_decl_cache[256];
+
+typedef struct {
+    uint32_t t, gen, buf;
+    int      id;
+} FastTexCache;
+static FastTexCache g_fast_tex_cache[256];
+
 static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, uint32_t minidx, uint32_t nverts,
                        uint32_t start, const uint8_t *up, uint32_t up_stride, const uint8_t *up_i, int up_i32)
 {
@@ -1744,64 +1762,101 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
     static d3dv_dessin d; memset(&d, 0, sizeof d);
     d.pixel_shader_hash = g_shaders[sp].hash;
     d.vs = mv; d.ps = mp; d.topo = type;
-    uint32_t el = rd32(D.decl + O_BUF), nel = rd32(D.decl + O_W);
     uint32_t premier = indexe ? (uint32_t)(base + (int32_t)minidx) : start;
     uint32_t nsommets = indexe ? nverts : nb_elements(type, nprim);
-    int flux_de[16]; for (int k = 0; k < 16; k++) flux_de[k] = -1;
     static const float zero_w1[4] = { 0, 0, 0, 1 };
-    int flux_const = -1;
-    for (int e = 0; e < tv->nentrees; e++) {
-        const sc2_spv_entree *en = &tv->entrees[e];
-        uint32_t trouve = nel;
-        for (uint32_t k = 0; k < nel; k++)
-            if (rd8(el + 8 * k + 6) == en->usage && rd8(el + 8 * k + 7) == en->index) { trouve = k; break; }
-        uint32_t fl, fmt, off;
-        if (trouve < nel && vk_decl(rd8(el + 8 * trouve + 4)) != VK_FORMAT_UNDEFINED) {
-            uint32_t s = rd16(el + 8 * trouve);
-            if (s >= 16) return -1;
-            if (flux_de[s] < 0) {
-                flux_de[s] = (int)d.nflux++; s_de_flux[flux_de[s]] = (int)s;
-                const int par_inst = (int)((ip.par_inst >> s) & 1u);   /* V2.2 : INSTANCEDATA | 1 */
-                uint32_t stride = up ? up_stride : D.stream[s][2];
-                const uint8_t *src;
-                uint32_t dispo;
-                uint32_t vb = 0, buf = 0, tvb = 0;   /* passe 10r : tampon invité du flux (0 : draw UP) */
-                if (up) { if (s) return -1; src = up; dispo = ~0u; }
-                else {
-                    vb = D.stream[s][0]; buf = vb ? rd32(vb + O_BUF) : 0;
-                    if (!buf) { g_n_sans_donnees++; return -1; }
-                    src = (const uint8_t *)GPTR(buf + D.stream[s][1]);
-                    tvb = rd32(vb + O_W);
-                    dispo = tvb > D.stream[s][1] ? tvb - D.stream[s][1] : 0;
+
+    uint32_t dc_slot = ((D.decl >> 4) ^ ((uint32_t)sv * 2654435761u >> 24)) & 255u;
+    DeclLayoutCache *dc = &g_decl_cache[dc_slot];
+    if (__builtin_expect(!dc->valid || dc->decl != D.decl || dc->sv != sv, 0)) {
+        uint32_t el = rd32(D.decl + O_BUF), nel = rd32(D.decl + O_W);
+        int flux_de[16]; for (int k = 0; k < 16; k++) flux_de[k] = -1;
+        int flux_const = -1;
+        uint8_t nf = 0, na = 0, bad = 0;
+        for (int e = 0; e < tv->nentrees; e++) {
+            const sc2_spv_entree *en = &tv->entrees[e];
+            uint32_t trouve = nel;
+            for (uint32_t k = 0; k < nel; k++)
+                if (rd8(el + 8 * k + 6) == en->usage && rd8(el + 8 * k + 7) == en->index) { trouve = k; break; }
+            uint32_t fl, fmt, off;
+            if (trouve < nel && vk_decl(rd8(el + 8 * trouve + 4)) != VK_FORMAT_UNDEFINED) {
+                uint32_t s = rd16(el + 8 * trouve);
+                if (s >= 16) { bad = 1; break; }
+                if (flux_de[s] < 0) {
+                    flux_de[s] = (int)nf;
+                    dc->stream_s[nf] = (int8_t)s;
+                    nf++;
                 }
-                /* V2.2 : flux d'instance = [0, N) depuis le décalage du flux ; par sommet, la formule d'avant à l'octet */
-                uint64_t debut, n;
-                inst_plage(par_inst, premier, nsommets, ip.n, stride, &debut, &n);
-                if (debut + n > dispo) {
-                    n = dispo > debut ? dispo - debut : 0;
-                    if (par_inst) { uint32_t b = inst_borne(ninst, n, stride); if (b < ninst) { g_inst.tronques++; ninst = b; } }
+                fl = (uint32_t)flux_de[s];
+                fmt = vk_decl(rd8(el + 8 * trouve + 4));
+                off = rd16(el + 8 * trouve + 2);
+            } else {
+                if (flux_const < 0) {
+                    flux_const = (int)nf;
+                    dc->stream_s[nf] = -1;
+                    nf++;
                 }
-                if (par_inst) d.flux_inst |= 1u << flux_de[s];
-                d.flux[flux_de[s]].stride = stride;
-                d.flux[flux_de[s]].donnees = src + debut;
-                d.flux[flux_de[s]].taille = (uint32_t)n;
-                if (vb) {   /* passe 10r : identité du tampon invité, pour le cache statique du backend */
-                    d.flux[flux_de[s]].obj = vb;
-                    d.flux[flux_de[s]].gen = rd32(vb + O_GEN);
-                    d.flux[flux_de[s]].usage = rd32(vb + O_USAGE);
-                    d.flux[flux_de[s]].taille_tot = tvb;
-                    d.flux[flux_de[s]].donnees_tot = GPTR(buf);
-                    d.flux[flux_de[s]].decalage = D.stream[s][1] + (uint32_t)debut;
-                }
+                fl = (uint32_t)flux_const;
+                fmt = VK_FORMAT_R32G32B32A32_SFLOAT;
+                off = 0;
             }
-            fl = (uint32_t)flux_de[s]; fmt = vk_decl(rd8(el + 8 * trouve + 4)); off = rd16(el + 8 * trouve + 2);
-        } else {                                       /* élément absent : (0, 0, 0, 1) */
-            if (flux_const < 0) { flux_const = (int)d.nflux++; s_de_flux[flux_const] = -1; d.flux[flux_const].stride = 0;
-                                  d.flux[flux_const].donnees = zero_w1; d.flux[flux_const].taille = 16; }
-            fl = (uint32_t)flux_const; fmt = VK_FORMAT_R32G32B32A32_SFLOAT; off = 0;
+            dc->attr[na].loc = en->reg;
+            dc->attr[na].flux = fl;
+            dc->attr[na].vkfmt = fmt;
+            dc->attr[na].offset = off;
+            na++;
         }
-        d.attr[d.nattr].loc = en->reg; d.attr[d.nattr].flux = fl; d.attr[d.nattr].vkfmt = fmt; d.attr[d.nattr].offset = off;
-        d.nattr++;
+        dc->decl = D.decl; dc->sv = sv; dc->nflux = nf; dc->nattr = na; dc->bad = bad; dc->valid = 1;
+    }
+    if (__builtin_expect(dc->bad, 0)) return -1;
+    d.nflux = dc->nflux;
+    d.nattr = dc->nattr;
+    for (uint32_t fi = 0; fi < dc->nflux; fi++) {
+        int s = (int)dc->stream_s[fi];
+        s_de_flux[fi] = s;
+        if (s < 0) {
+            d.flux[fi].stride = 0;
+            d.flux[fi].donnees = zero_w1;
+            d.flux[fi].taille = 16;
+            continue;
+        }
+        const int par_inst = (int)((ip.par_inst >> s) & 1u);
+        uint32_t stride = up ? up_stride : D.stream[s][2];
+        const uint8_t *src;
+        uint32_t dispo;
+        uint32_t vb = 0, buf = 0, tvb = 0;
+        if (up) { if (s) return -1; src = up; dispo = ~0u; }
+        else {
+            vb = D.stream[s][0]; buf = vb ? rd32(vb + O_BUF) : 0;
+            if (!buf) { g_n_sans_donnees++; return -1; }
+            src = (const uint8_t *)GPTR(buf + D.stream[s][1]);
+            tvb = rd32(vb + O_W);
+            dispo = tvb > D.stream[s][1] ? tvb - D.stream[s][1] : 0;
+        }
+        uint64_t debut, n;
+        inst_plage(par_inst, premier, nsommets, ip.n, stride, &debut, &n);
+        if (debut + n > dispo) {
+            n = dispo > debut ? dispo - debut : 0;
+            if (par_inst) { uint32_t b = inst_borne(ninst, n, stride); if (b < ninst) { g_inst.tronques++; ninst = b; } }
+        }
+        if (par_inst) d.flux_inst |= 1u << fi;
+        d.flux[fi].stride = stride;
+        d.flux[fi].donnees = src + debut;
+        d.flux[fi].taille = (uint32_t)n;
+        if (vb) {
+            d.flux[fi].obj = vb;
+            d.flux[fi].gen = rd32(vb + O_GEN);
+            d.flux[fi].usage = rd32(vb + O_USAGE);
+            d.flux[fi].taille_tot = tvb;
+            d.flux[fi].donnees_tot = GPTR(buf);
+            d.flux[fi].decalage = D.stream[s][1] + (uint32_t)debut;
+        }
+    }
+    for (uint32_t ai = 0; ai < dc->nattr; ai++) {
+        d.attr[ai].loc = dc->attr[ai].loc;
+        d.attr[ai].flux = dc->attr[ai].flux;
+        d.attr[ai].vkfmt = dc->attr[ai].vkfmt;
+        d.attr[ai].offset = dc->attr[ai].offset;
     }
     if (indexe) {
         uint32_t ni = nb_elements(type, nprim);
@@ -1850,20 +1905,18 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
         d.tex[k].bordure = D.ss[k][4]; d.tex[k].biais = D.ss[k][8]; d.tex[k].maxmip = D.ss[k][9]; d.tex[k].aniso = D.ss[k][10];
         if (trace) inventaire_etats(k);
         if (!t) { noter_repli(R_AUCUNE, 0); continue; }
-        inventaire_lie(t);
+        if (trace) inventaire_lie(t);
         uint32_t kind = rd32(t + O_KIND), w = rd32(t + O_W), h = rd32(t + O_H);
+        uint32_t tusage = rd32(t + O_USAGE);
 #ifdef __PS4__
-        if (kind == 3 && (rd32(t + O_USAGE) & 2u)) d.guest_depth_samplers |= 1u << k;
+        if (kind == 3 && (tusage & 2u)) d.guest_depth_samplers |= 1u << k;
 #endif
-        if (kind == 3 && (rd32(t + O_USAGE) & 1u)) {         /* texture RENDERTARGET : sa cible Vulkan */
+        if (kind == 3 && (tusage & 1u)) {         /* texture RENDERTARGET : sa cible Vulkan */
             d.tex[k].source = D3DV_TEX_CIBLE;
             d.tex[k].id = d3dv_cible(((uint64_t)t << 32) | ((uint64_t)(w & 0xFFFF) << 16) | (h & 0xFFFF), w, h, rd32(t + O_FMT), 0);
-        } else if (kind == 3 && (rd32(t + O_USAGE) & 2u) && d3dv_ombres()) {
-            /* passe 7s : texture DEPTHSTENCIL (carte d'ombres D16 2048²) → sa cible de profondeur Vulkan (même clé que
-             * cible_de du niveau 0 rendu par GetSurfaceLevel) ; sans SC2_OMBRES=1 : repli « sans données » (factice) */
+        } else if (kind == 3 && (tusage & 2u) && d3dv_ombres()) {
             d.tex[k].source = D3DV_TEX_CIBLE;
             d.tex[k].id = d3dv_cible(((uint64_t)t << 32) | ((uint64_t)(w & 0xFFFF) << 16) | (h & 0xFFFF), w, h, rd32(t + O_FMT), 1);
-            /* passe 7v2 : (hash du PS, slot) liés à une profondeur, journalisés une fois — pour la recapture côté traducteur */
             { static struct { uint64_t h; int k; } vus[128]; static int nvus; int deja = 0;
               for (int q = 0; q < nvus; q++) if (vus[q].h == g_shaders[sp].hash && vus[q].k == k) { deja = 1; break; }
               if (!deja && nvus < 128) { vus[nvus].h = g_shaders[sp].hash; vus[nvus++].k = k;
@@ -1871,33 +1924,52 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
                           (unsigned long long)g_shaders[sp].hash, k, w, h, rd32(t + O_FMT), k); } }
         } else if (kind == 3 || kind == 4) {
             uint32_t buf = rd32(t + O_BUF);
+            uint32_t tgen = rd32(t + O_GEN);
             d.tex[k].source = D3DV_TEX_TEXTURE;
-            /* passe 7l : tous les niveaux (sauf AUTOGENMIPMAP 0x400 : seul le niveau 0 est rempli par le jeu) */
+            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 255u];
+            if (__builtin_expect(buf && ftc->t == t && ftc->gen == tgen && ftc->buf == buf && ftc->id >= 0, 1)) {
+                d.tex[k].id = ftc->id;
+                g_samplers_servis++;
+            } else {
 #ifdef __PS4__
-            const uint32_t nv = 1; /* PS4 uploads the base level only. */
+                const uint32_t nv = 1; /* PS4 uploads the base level only. */
 #else
-            uint32_t nv = rd32(t + O_USAGE) & 0x400u ? 1 : niveaux(t);
+                uint32_t nv = tusage & 0x400u ? 1 : niveaux(t);
 #endif
-            uint32_t dispo = rd32(t + O_SIZE), tot = niveau_offset(t, nv);
-            d.tex[k].id = buf ? d3dv_texture_niveaux(t, kind == 4 ? 4 : 2, w, h, kind == 4 ? rd32(t + O_DEPTH) : 1, rd32(t + O_FMT),
-                                                     nv, GPTR(buf), dispo < tot ? dispo : tot, rd32(t + O_GEN)) : -1;
-            if (!buf) noter_repli(R_SANS_DONNEES, t);
-            else if (d.tex[k].id < 0) noter_repli(R_FORMAT, t);
-            else g_samplers_servis++;
-            if (lum(t)) {                                     /* passe 7v3 : génération vue au draw (re-téléversement) */
+                uint32_t dispo = rd32(t + O_SIZE), tot = niveau_offset(t, nv);
+                d.tex[k].id = buf ? d3dv_texture_niveaux(t, kind == 4 ? 4 : 2, w, h, kind == 4 ? rd32(t + O_DEPTH) : 1, rd32(t + O_FMT),
+                                                         nv, GPTR(buf), dispo < tot ? dispo : tot, tgen) : -1;
+                if (buf && d.tex[k].id >= 0) {
+                    ftc->t = t; ftc->gen = tgen; ftc->buf = buf; ftc->id = d.tex[k].id;
+                }
+                if (!buf) noter_repli(R_SANS_DONNEES, t);
+                else if (d.tex[k].id < 0) noter_repli(R_FORMAT, t);
+                else g_samplers_servis++;
+            }
+            if (__builtin_expect(lum(t), 0)) {
                 static uint32_t der_t, der_gen = ~0u;
                 g_n_lie_lum++;
-                if (t != der_t || rd32(t + O_GEN) != der_gen) { der_t = t; der_gen = rd32(t + O_GEN); g_n_gen_lum++; }
+                if (t != der_t || tgen != der_gen) { der_t = t; der_gen = tgen; g_n_gen_lum++; }
             }
         } else if (kind == 5) {                               /* passe 7l : cube réel (6 faces × chaîne) */
             uint32_t buf = rd32(t + O_BUF);
+            uint32_t tgen = rd32(t + O_GEN);
             d.tex[k].source = D3DV_TEX_TEXTURE;
-            uint32_t nv = rd32(t + O_USAGE) & 0x400u ? 1 : niveaux(t), dispo = rd32(t + O_SIZE), tot = 6 * niveau_offset(t, niveaux(t));
-            d.tex[k].id = buf ? d3dv_texture_niveaux(t, 3, w, w, 1, rd32(t + O_FMT), nv, GPTR(buf), dispo < tot ? dispo : tot,
-                                                     rd32(t + O_GEN)) : -1;
-            if (!buf) noter_repli(R_SANS_DONNEES, t);
-            else if (d.tex[k].id < 0) noter_repli(R_CUBE, t);
-            else g_samplers_servis++;
+            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 255u];
+            if (__builtin_expect(buf && ftc->t == t && ftc->gen == tgen && ftc->buf == buf && ftc->id >= 0, 1)) {
+                d.tex[k].id = ftc->id;
+                g_samplers_servis++;
+            } else {
+                uint32_t nv = tusage & 0x400u ? 1 : niveaux(t), dispo = rd32(t + O_SIZE), tot = 6 * niveau_offset(t, niveaux(t));
+                d.tex[k].id = buf ? d3dv_texture_niveaux(t, 3, w, w, 1, rd32(t + O_FMT), nv, GPTR(buf), dispo < tot ? dispo : tot,
+                                                         tgen) : -1;
+                if (buf && d.tex[k].id >= 0) {
+                    ftc->t = t; ftc->gen = tgen; ftc->buf = buf; ftc->id = d.tex[k].id;
+                }
+                if (!buf) noter_repli(R_SANS_DONNEES, t);
+                else if (d.tex[k].id < 0) noter_repli(R_CUBE, t);
+                else g_samplers_servis++;
+            }
         } else noter_repli(R_FORMAT, t);
         if (d.tex[k].source == D3DV_TEX_CIBLE) g_samplers_servis++;
     }
@@ -2047,7 +2119,14 @@ static uint32_t v_GetClipPlane(CPU *c, uint32_t s, const uint32_t *a) { (void)c;
 static uint32_t v_SetRenderState(CPU *c, uint32_t s, const uint32_t *a)
 {
     (void)c; (void)s;
-    if (A(0) < 256) { D.rs[A(0)] = A(1); g_n_rs_pose[A(0)]++; if (g_rs_suivi[A(0)]) etats_maj(); }   /* V1.3 */
+    uint32_t k = A(0), v = A(1);
+    if (k < 256) {
+        g_n_rs_pose[k]++;
+        if (D.rs[k] != v) {
+            D.rs[k] = v;
+            if (g_rs_suivi[k]) etats_maj();
+        }
+    }
     return 0;
 }
 static uint32_t v_GetRenderState(CPU *c, uint32_t s, const uint32_t *a) { (void)c; (void)s; wr32(A(1), A(0) < 256 ? D.rs[A(0)] : 0); return 0; }
@@ -2185,12 +2264,24 @@ static void journal_vsc(CPU *c, const uint32_t *a)
 /* passe 10s : le mot changé est aussi écrit à sa place dans le bloc assemblé (bloc, base, pas : cf. bloc_consts) */
 #define CONSTS(nom, tab, mots, cap, gen, bloc, base, pas) \
     static uint32_t v_Set##nom(CPU *c, uint32_t s, const uint32_t *a) { (void)c; (void)s; \
-        if ((void *)D.tab == (void *)D.vsf) journal_vsc(c, a); \
+        uint32_t start = A(0) * (mots), cnt = A(2) * (mots); \
+        if (start >= (cap) || !cnt) return 0; \
+        if (start + cnt > (cap)) cnt = (cap) - start; \
+        if ((pas) == 4u) { \
+            const void *src = GPTR(A(1)); \
+            size_t bytes = (size_t)cnt * 4u; \
+            if (memcmp(&D.tab[start], src, bytes) != 0) { \
+                memcpy(&D.tab[start], src, bytes); \
+                memcpy((bloc) + (base) + (size_t)start * 4u, src, bytes); \
+                D.gen++; \
+            } \
+            return 0; \
+        } \
         int change = 0; \
-        for (uint32_t i = 0; i < A(2) * (mots); i++) if (A(0) * (mots) + i < (cap)) { \
-            uint32_t v = rd32(A(1) + 4 * i); \
-            if (D.tab[A(0) * (mots) + i] != v) { D.tab[A(0) * (mots) + i] = v; change = 1; \
-                memcpy(bloc + (base) + (pas) * (A(0) * (mots) + i), &v, 4); } } \
+        for (uint32_t i = 0; i < cnt; i++) { \
+            uint32_t v = rd32(A(1) + 4u * i); \
+            if (D.tab[start + i] != v) { D.tab[start + i] = v; change = 1; \
+                memcpy((bloc) + (base) + (pas) * (start + i), &v, 4); } } \
         if (change) D.gen++; return 0; } \
     static uint32_t v_Get##nom(CPU *c, uint32_t s, const uint32_t *a) { (void)c; (void)s; \
         for (uint32_t i = 0; i < A(2) * (mots); i++) wr32(A(1) + 4 * i, A(0) * (mots) + i < (cap) ? D.tab[A(0) * (mots) + i] : 0); return 0; }
