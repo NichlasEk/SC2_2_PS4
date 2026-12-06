@@ -1759,9 +1759,15 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
     const sc2_spv_shader *tv = spv_shader(sv, 0), *tp = spv_shader(sp, 1);
     const int trace = sc2_trace_actif();              /* passe 10t : inventaires d'états, imprimés seulement sous SC2_TRACE */
     if (!D.decl || !rd32(D.decl + O_BUF)) { g_n_sans_decl++; return -1; }
-    static d3dv_dessin d; memset(&d, 0, sizeof d);
+    static d3dv_dessin d;
     d.pixel_shader_hash = g_shaders[sp].hash;
     d.vs = mv; d.ps = mp; d.topo = type;
+    d.flux_inst = 0; d.instances = 0;
+#ifdef __PS4__
+    d.guest_depth_samplers = 0;
+#endif
+    d.index = NULL; d.index_taille = 0; d.index32 = 0; d.index_obj = 0; d.decalage_sommet = 0;
+    d.hp[2] = 0.f; d.hp[3] = 0.f; d.at[3] = 0.f;
     uint32_t premier = indexe ? (uint32_t)(base + (int32_t)minidx) : start;
     uint32_t nsommets = indexe ? nverts : nb_elements(type, nprim);
     static const float zero_w1[4] = { 0, 0, 0, 1 };
@@ -1818,6 +1824,7 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
             d.flux[fi].stride = 0;
             d.flux[fi].donnees = zero_w1;
             d.flux[fi].taille = 16;
+            d.flux[fi].obj = 0;
             continue;
         }
         const int par_inst = (int)((ip.par_inst >> s) & 1u);
@@ -1850,6 +1857,8 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
             d.flux[fi].taille_tot = tvb;
             d.flux[fi].donnees_tot = GPTR(buf);
             d.flux[fi].decalage = D.stream[s][1] + (uint32_t)debut;
+        } else {
+            d.flux[fi].obj = 0;
         }
     }
     for (uint32_t ai = 0; ai < dc->nattr; ai++) {
@@ -1899,6 +1908,8 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
     for (int k = 0; k < 16; k++) {
         d.tex[k].genre_shader = tp->samplers[k];
         if (!tp->samplers[k]) continue;
+        d.tex[k].source = D3DV_TEX_AUCUNE;
+        d.tex[k].id = 0;
         uint32_t t = D.tex[k];
         d.tex[k].adresse[0] = D.ss[k][1]; d.tex[k].adresse[1] = D.ss[k][2]; d.tex[k].adresse[2] = D.ss[k][3];
         d.tex[k].mag = D.ss[k][5]; d.tex[k].min = D.ss[k][6]; d.tex[k].mip = D.ss[k][7];

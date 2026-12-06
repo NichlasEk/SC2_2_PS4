@@ -20,7 +20,7 @@ if(CMAKE_CROSSCOMPILING)
     option(SC2_LIFTED_O2 "Compile lifted x86 chunks with -O2 -fno-strict-aliasing" OFF)
     option(SC2_PS4_NONVOLATILE_MEM "Use non-volatile memcpy guest memory accessors on PS4" OFF)
     if(SC2_LIFTED_O2)
-        target_compile_options(sc2_lifted PRIVATE -O2 -flto=thin -fomit-frame-pointer -fno-strict-aliasing -fno-math-errno -fno-trapping-math -fvisibility=hidden -fno-asynchronous-unwind-tables -fno-stack-protector -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
+        target_compile_options(sc2_lifted PRIVATE -O2 -flto=thin -ffunction-sections -fomit-frame-pointer -fno-strict-aliasing -fno-math-errno -fno-trapping-math -fvisibility=hidden -fno-asynchronous-unwind-tables -fno-stack-protector -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
     else()
         # Keep -O1 on lifted x86 chunks by default.
         target_compile_options(sc2_lifted PRIVATE -O1 -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
@@ -141,7 +141,7 @@ if(CMAKE_CROSSCOMPILING)
     target_link_options(sc2_recomp PRIVATE
         -fuse-ld=lld
         -flto=thin
-        "-Wl,--lto-O2,--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache"
+        "-Wl,--lto-O2,--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache,--symbol-ordering-file=${CMAKE_CURRENT_SOURCE_DIR}/tools/hot_syms.txt"
         -nostdlib
         "-Wl,-pie,--gc-sections,--eh-frame-hdr,-z,max-page-size=0x4000"
         "-Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_lock,--wrap=pthread_mutex_trylock,--wrap=pthread_mutex_unlock,--wrap=pthread_mutexattr_init,--wrap=pthread_mutexattr_settype,--wrap=pthread_mutexattr_destroy,--wrap=pthread_cond_init,--wrap=pthread_condattr_init,--wrap=pthread_condattr_setclock,--wrap=pthread_condattr_destroy,--wrap=pthread_once,--wrap=vk_ps4_log,--wrap=vk_ps4_log_raw"
