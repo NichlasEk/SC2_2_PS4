@@ -1165,7 +1165,8 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t idx) {
             ps4_trace(m);
         }
 #endif
-        cpu->halted = 1; cpu->exit_code = arg32(cpu, 0);
+        cpu->exit_code = arg32(cpu, 0);
+        recomp_halt(cpu);
         stdcall_ret(cpu, 1, 0);
         return;
     }

@@ -357,7 +357,11 @@ static void *sc_guest_thread_trampoline(void *arg) {
     Sc2WorkerClock worker = {0};
     sc2_worker_enter(&worker, a.tid, a.start_va);
 #endif
-    recomp_call(&tcpu, a.start_va);
+    tcpu.has_halt_jmp = 1;
+    if (setjmp(tcpu.halt_jmp) == 0) {
+        recomp_call(&tcpu, a.start_va);
+    }
+    tcpu.has_halt_jmp = 0;
 #ifdef __PS4__
     sc2_worker_leave(&worker);
 #endif
@@ -879,14 +883,14 @@ int recomp_win32_sc_dispatch(RecompCpu *cpu, const char *dll, const char *name) 
     if (strcmp(name, "UnhandledExceptionFilter") == 0) { sc_stdcall_ret(cpu, 1, 1); return 1; }
     if (strcmp(name, "SetThreadPriority") == 0) { sc_stdcall_ret(cpu, 2, 1); return 1; }
     if (strcmp(name, "TerminateProcess") == 0) {
-        cpu->halted = 1;
         cpu->exit_code = sc_arg32(cpu, 1);
+        recomp_halt(cpu);
         sc_stdcall_ret(cpu, 2, 1);
         return 1;
     }
     if (strcmp(name, "ExitThread") == 0) {
-        cpu->halted = 1;
         cpu->exit_code = sc_arg32(cpu, 0);
+        recomp_halt(cpu);
         sc_stdcall_ret(cpu, 1, 0);
         return 1;
     }

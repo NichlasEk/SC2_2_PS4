@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,7 +75,14 @@ typedef struct RecompCpu {
     int      halted;
     uint32_t exit_code;
     uint64_t call_count;
+    int      has_halt_jmp;
+    jmp_buf  halt_jmp;
 } RecompCpu;
+
+static inline void recomp_halt(RecompCpu *cpu) {
+    cpu->halted = 1;
+    if (cpu->has_halt_jmp) longjmp(cpu->halt_jmp, 1);
+}
 
 typedef void (*RecompFn)(RecompCpu *cpu);
 typedef void (*RecompLiftedFn)(RecompCpu *restrict cpu, uint8_t *restrict _mem);

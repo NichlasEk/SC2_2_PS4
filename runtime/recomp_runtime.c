@@ -871,8 +871,8 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         fprintf(stderr, " 0x%08x", g_call_ring[(g_call_ring_pos - k) & 15u]);
     }
     fprintf(stderr, "\n");
-    cpu->halted = 1;
     cpu->exit_code = 2;
+    recomp_halt(cpu);
 }
 
 #ifdef __PS4__
@@ -886,7 +886,7 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
         fprintf(stderr, "[recomp] BAD ESP 0x%08x (ebp=0x%08x ret=0x%08x) entering 0x%08x (call #%llu)\n",
                 cpu->esp, cpu->ebp, mem_r32(cpu, cpu->esp), addr, (unsigned long long)cpu->call_count);
         recomp_dump_call_ring();
-        cpu->halted = 1;
+        recomp_halt(cpu);
         return;
     }
     if (g_trace_calls < 0) g_trace_calls = getenv("RECOMP_TRACE") != NULL;
@@ -1045,11 +1045,10 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
         return;
     }
     /* Fast path for cached indirect guest calls (+ dlmalloc wrappers) when not profiling. */
-    if (__builtin_expect(!cpu->halted && addr < RECOMP_IAT_TRAMPOLINE_BASE, 1)) {
+    if (__builtin_expect(addr < RECOMP_IAT_TRAMPOLINE_BASE, 1)) {
         uint64_t packed = __atomic_load_n(
             &dispatch_cache[(addr ^ (addr >> 16)) & 0xFFFFu], __ATOMIC_RELAXED);
         if (__builtin_expect((uint32_t)packed == addr && packed != 0u, 1)) {
-            cpu->call_count++;
             RecompLiftedFn fn = (RecompLiftedFn)(g_dispatch_fn_base + (intptr_t)(int32_t)(packed >> 32));
             fn(cpu, cpu->mem);
             return;

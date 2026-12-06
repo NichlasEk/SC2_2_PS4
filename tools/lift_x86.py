@@ -404,7 +404,7 @@ def ins_kills_flags(ins) -> bool:
     return False
 
 
-def compute_flags_live_out(local_ins, ordered_pcs, switch_targets):
+def compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=False):
     """Intra-function backward dataflow liveness for arithmetic EFLAGS.
     Returns dict pc -> bool (True if flags may be read after pc)."""
     succs = {}
@@ -420,7 +420,9 @@ def compute_flags_live_out(local_ins, ordered_pcs, switch_targets):
         s = []
         el = False
         nxt = pc + ins.size
-        if m in ("ret", "retn", "retf", "iret", "ud2", "int3", "hlt"):
+        if m in ("ret", "retn"):
+            el = ret_live
+        elif m in ("retf", "iret", "ud2", "int3", "hlt"):
             el = True
         elif m == "jmp":
             if ops and ops[0].type == cx86.X86_OP_IMM:
@@ -589,10 +591,10 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
             if t == next_pc:
                 return f"push32(cpu, 0x{next_pc:08x}u);"
             if t in func_addrs and t not in HOOKED_TARGETS:
-                return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu, _mem); if (cpu->halted) return;"
-            return f"push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, 0x{t:08x}u); if (cpu->halted) return;"
+                return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu, _mem);"
+            return f"push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, 0x{t:08x}u);"
         target_expr = read_op(ops[0], 4)
-        return f"{{ uint32_t _t = {target_expr}; push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, _t); if (cpu->halted) return; }}"
+        return f"{{ uint32_t _t = {target_expr}; push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, _t); }}"
 
     if mnem == "jmp":
         if ops[0].type == cx86.X86_OP_IMM:
@@ -1647,7 +1649,9 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
     out_dir.mkdir(parents=True, exist_ok=True)
     unimpl_counts = collections.Counter()
 
-    func_bodies = []  # (addr, code_str)
+    # Pass 1: collect per-function decoded instructions & find callees whose callers read flags after call
+    func_decoded = []
+    flags_live_on_ret = set()
     for faddr in sorted_funcs:
         # Collect local instructions reachable from faddr without crossing into another function start
         local_ins = {}
@@ -1688,11 +1692,39 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
 
         # Only keep labels that actually have a decoded instruction in this function
         local_labels &= set(local_ins.keys())
+        ordered_pcs = sorted(local_ins.keys())
+        # Detect direct call targets whose return flags may be read before being killed
+        for pc in ordered_pcs:
+            ins = local_ins[pc]
+            if strip_mnem_prefix(ins.mnemonic) == "call" and ins.operands and ins.operands[0].type == cx86.X86_OP_IMM:
+                t = ins.operands[0].imm & 0xFFFFFFFF
+                nxt = pc + ins.size
+                if t == nxt:
+                    continue
+                # Walk linear fallthrough until a flag read, flag kill, or control transfer
+                cur = nxt
+                for _ in range(12):
+                    nins = local_ins.get(cur)
+                    if nins is None:
+                        break
+                    if ins_reads_flags(nins):
+                        flags_live_on_ret.add(t)
+                        break
+                    if ins_kills_flags(nins):
+                        break
+                    nm = strip_mnem_prefix(nins.mnemonic)
+                    if nm in ("ret", "retn", "retf", "iret", "jmp", "ud2", "int3", "hlt"):
+                        break
+                    cur = cur + nins.size
+        func_decoded.append((faddr, local_ins, local_labels, ordered_pcs))
 
+    print(f"[lift] Interprocedural ret-flag analysis: {len(flags_live_on_ret)}/{len(sorted_funcs)} callees keep flags live at ret ({time.time()-t0:.2f}s)")
+
+    func_bodies = []  # (addr, code_str)
+    for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
         # Emit C function
         lines = [f"void fn_{faddr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem) {{ (void)_mem;"]
-        ordered_pcs = sorted(local_ins.keys())
-        flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets)
+        flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=(faddr in flags_live_on_ret))
         # Identify potential cross-thread spinloop headers only, so tight compute
         # loops (e.g. fog-of-war / skinning / rendering) keep cpu->regs in registers!
         # A backward branch (t <= pc) gets a compiler memory barrier if the loop body:

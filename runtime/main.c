@@ -295,7 +295,11 @@ int main(int argc, char **argv) {
 
     push32(&cpu, RECOMP_RETURN_SENTINEL);
     fprintf(stderr, "[recomp] Entering SC2.exe @ 0x%08x (esp=0x%08x)...\n", entry, cpu.esp);
-    recomp_call(&cpu, entry);
+    cpu.has_halt_jmp = 1;
+    if (setjmp(cpu.halt_jmp) == 0) {
+        recomp_call(&cpu, entry);
+    }
+    cpu.has_halt_jmp = 0;
 #ifdef __PS4__
     ps4_trace("[5] recomp_call returned");
 #endif

@@ -57,7 +57,11 @@ static void *fiber_thread_entry(void *arg) {
             f->handle, f->start_va, f->param_va, f->cpu.esp);
     push32(&f->cpu, f->param_va);
     push32(&f->cpu, RECOMP_RETURN_SENTINEL);
-    recomp_call(&f->cpu, f->start_va);
+    f->cpu.has_halt_jmp = 1;
+    if (setjmp(f->cpu.halt_jmp) == 0) {
+        recomp_call(&f->cpu, f->start_va);
+    }
+    f->cpu.has_halt_jmp = 0;
     fprintf(stderr, "[fiber 0x%08x] Exited (halted=%d eax=0x%08x)\n",
             f->handle, f->cpu.halted, f->cpu.eax);
     if (f->cpu.halted) {
@@ -446,7 +450,11 @@ static void *sc2_beginthreadex_entry(void *arg) {
     Sc2WorkerClock worker = {0};
     sc2_worker_enter(&worker, ta->tid, ta->start_va);
 #endif
-    recomp_call(&ta->cpu, ta->start_va);
+    ta->cpu.has_halt_jmp = 1;
+    if (setjmp(ta->cpu.halt_jmp) == 0) {
+        recomp_call(&ta->cpu, ta->start_va);
+    }
+    ta->cpu.has_halt_jmp = 0;
 #ifdef __PS4__
     sc2_worker_leave(&worker);
 #endif
@@ -2298,22 +2306,22 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             return 1;
         }
         if (strcmp(name, "_endthreadex") == 0) {
-            cpu->halted = 1;
             cpu->exit_code = arg32(cpu, 0);
+            recomp_halt(cpu);
             cdecl_ret(cpu, 0);
             return 1;
         }
         if (strcmp(name, "clock") == 0) { cdecl_ret(cpu, (uint32_t)clock()); return 1; }
         if (strcmp(name, "exit") == 0 || strcmp(name, "_exit") == 0 || strcmp(name, "abort") == 0) {
             fprintf(stderr, "[msvcr80] %s(%u)\n", name, arg32(cpu, 0));
-            cpu->halted = 1;
             cpu->exit_code = arg32(cpu, 0);
+            recomp_halt(cpu);
             cdecl_ret(cpu, 0);
             return 1;
         }
         if (strcmp(name, "_purecall") == 0) {
             fprintf(stderr, "[msvcr80] _purecall!\n");
-            cpu->halted = 1;
+            recomp_halt(cpu);
             cdecl_ret(cpu, 0);
             return 1;
         }
