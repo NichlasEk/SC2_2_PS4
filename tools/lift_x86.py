@@ -1175,7 +1175,7 @@ def emit_inline_iat(sym: str, is_jmp: bool):
     return None
 
 
-def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False, thunk_iat=None):
+def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False, thunk_iat=None, inline_leaf=None):
     mnem = ins.mnemonic
     ops = ins.operands
     pc = ins.address
@@ -1227,6 +1227,8 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
                 inl = emit_inline_iat(thunk_iat[t], is_jmp=False)
                 if inl is not None:
                     return inl
+            if inline_leaf and flags_dead and t in inline_leaf:
+                return inline_leaf[t]
             if t in func_addrs and t not in HOOKED_TARGETS:
                 return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu, _mem);"
             return f"push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, 0x{t:08x}u);"
@@ -2393,6 +2395,71 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     thunk_iat[faddr] = iat[ea]
     print(f"[lift] Inlineable IAT thunks: {len(thunk_iat)}")
 
+    # Pre-scan tiny straight-line leaf functions (1..6 contiguous instructions ending in ret/retn,
+    # no calls/branches/loops/push/pop/esp-access, no flag reads, flags dead at ret) so direct calls
+    # inline with zero push32(ret_addr), zero call/ret, and zero cpu->reg spills!
+    _LEAF_ESP_REGS = {cx86.X86_REG_ESP, cx86.X86_REG_SP}
+    _LEAF_FORBID_OPS = {
+        "call", "jmp", "ret", "retn", "retf", "iret", "iretd", "leave", "enter",
+        "push", "pop", "pushad", "popad", "pushfd", "popfd", "int", "int3", "into",
+        "hlt", "ud2", "loop", "loope", "loopz", "loopne", "loopnz", "jecxz",
+    }
+    inline_leaf = {}
+    _dummy_unimpl = collections.Counter()
+    for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
+        if faddr in HOOKED_TARGETS or faddr in flags_live_on_ret or faddr in thunk_iat:
+            continue
+        if not (1 <= len(ordered_pcs) <= 6) or ordered_pcs[0] != faddr:
+            continue
+        last_ins = local_ins[ordered_pcs[-1]]
+        if last_ins.mnemonic not in ("ret", "retn"):
+            continue
+        ok = True
+        prev_pc = faddr
+        prev_sz = local_ins[faddr].size
+        for k in range(1, len(ordered_pcs)):
+            kpc = ordered_pcs[k]
+            if kpc != prev_pc + prev_sz:
+                ok = False
+                break
+            prev_pc = kpc
+            prev_sz = local_ins[kpc].size
+        if not ok:
+            continue
+        stmts = []
+        for k in range(len(ordered_pcs) - 1):
+            kins = local_ins[ordered_pcs[k]]
+            km = strip_mnem_prefix(kins.mnemonic)
+            if (km in _LEAF_FORBID_OPS or kins.mnemonic.startswith(("rep", "lock"))
+                    or (km.startswith("j") and km[1:] in CC_MAP)
+                    or ins_reads_flags(kins)):
+                ok = False
+                break
+            for op in kins.operands:
+                if op.type == cx86.X86_OP_REG and op.reg in _LEAF_ESP_REGS:
+                    ok = False; break
+                if op.type == cx86.X86_OP_MEM and (op.mem.base in _LEAF_ESP_REGS or op.mem.index in _LEAF_ESP_REGS):
+                    ok = False; break
+            if not ok:
+                break
+            try:
+                s = lift_instruction(kins, funcs, local_labels, switch_targets, iat, _dummy_unimpl,
+                                     flags_dead=True, thunk_iat=thunk_iat)
+            except Exception:
+                ok = False
+                break
+            if not s or "recomp_" in s or "goto " in s or "return;" in s or "LIFT ERR" in s:
+                ok = False
+                break
+            stmts.append(s)
+        if not ok:
+            continue
+        ret_imm = (last_ins.operands[0].imm & 0xFFFF) if (last_ins.operands and last_ins.operands[0].type == cx86.X86_OP_IMM) else 0
+        if ret_imm:
+            stmts.append(f"cpu->esp += {ret_imm}u;")
+        inline_leaf[faddr] = "/* inline ret */" if not stmts else ("{ " + " ".join(stmts) + " }")
+    print(f"[lift] Inlineable tiny leaf functions: {len(inline_leaf)}")
+
     func_bodies = []  # (addr, code_str)
     for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
         # Emit C function
@@ -2587,7 +2654,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 continue
             try:
                 stmt = lift_instruction(ins, funcs, local_labels, switch_targets, iat, unimpl_counts,
-                                        flags_dead=not flags_live_out[pc], thunk_iat=thunk_iat)
+                                        flags_dead=not flags_live_out[pc], thunk_iat=thunk_iat, inline_leaf=inline_leaf)
             except Exception as ex:
                 unimpl_counts[f"ERR:{ins.mnemonic}({ex})"] += 1
                 esc = f"{ins.mnemonic} {ins.op_str}".replace('"', '\\"')
