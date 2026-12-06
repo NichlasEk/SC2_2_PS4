@@ -1153,7 +1153,7 @@ static void profile_import(RecompCpu *cpu, uint32_t addr)
     }
 }
 
-void recomp_call(RecompCpu *cpu, uint32_t addr)
+static __attribute__((noinline)) void recomp_call_slow(RecompCpu *cpu, uint32_t addr)
 {
     if (__builtin_expect(__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) == cpu, 0)) {
         unsigned parent_phase = __atomic_load_n(&gap_phase, __ATOMIC_RELAXED);
@@ -1168,24 +1168,34 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
         __atomic_store_n(&gap_phase, parent_phase, __ATOMIC_RELAXED);
         return;
     }
-    /* Fast path for cached indirect guest calls (+ dlmalloc wrappers) when not profiling. */
-    if (__builtin_expect(addr < RECOMP_IAT_TRAMPOLINE_BASE, 1)) {
+    if (addr >= RECOMP_IAT_TRAMPOLINE_BASE) {
+        if (addr < RECOMP_COM_TRAMPOLINE_BASE) {
+            sc2_worker_checkpoint();
+            recomp_win32_dispatch(cpu, (addr - RECOMP_IAT_TRAMPOLINE_BASE) >> 2);
+            return;
+        }
+        if (addr >= 0xF2000000u && addr < 0xF20F0000u) {
+            extern int sc2_com_call(RecompCpu *cpu, uint32_t va);
+            if (sc2_com_call(cpu, addr)) return;
+        }
+    }
+    dispatch_call(cpu, addr);
+}
+
+void recomp_call(RecompCpu *cpu, uint32_t addr)
+{
+    /* Zero-frame tail-call fast path for cached indirect guest calls (+ dlmalloc wrappers). */
+    if (__builtin_expect(__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) != cpu &&
+                         addr < RECOMP_IAT_TRAMPOLINE_BASE && addr != 0u, 1)) {
         uint64_t packed = __atomic_load_n(
             &dispatch_cache[(addr ^ (addr >> 16)) & 0xFFFFu], __ATOMIC_RELAXED);
-        if (__builtin_expect((uint32_t)packed == addr && packed != 0u, 1)) {
+        if (__builtin_expect((uint32_t)packed == addr, 1)) {
             RecompLiftedFn fn = (RecompLiftedFn)(g_dispatch_fn_base + (intptr_t)(int32_t)(packed >> 32));
             fn(cpu, cpu->mem);
             return;
         }
-    } else if (addr < RECOMP_COM_TRAMPOLINE_BASE) {
-        sc2_worker_checkpoint();
-        recomp_win32_dispatch(cpu, (addr - RECOMP_IAT_TRAMPOLINE_BASE) >> 2);
-        return;
-    } else if (addr >= 0xF2000000u && addr < 0xF20F0000u) {
-        extern int  sc2_com_call(RecompCpu *cpu, uint32_t va);
-        if (sc2_com_call(cpu, addr)) return;
     }
-    dispatch_call(cpu, addr);
+    recomp_call_slow(cpu, addr);
 }
 
 static int sample_address_order(const void *a, const void *b)
