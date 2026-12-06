@@ -24,8 +24,14 @@ if [[ -f "$PKG" ]]; then
 fi
 
 if [[ -f "$PAK" ]]; then
-    echo "[deploy] Uploading sc2-spirv.pak (38 MB) -> /data/sc2/sc2-spirv.pak ..."
+    echo "[deploy] Uploading $(basename "$PAK") -> /data/sc2/sc2-spirv.pak ..."
     curl --ftp-create-dirs -T "$PAK" "$PS4_FTP/data/sc2/sc2-spirv.pak"
+fi
+
+GCN_PAK="$recomp_dir/extracted/sc2-gcn-ps4-full.pak"
+if [[ -f "$GCN_PAK" ]]; then
+    echo "[deploy] Uploading $(basename "$GCN_PAK") -> /data/sc2/sc2-gcn.pak ..."
+    curl --ftp-create-dirs -T "$GCN_PAK" "$PS4_FTP/data/sc2/sc2-gcn.pak"
 fi
 
 if [[ "${1:-}" == "--sync-game" ]]; then

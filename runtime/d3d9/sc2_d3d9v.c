@@ -1634,9 +1634,8 @@ enum { TIMING_START = 1400, TIMING_BLOCK = 100, TIMING_END = 1800 };
 
 static int full_draw_timing(uint64_t frame)
 {
-    if (frame <= TIMING_START) return 1;
-    unsigned long long block = (frame - TIMING_START - 1) / TIMING_BLOCK;
-    return block == 0 || block == 3;
+    (void)frame;
+    return 0;
 }
 
 static int wall_time_order(const void *a, const void *b)
@@ -2956,6 +2955,15 @@ int d3dv_present(int id, const char *chemin, double moy[3])
             LOG("[texture-upload] #%llu saved_coords=%llu upload_submits=%u packed_uploads=%u texture_reuses=%u", (unsigned long long)V.n_present,
                 (unsigned long long)upload_coords_saved, g_ps4_perf.upload_submits, g_ps4_perf.packed_uploads, g_ps4_perf.texture_reuses);
         if (log_perf && frame_ms > 0.0) {
+            static uint64_t s_win_t0 = 0, s_win_f0 = 0;
+            uint64_t win_now = sceKernelGetProcessTime();
+            if (s_win_t0 && V.n_present > s_win_f0) {
+                double avg_ms = (double)(win_now - s_win_t0) / (1000.0 * (double)(V.n_present - s_win_f0));
+                LOG("[real-fps] #%llu avg_ms=%.1f fps=%.2f (frames=%llu)",
+                    (unsigned long long)V.n_present, avg_ms, avg_ms > 0.0 ? 1000.0 / avg_ms : 0.0,
+                    (unsigned long long)(V.n_present - s_win_f0));
+            }
+            s_win_t0 = win_now; s_win_f0 = V.n_present;
             double vk_tot = g_ps4_perf.unpack_ms + g_ps4_perf.draw_vk_ms + g_ps4_perf.submit_ms;
             double game_ms = frame_ms > vk_tot ? (frame_ms - vk_tot) : 0.0;
             uint32_t c0 = V.nc > 0 ? (uint32_t)V.c[0].n_draw : 0u;

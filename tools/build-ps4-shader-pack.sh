@@ -19,17 +19,22 @@ fi
 SHADERS_DIR="$recomp_dir/extracted/shaders"
 RAW_PAK="$recomp_dir/extracted/sc2-spirv-full.pak"
 PS4_PAK="$recomp_dir/extracted/sc2-spirv-ps4-full.pak"
+GCN_PAK="$recomp_dir/extracted/sc2-gcn-ps4-full.pak"
+PS4_STACK="${PS4_STACK:-/run/media/nichlas/Kingston1TB/ScummVM-PS4/.tools/opengnm-stack}"
 
-echo "[1/3] Extracting all D3D9 shaders from $CACHE ..."
+echo "[1/4] Extracting all D3D9 shaders from $CACHE ..."
 python3 "$recomp_dir/tools/d3d9-shaders/extraire-shaders.py" "$CACHE" "$SHADERS_DIR"
 
-echo "[2/3] Translating D3D9 bytecode -> SPIR-V across $(nproc) cores ..."
+echo "[2/4] Translating D3D9 bytecode -> SPIR-V across $(nproc) cores ..."
 TMPDIR="${TMPDIR:-/dev/shm}" python3 "$recomp_dir/tools/d3d9-shaders/build_spv_pack.py" \
     "$SHADERS_DIR/cache" "$RAW_PAK" -j "$(nproc)" --skip-val
 
-echo "[3/3] Patching SPIR-V pack for PS4 (PushConstant->UBO15, Cube/3D->2D) ..."
+echo "[3/4] Patching SPIR-V pack for PS4 (PushConstant->UBO15, Cube/3D->2D) ..."
 python3 "$recomp_dir/tools/patch-spirv-ps4.py" "$RAW_PAK" "$PS4_PAK"
 
-ls -lh "$PS4_PAK"
-sha256sum "$PS4_PAK"
-echo "Done! Upload $PS4_PAK to /data/sc2/sc2-spirv.pak on PS4 (e.g. via ./tools/deploy-ps4.sh)."
+echo "[4/4] Precompiling all PS4 GCN binaries offline across $(nproc) cores ..."
+python3 "$recomp_dir/tools/build-ps4-gcn-pack.py" "$PS4_STACK" "$PS4_PAK" "$GCN_PAK" -j "$(nproc)"
+
+ls -lh "$PS4_PAK" "$GCN_PAK"
+sha256sum "$PS4_PAK" "$GCN_PAK"
+echo "Done! Upload $PS4_PAK -> /data/sc2/sc2-spirv.pak and $GCN_PAK -> /data/sc2/sc2-gcn.pak on PS4."

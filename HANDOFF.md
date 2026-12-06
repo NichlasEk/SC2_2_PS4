@@ -1,5 +1,13 @@
 # StarCraft II på fysisk PS4 · Handoff (6 december 2026)
 
+**MediumGcnPackNoTimer verifierat på fysisk PS4 — ny arbetsbas (10,68 fps / 93,6 ms vid 1 011 draws, 8,66 fps vid 1 408 draws, och 0 runtime-kompileringar av SC2-shaders)!** Installerad app.pkg matchade SHA-256 `4311c3b0f536727ae46640a0a2458588081d0b2dd8b438b91c874814f5edfcac`. Stabil körning med `soum=1`, `fallbacks=0`, `[SPV-MISS]=0`. Loggen (`build-ps4/diagnostics/mediumgcnpacknotimer/recomp.log`) visar:
+- **Extern förkompilerad GCN-cache (`/data/sc2/sc2-gcn.pak`, 116,14 MiB, 71 597/71 597 unika shaders, 0 fel, SHA-256 `ec2afc40...`):** `[gcn-pack] hits=32 runtime_compiles=3` (de 3 var enbart inbyggda blit/cursor-shaders vid uppstart före packöppning — **0** SC2-shaders kompilerades via `libpsbc.orbis.a`!). Eliminerar både `libpsbc`-kraschen i `spirv_to_nir` och shader-stutter i hela spelet.
+- **Verklig snitt-FPS över 25-bildersfönster (`[real-fps]` med `full_draw_timing=0`):**
+  - **~1 011 draws (`#750 / #800`):** **`93,6–94,0 ms` = `10,63–10,68 fps`** (nästan **3× snabbare** än `ClockReady` 267 ms / 3,7 fps!).
+  - **~1 330–1 414 draws (`#1325–1450`):** **`115,5–119,7 ms` = `8,36–8,66 fps`**!
+  - **~1 558–1 590 draws (`#1275 / #1475`):** **`150,5–150,7 ms` = `6,63–6,65 fps`**!
+- **Reproducerbart från original-ISO:** `tools/build-ps4-shader-pack.sh` bygger både `sc2-spirv-ps4-full.pak` (75 798 SPIR-V) och `sc2-gcn-ps4-full.pak` (71 597 GCN via `tools/build-ps4-gcn-pack.py`), och `tools/deploy-ps4.sh` laddar upp båda. *(Notera: `MediumFastDispatch` kraschade 3/3 gånger vid tidig boot i `0x009ba140` dlmalloc och backades i `recomp_runtime.c`/`recomp_win32.c`.)*
+
 **MediumSleepSIMD verifierat på fysisk PS4 — ny arbetsbas (8,1 fps / 123–128 ms vid ~1 015 draws, 2,17× snabbare än ClockReady)!** Installerad app.pkg matchade SHA-256 `fc0ee9d50a98aa655a21e0078984f965eeb29fbf7acac5e894aa171ed81fb400`. Körningen gick stabilt till `#1450` med **`soum=1`**, **`fallbacks=0`**, **`[SPV-MISS]`=0** (`[offline-gcn] hits=768 runtime_compiles=22`) och spelaren bekräftade att den kändes jättebra. Mätresultat (`build-ps4/diagnostics/mediumsleepsimd/recomp.log`):
 - **`#700–750` (1 009–1 017 draws):** **`wall` 123,28–127,83 ms (7,8–8,1 fps!)**, **`outside` 73,55–77,73 ms** (ned **−12 till −15 ms** från `MediumAllShadersHUD` 88,6–92,0 ms!), **`[guest-gap-top] rank=1` 14,44–17,14 ms** (ned **−14 till −17 ms** från ~31–33 ms sedan `Sleep(10)` nu träffar den riktiga presenterande tråden!), `com` **44,72–44,99 ms**, `present` **5,01–5,12 ms**.
 - **`#1350` (1 388 draws):** **`wall` 156,44 ms (6,4 fps!)**, `outside` **89,25 ms**, `[guest-gap-top] rank=1` **15,06 ms**.
