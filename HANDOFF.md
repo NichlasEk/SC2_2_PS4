@@ -1,5 +1,11 @@
 # StarCraft II på fysisk PS4 · Handoff (6 december 2026)
 
+**MediumInlineDispatch verifierat på fysisk PS4 — ny arbetsbas (11,56 fps / 86,5 ms vid 1 016 draws, 3,1× snabbare än ClockReady)!** Installerad app.pkg matchade SHA-256 `fa005dfd7f278184aaa42f539d994de37f119223c34dcf4ca1d37cfa78708234`. Stabil körning med `soum=1`, `fallbacks=0`. Loggen (`build-ps4/diagnostics/mediuminlinedispatch/recomp.log`) visar:
+- **~1 010–1 031 draws (`#775–850`):** **`[real-fps]` 86,5–88,7 ms = `11,27–11,56 fps`!** (Ned **−5,0 ms** från `MediumLoopOpt` 91,5–92,4 ms / 10,93 fps — och **3,1× snabbare** än `ClockReady` 267 ms / 3,7 fps!), **`outside` 68,2–70,0 ms** (första gången under 70 ms vid 1 010+ draws!).
+- **~1 403–1 484 draws (`#1675–1700`):** **`[real-fps]` 125,7–127,2 ms = `7,86–7,96 fps`** (ned **−5 till −6 ms** från `MediumLoopOpt` 131,3–131,9 ms!).
+- **~1 510 draws (`#1725`):** **`[real-fps]` 137,5 ms = `7,27 fps`** (ned **−13 ms** från `MediumGcnPackNoTimer` 150,5 ms!).
+- **Nästa gratisfynd i `[audio-gate]`:** Sedan `Channel::getDelay` slutade blockera syns nu att nästa blockering på **6,5–10,2 ms** sitter på `Channel::set3DAttributes`, `Channel::getPriority` och `Channel::getPosition`!
+
 **MediumLoopOpt verifierat på fysisk PS4 — ny arbetsbas (10,93 fps / 91,5 ms vid 1 013 draws, 125,3 MB PKG, 3 625 bilder helt stabilt)!** Installerad app.pkg matchade SHA-256 `41817984c70093e4cb2576b491de877b9da7b4580d43f8fe975ff068b9a550fe`. Körningen gick stabilt genom `#3625` med `soum=1`, `fallbacks=0`, 0 frysningar (spinloop-barriärfiltret var 100 % säkert!). Loggen (`build-ps4/diagnostics/mediumloopopt/recomp.log`) visar:
 - **~1 013 draws (`#825–900`):** **`[real-fps]` 91,5–92,4 ms = `10,82–10,93 fps`** (nytt rekord! ned **−2,1 ms** från `MediumGcnPackNoTimer` 93,6–94,0 ms / 10,68 fps), `outside` **72,6–73,8 ms**, `com` **44,5 ms**.
 - **~512 draws (`#725`):** **`[real-fps]` 83,2 ms = `12,01 fps`**.

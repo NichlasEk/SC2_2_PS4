@@ -115,6 +115,14 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
         else if (!strcmp(method, "Channel::getDelay")) query = c_getDelay;
         if (query)
             slot = (unsigned)sc2_fmod_index(args[0], G_CHANNEL) & 0xffffu;
+        if (query == c_getDelay && slot < MAX_CANAUX) {
+            /* c_getDelay only reads ch->debut/ch->fin, which the mixer never mutates;
+             * handle lifetime and generation are stable for the duration of this job. */
+            *result = c_getDelay(c, args);
+            if (sampling_gate) ++gate_sample.delay_answers;
+            pthread_mutex_unlock(&audio.mu);
+            return 1;
+        }
         if (query == c_isPlaying && slot < MAX_CANAUX && slot >= audio.mixed_channels &&
             !audio.status_mismatches && audio.known_playing[slot]) {
             canal_t *ch = canal_de(args[0]); /* lifetime and generation are stable in this job */

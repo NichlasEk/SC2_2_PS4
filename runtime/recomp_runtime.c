@@ -617,11 +617,100 @@ static void __attribute__((constructor)) recomp_install_sigusr1(void) {
 }
 #endif
 
-/* Only ordinary generated targets are published in this cache. */
-static const RecompDispatchEntry *dispatch_cache[65536];
+/* Lock-free 64-bit packed direct-mapped cache: low 32 bits = guest addr,
+ * high 32 bits = signed offset from g_dispatch_fn_base. Single atomic load on x86-64,
+ * zero second pointer chase into g_recomp_dispatch_table! */
+static uint64_t dispatch_cache[65536];
+static uintptr_t g_dispatch_fn_base = 0;
+
+static inline void dispatch_cache_store(uint64_t *slot, uint32_t addr, RecompLiftedFn fn)
+{
+    uintptr_t base = __atomic_load_n(&g_dispatch_fn_base, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(!base, 0)) {
+        uintptr_t expected = 0;
+        if (__atomic_compare_exchange_n(&g_dispatch_fn_base, &expected, (uintptr_t)fn,
+                                        0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            base = (uintptr_t)fn;
+        else
+            base = expected;
+    }
+    intptr_t rel = (intptr_t)((uintptr_t)fn - base);
+    if (__builtin_expect(rel >= INT32_MIN && rel <= INT32_MAX, 1)) {
+        uint64_t packed = (uint64_t)addr | ((uint64_t)(uint32_t)(int32_t)rel << 32);
+        __atomic_store_n(slot, packed, __ATOMIC_RELEASE);
+    }
+}
+
+/* Serialize SC2's internal dlmalloc (whose xchg spinlock was lifted non-atomically)
+ * with a real recursive pthread mutex so worker threads can never corrupt the heap.
+ * Wrapped as normal RecompLiftedFn entries so they hit dispatch_cache directly! */
+static pthread_mutex_t g_dlm_mtx;
+static int g_dlm_inited = 0;
+static RecompLiftedFn g_dlm_fn[5];
+static const uint32_t g_dlm_addr[5] = {
+    0x009b9f20u, 0x009ba140u, 0x009ba3d0u, 0x009ba8e0u, 0x009bab20u
+};
+
+static void dlm_init(void)
+{
+    if (__builtin_expect(g_dlm_inited, 1)) return;
+    pthread_mutex_lock(&g_heap_mtx);
+    if (!g_dlm_inited) {
+        pthread_mutexattr_t a;
+        pthread_mutexattr_init(&a);
+        pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+        pthread_mutex_init(&g_dlm_mtx, &a);
+        pthread_mutexattr_destroy(&a);
+        for (int k = 0; k < 5; ++k) {
+            size_t lo = 0, hi = g_recomp_dispatch_count;
+            while (lo < hi) {
+                size_t mid = lo + ((hi - lo) >> 1);
+                uint32_t ma = g_recomp_dispatch_table[mid].addr;
+                if (ma == g_dlm_addr[k]) { g_dlm_fn[k] = g_recomp_dispatch_table[mid].fn; break; }
+                if (ma < g_dlm_addr[k]) lo = mid + 1; else hi = mid;
+            }
+        }
+        g_dlm_inited = 1;
+    }
+    pthread_mutex_unlock(&g_heap_mtx);
+}
+
+static void dlm_wrap_0(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
+    pthread_mutex_lock(&g_dlm_mtx);
+    g_dlm_fn[0](cpu, _mem);
+    pthread_mutex_unlock(&g_dlm_mtx);
+}
+static void dlm_wrap_1(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
+    pthread_mutex_lock(&g_dlm_mtx);
+    g_dlm_fn[1](cpu, _mem);
+    pthread_mutex_unlock(&g_dlm_mtx);
+}
+static void dlm_wrap_2(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
+    if (cpu->edx < 0x10000u || cpu->edx >= cpu->mem_size ||
+        cpu->ecx < 0x10000u || cpu->ecx >= cpu->mem_size) {
+        cpu->esp += 4u;
+        return;
+    }
+    pthread_mutex_lock(&g_dlm_mtx);
+    g_dlm_fn[2](cpu, _mem);
+    pthread_mutex_unlock(&g_dlm_mtx);
+}
+static void dlm_wrap_3(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
+    pthread_mutex_lock(&g_dlm_mtx);
+    g_dlm_fn[3](cpu, _mem);
+    pthread_mutex_unlock(&g_dlm_mtx);
+}
+static void dlm_wrap_4(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
+    pthread_mutex_lock(&g_dlm_mtx);
+    g_dlm_fn[4](cpu, _mem);
+    pthread_mutex_unlock(&g_dlm_mtx);
+}
+static const RecompLiftedFn g_dlm_wraps[5] = {
+    dlm_wrap_0, dlm_wrap_1, dlm_wrap_2, dlm_wrap_3, dlm_wrap_4
+};
 
 static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t addr,
-                                                       const RecompDispatchEntry **slot)
+                                                       uint64_t *slot)
 {
     /* SC2.exe MSVC8 pre_c_init (CLR managed-PE check -> returns 0 for native PE) */
     if (addr == 0x010412d1u) {
@@ -745,52 +834,17 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
      * with a real recursive pthread mutex so worker threads can never corrupt the heap. */
     if (addr == 0x009b9f20u || addr == 0x009ba140u || addr == 0x009ba3d0u ||
         addr == 0x009ba8e0u || addr == 0x009bab20u) {
-        slot = NULL; /* Always pass through the allocator lock. */
-        static pthread_mutex_t s_dlm_mtx;
-        static int s_dlm_inited = 0;
-        static RecompLiftedFn s_dlm_fn[5];
-        static const uint32_t s_dlm_addr[5] = {
-            0x009b9f20u, 0x009ba140u, 0x009ba3d0u, 0x009ba8e0u, 0x009bab20u
-        };
-        if (!s_dlm_inited) {
-            pthread_mutex_lock(&g_heap_mtx);
-            if (!s_dlm_inited) {
-                pthread_mutexattr_t a;
-                pthread_mutexattr_init(&a);
-                pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
-                pthread_mutex_init(&s_dlm_mtx, &a);
-                pthread_mutexattr_destroy(&a);
-                for (int k = 0; k < 5; ++k) {
-                    size_t lo = 0, hi = g_recomp_dispatch_count;
-                    while (lo < hi) {
-                        size_t mid = lo + ((hi - lo) >> 1);
-                        uint32_t ma = g_recomp_dispatch_table[mid].addr;
-                        if (ma == s_dlm_addr[k]) { s_dlm_fn[k] = g_recomp_dispatch_table[mid].fn; break; }
-                        if (ma < s_dlm_addr[k]) lo = mid + 1; else hi = mid;
-                    }
-                }
-                s_dlm_inited = 1;
-            }
-            pthread_mutex_unlock(&g_heap_mtx);
-        }
-        if (addr == 0x009ba3d0u &&
-            (cpu->edx < 0x10000u || cpu->edx >= cpu->mem_size ||
-             cpu->ecx < 0x10000u || cpu->ecx >= cpu->mem_size)) {
-            /* Ignore bogus sentinel free(0x1) / invalid mspace pointers in SC2's dlmalloc */
-            cpu->esp += 4u;
-            return;
-        }
+        dlm_init();
         int idx = (addr == 0x009b9f20u) ? 0 :
                   (addr == 0x009ba140u) ? 1 :
                   (addr == 0x009ba3d0u) ? 2 :
                   (addr == 0x009ba8e0u) ? 3 : 4;
-        if (s_dlm_fn[idx]) {
-            pthread_mutex_lock(&s_dlm_mtx);
+        if (g_dlm_fn[idx]) {
+            if (slot) dispatch_cache_store(slot, addr, g_dlm_wraps[idx]);
 #ifdef __PS4__
             mark_gap_phase(cpu, GP_GUEST);
 #endif
-            s_dlm_fn[idx](cpu, cpu->mem);
-            pthread_mutex_unlock(&s_dlm_mtx);
+            g_dlm_wraps[idx](cpu, cpu->mem);
             return;
         }
     }
@@ -802,7 +856,7 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         uint32_t mid_addr = g_recomp_dispatch_table[mid].addr;
         if (mid_addr == addr) {
             const RecompDispatchEntry *entry = &g_recomp_dispatch_table[mid];
-            if (slot) __atomic_store_n(slot, entry, __ATOMIC_RELAXED);
+            if (slot) dispatch_cache_store(slot, addr, entry->fn);
             call_lifted(cpu, addr, entry->fn);
             return;
         }
@@ -854,12 +908,13 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
                 cpu->esp < cpu->mem_size - 4u ? mem_r32(cpu, cpu->esp) : 0u);
     }
 
-    const RecompDispatchEntry **slot = NULL;
+    uint64_t *slot = NULL;
     if (addr < RECOMP_IAT_TRAMPOLINE_BASE) {
         slot = &dispatch_cache[(addr ^ (addr >> 16)) & 0xFFFFu];
-        const RecompDispatchEntry *entry = __atomic_load_n(slot, __ATOMIC_RELAXED);
-        if (entry && entry->addr == addr) {
-            call_lifted(cpu, addr, entry->fn);
+        uint64_t packed = __atomic_load_n(slot, __ATOMIC_RELAXED);
+        if ((uint32_t)packed == addr && packed) {
+            RecompLiftedFn fn = (RecompLiftedFn)(g_dispatch_fn_base + (intptr_t)(int32_t)(packed >> 32));
+            call_lifted(cpu, addr, fn);
             return;
         }
     }
@@ -989,13 +1044,14 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
         __atomic_store_n(&gap_phase, parent_phase, __ATOMIC_RELAXED);
         return;
     }
-    /* Fast path for cached indirect guest calls when not profiling. */
+    /* Fast path for cached indirect guest calls (+ dlmalloc wrappers) when not profiling. */
     if (__builtin_expect(!cpu->halted && addr < RECOMP_IAT_TRAMPOLINE_BASE, 1)) {
-        const RecompDispatchEntry *entry = __atomic_load_n(
+        uint64_t packed = __atomic_load_n(
             &dispatch_cache[(addr ^ (addr >> 16)) & 0xFFFFu], __ATOMIC_RELAXED);
-        if (__builtin_expect(entry && entry->addr == addr, 1)) {
+        if (__builtin_expect((uint32_t)packed == addr && packed != 0u, 1)) {
             cpu->call_count++;
-            entry->fn(cpu, cpu->mem);
+            RecompLiftedFn fn = (RecompLiftedFn)(g_dispatch_fn_base + (intptr_t)(int32_t)(packed >> 32));
+            fn(cpu, cpu->mem);
             return;
         }
     }
