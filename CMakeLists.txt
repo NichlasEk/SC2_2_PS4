@@ -141,7 +141,7 @@ if(CMAKE_CROSSCOMPILING)
     target_link_options(sc2_recomp PRIVATE
         -fuse-ld=lld
         -flto=thin
-        "-Wl,--lto-O2"
+        "-Wl,--lto-O2,--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache"
         -nostdlib
         "-Wl,-pie,--gc-sections,--eh-frame-hdr,-z,max-page-size=0x4000"
         "-Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_lock,--wrap=pthread_mutex_trylock,--wrap=pthread_mutex_unlock,--wrap=pthread_mutexattr_init,--wrap=pthread_mutexattr_settype,--wrap=pthread_mutexattr_destroy,--wrap=pthread_cond_init,--wrap=pthread_condattr_init,--wrap=pthread_condattr_setclock,--wrap=pthread_condattr_destroy,--wrap=pthread_once,--wrap=vk_ps4_log,--wrap=vk_ps4_log_raw"

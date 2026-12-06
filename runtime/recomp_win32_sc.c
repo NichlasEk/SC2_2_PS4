@@ -35,7 +35,8 @@ static inline void sc_cdecl_ret(RecompCpu *cpu, uint32_t retval) {
 }
 
 /* Per-thread TLS storage (so MSVC CRT _beginthreadex audio thread has its own _ptiddata!) */
-static __thread uint32_t g_tls_slots[64];
+__thread uint32_t g_recomp_tls_slots[64];
+#define g_tls_slots g_recomp_tls_slots
 static uint32_t g_tls_next = 1;
 static pthread_mutex_t g_tls_mtx = PTHREAD_MUTEX_INITIALIZER;
 
@@ -372,10 +373,6 @@ static uint32_t sc_cs_trylock(FastCS *cs) {
         return 1u;
     }
     return 0u;
-}
-
-uint32_t recomp_tls_get(uint32_t idx) {
-    return (idx < 64u) ? g_tls_slots[idx] : 0u;
 }
 
 uint32_t recomp_cur_tid(void) {

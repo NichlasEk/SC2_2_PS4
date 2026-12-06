@@ -68,9 +68,7 @@ static struct {
     uint32_t stage_off;
 
     /* Per-half deduplication caches (main thread only) */
-    uint32_t last_gen_vs, last_gen_ps;
-    uint32_t last_cvs_sz, last_cps_sz;
-    const void *last_cvs_ptr, *last_cps_ptr;
+    struct { uint32_t gen, sz; const void *ptr; } cvs_cache[16], cps_cache[16];
     RtDynEntry dyn_cache[RT_DYN_CACHE_CAP];
     struct { uint64_t cle; uint32_t gen; } tex_q[RT_TEX_Q_CAP];
     uint32_t tex_q_n;
@@ -95,10 +93,12 @@ static struct {
 static void rt_reset_half_caches(void)
 {
     g_rt.stage_off = 0;
-    g_rt.last_gen_vs = ~0u;
-    g_rt.last_gen_ps = ~0u;
-    g_rt.last_cvs_ptr = NULL;
-    g_rt.last_cps_ptr = NULL;
+    for (int i = 0; i < 16; ++i) {
+        g_rt.cvs_cache[i].gen = ~0u;
+        g_rt.cvs_cache[i].ptr = NULL;
+        g_rt.cps_cache[i].gen = ~0u;
+        g_rt.cps_cache[i].ptr = NULL;
+    }
     memset(g_rt.dyn_cache, 0, sizeof g_rt.dyn_cache);
     g_rt.tex_q_n = 0;
 }
@@ -506,37 +506,41 @@ int d3dv_dessiner(const d3dv_dessin *d)
     }
     memcpy(&dst->blend, &d->blend, sizeof(d3dv_dessin) - offsetof(d3dv_dessin, blend));
 
-    /* Snapshot VS constants (deduplicated by gen_vs within the current half) */
+    /* Snapshot VS constants (16-entry per-half cache keyed by gen_vs) */
     if (dst->cvs) {
         uint32_t sz = dst->nconst_vs ? (uint32_t)dst->nconst_vs * 16u : (uint32_t)D3DV_CONST_TAILLE;
         if (sz > D3DV_CONST_TAILLE) sz = D3DV_CONST_TAILLE;
-        if (dst->gen_vs != ~0u && dst->gen_vs == g_rt.last_gen_vs && sz <= g_rt.last_cvs_sz && g_rt.last_cvs_ptr) {
-            dst->cvs = g_rt.last_cvs_ptr;
+        uint32_t slot = dst->gen_vs & 15u;
+        if (dst->gen_vs != ~0u && g_rt.cvs_cache[slot].gen == dst->gen_vs &&
+            sz <= g_rt.cvs_cache[slot].sz && g_rt.cvs_cache[slot].ptr) {
+            dst->cvs = g_rt.cvs_cache[slot].ptr;
         } else {
             void *p = rt_stage_alloc(sz);
             if (!p) { d3dv_rt_sync(); return d3dv_dessiner_impl(d); }
             memcpy(p, dst->cvs, sz);
             dst->cvs = p;
-            g_rt.last_gen_vs = dst->gen_vs;
-            g_rt.last_cvs_sz = sz;
-            g_rt.last_cvs_ptr = p;
+            g_rt.cvs_cache[slot].gen = dst->gen_vs;
+            g_rt.cvs_cache[slot].sz = sz;
+            g_rt.cvs_cache[slot].ptr = p;
         }
     }
 
-    /* Snapshot PS constants (deduplicated by gen_ps within the current half) */
+    /* Snapshot PS constants (16-entry per-half cache keyed by gen_ps) */
     if (dst->cps) {
         uint32_t sz = dst->nconst_ps ? (uint32_t)dst->nconst_ps * 16u : (uint32_t)D3DV_CONST_TAILLE;
         if (sz > D3DV_CONST_TAILLE) sz = D3DV_CONST_TAILLE;
-        if (dst->gen_ps != ~0u && dst->gen_ps == g_rt.last_gen_ps && sz <= g_rt.last_cps_sz && g_rt.last_cps_ptr) {
-            dst->cps = g_rt.last_cps_ptr;
+        uint32_t slot = dst->gen_ps & 15u;
+        if (dst->gen_ps != ~0u && g_rt.cps_cache[slot].gen == dst->gen_ps &&
+            sz <= g_rt.cps_cache[slot].sz && g_rt.cps_cache[slot].ptr) {
+            dst->cps = g_rt.cps_cache[slot].ptr;
         } else {
             void *p = rt_stage_alloc(sz);
             if (!p) { d3dv_rt_sync(); return d3dv_dessiner_impl(d); }
             memcpy(p, dst->cps, sz);
             dst->cps = p;
-            g_rt.last_gen_ps = dst->gen_ps;
-            g_rt.last_cps_sz = sz;
-            g_rt.last_cps_ptr = p;
+            g_rt.cps_cache[slot].gen = dst->gen_ps;
+            g_rt.cps_cache[slot].sz = sz;
+            g_rt.cps_cache[slot].ptr = p;
         }
     }
 
