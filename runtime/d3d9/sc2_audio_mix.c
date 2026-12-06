@@ -218,6 +218,8 @@ static void sorties_ouvrir(void)
 /* ---- chargement par les rappels fichier du jeu ------------------------------------ */
 static __thread uint32_t t_scratch;             /* bloc invité par thread : 4 mots + 64 Kio */
 #define SCRATCH_DONNEES 65536u
+static void *audio_onion_alloc(size_t n);
+static void  audio_onion_free(void *p);
 static uint8_t *lire_par_le_jeu(CPU *c, const char *nom, uint32_t offset, uint32_t longueur, uint32_t *n)
 {
     if (!X.f_open || !X.f_read) return NULL;
@@ -236,7 +238,7 @@ static uint8_t *lire_par_le_jeu(CPU *c, const char *nom, uint32_t offset, uint32
     uint32_t taille = rd32(sz), h = rd32(hdl), u = rd32(ud);
     if (offset && X.f_seek) { uint32_t s[3] = { h, offset, u }; sc2_call_guest(c, X.f_seek, 3, s, 0); }
     uint32_t total = longueur ? longueur : (taille > offset ? taille - offset : 0);
-    uint8_t *out = malloc(total ? total : 1);
+    uint8_t *out = audio_onion_alloc(total ? total : 1);
     uint32_t got = 0;
     while (out && got < total) {
         uint32_t q = total - got < SCRATCH_DONNEES ? total - got : SCRATCH_DONNEES;
@@ -257,6 +259,101 @@ static uint8_t *lire_par_le_jeu(CPU *c, const char *nom, uint32_t offset, uint32
 
 uint8_t *sc2_audio_mpq_lire(const char *archive, const char *interne, uint32_t *n);   /* sc2_audio_mpq.c */
 
+#ifdef __PS4__
+#include <orbis/libkernel.h>
+#define AUDIO_ONION_BYTES (256u * 1024u * 1024u)
+typedef struct AudioOnionBlk {
+    size_t size;
+    int    used;
+    struct AudioOnionBlk *next;
+} AudioOnionBlk;
+static uint8_t *g_aonion_base = NULL;
+static AudioOnionBlk *g_aonion_head = NULL;
+static size_t g_aonion_used = 0;
+
+static void audio_onion_init(void)
+{
+    if (g_aonion_base) return;
+    const size_t page = 16384;
+    off_t off = 0;
+    void *mem = NULL;
+    if (!sceKernelAllocateDirectMemory(0, (off_t)sceKernelGetDirectMemorySize(),
+            AUDIO_ONION_BYTES, page, ORBIS_KERNEL_WB_ONION, &off)) {
+        if (!sceKernelMapDirectMemory(&mem, AUDIO_ONION_BYTES, 3, 0, off, page)) {
+            g_aonion_base = (uint8_t *)mem;
+            g_aonion_head = (AudioOnionBlk *)g_aonion_base;
+            g_aonion_head->size = AUDIO_ONION_BYTES - sizeof(AudioOnionBlk);
+            g_aonion_head->used = 0;
+            g_aonion_head->next = NULL;
+        } else {
+            sceKernelReleaseDirectMemory(off, AUDIO_ONION_BYTES);
+        }
+    }
+}
+
+static void *audio_onion_alloc(size_t n)
+{
+    if (!n) n = 16;
+    n = (n + 15u) & ~(size_t)15u;
+    audio_onion_init();
+    if (!g_aonion_head) return malloc(n);
+    for (AudioOnionBlk *b = g_aonion_head; b; b = b->next) {
+        if (!b->used && b->size >= n) {
+            if (b->size >= n + sizeof(AudioOnionBlk) + 64u) {
+                AudioOnionBlk *nb = (AudioOnionBlk *)((uint8_t *)(b + 1) + n);
+                nb->size = b->size - n - sizeof(AudioOnionBlk);
+                nb->used = 0;
+                nb->next = b->next;
+                b->size = n;
+                b->next = nb;
+            }
+            b->used = 1;
+            g_aonion_used += b->size;
+            return (void *)(b + 1);
+        }
+    }
+    return malloc(n);
+}
+
+static void audio_onion_free(void *p)
+{
+    if (!p) return;
+    if (g_aonion_base && (uint8_t *)p >= g_aonion_base &&
+        (uint8_t *)p < g_aonion_base + AUDIO_ONION_BYTES) {
+        AudioOnionBlk *b = ((AudioOnionBlk *)p) - 1;
+        if (b->used) {
+            b->used = 0;
+            if (g_aonion_used >= b->size) g_aonion_used -= b->size;
+            /* Coalesce forward */
+            while (b->next && !b->next->used) {
+                b->size += sizeof(AudioOnionBlk) + b->next->size;
+                b->next = b->next->next;
+            }
+            /* Coalesce from previous */
+            for (AudioOnionBlk *c = g_aonion_head; c; c = c->next) {
+                if (!c->used && c->next && !c->next->used) {
+                    c->size += sizeof(AudioOnionBlk) + c->next->size;
+                    c->next = c->next->next;
+                    break;
+                }
+            }
+        }
+        return;
+    }
+    free(p);
+}
+
+void sc2_audio_log_mem(void)
+{
+    int alive = 0;
+    for (int i = 0; i < X.ns; i++) if (X.s[i].vivant) alive++;
+    sc2_log("[audio-mem] sounds_alive=%d/%d onion_used_kb=%zu", alive, X.ns, g_aonion_used / 1024u);
+}
+#else
+static inline void *audio_onion_alloc(size_t n) { return malloc(n ? n : 1); }
+static inline void  audio_onion_free(void *p)   { free(p); }
+#endif
+
 /* ---- sons ------------------------------------------------------------------------ */
 static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32_t mode, uint32_t exinfo, uint32_t *objet)
 {
@@ -266,7 +363,7 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
     char nom[160] = "";
     if (mode & (M_OPENMEMORY | M_OPENMEMORY_P)) {
         if (!longueur) return ERR_INVALID_PARAM;
-        brut = malloc(longueur); n = longueur;
+        brut = audio_onion_alloc(longueur); n = longueur;
         if (brut) memcpy(brut, GPTR(nom_va + offset), longueur);
         snprintf(nom, sizeof nom, "<mémoire 0x%08X, %u o>", nom_va, longueur);
     } else {
@@ -287,12 +384,12 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
         X.sons_ko++;
         if (X.sons_ko <= 16) sc2_log("[AUDIO] createSound « %s » : format non géré (%u o, %02X%02X%02X%02X, mode 0x%X)", nom, n,
                                      n > 0 ? brut[0] : 0, n > 1 ? brut[1] : 0, n > 2 ? brut[2] : 0, n > 3 ? brut[3] : 0, mode);
-        free(brut);
+        audio_onion_free(brut);
         return ERR_FORMAT;
     }
     int id = -1;
     for (int i = 0; i < X.ns; i++) if (!X.s[i].vivant) { id = i; break; }
-    if (id < 0) { if (X.ns >= MAX_SONS) { free(brut); return ERR_MEMORY; } id = X.ns++; }
+    if (id < 0) { if (X.ns >= MAX_SONS) { audio_onion_free(brut); return ERR_MEMORY; } id = X.ns++; }
     son_t *s = &X.s[id];
     memset(s, 0, sizeof *s);
     snprintf(s->nom, sizeof s->nom, "%s", nom);
@@ -319,31 +416,40 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
             pos += 8 + csz + (csz & 1u);
         }
         if (fmt_tag != 1 || (nch != 1 && nch != 2) || (bps != 8 && bps != 16) || !rate || !data_sz) {
-            free(brut); X.sons_ko++; return ERR_FORMAT;
+            audio_onion_free(brut); X.sons_ko++; return ERR_FORMAT;
         }
         uint32_t fr = data_sz / (nch * (bps / 8u));
-        int16_t *pcm = (int16_t *)malloc((size_t)fr * nch * sizeof(int16_t));
-        if (!pcm) { free(brut); return ERR_MEMORY; }
+        int16_t *pcm = (int16_t *)audio_onion_alloc((size_t)fr * nch * sizeof(int16_t));
+        if (!pcm) { audio_onion_free(brut); return ERR_MEMORY; }
         if (bps == 16) {
             memcpy(pcm, brut + data_off, (size_t)fr * nch * 2u);
         } else {
             const uint8_t *src = brut + data_off;
             for (size_t i = 0; i < (size_t)fr * nch; ++i) pcm[i] = (int16_t)(((int)src[i] - 128) << 8);
         }
-        free(brut);
+        audio_onion_free(brut);
         s->pcm = pcm; s->frames = fr; s->nch = nch; s->rate = (int)rate;
     } else if (mode & M_CREATESTREAM) {
         int err = 0;
         s->v = stb_vorbis_open_memory(brut, (int)n, &err, NULL);
-        if (!s->v) { free(brut); X.sons_ko++; return ERR_FORMAT; }
+        if (!s->v) { audio_onion_free(brut); X.sons_ko++; return ERR_FORMAT; }
         stb_vorbis_info inf = stb_vorbis_get_info(s->v);
         s->flux = 1; s->brut = brut; s->nbrut = n; s->nch = inf.channels; s->rate = (int)inf.sample_rate;
         s->frames = stb_vorbis_stream_length_in_samples(s->v);
     } else {
         int nch = 0, rate = 0; short *pcm = NULL;
         int fr = stb_vorbis_decode_memory(brut, (int)n, &nch, &rate, &pcm);
-        free(brut);
+        audio_onion_free(brut);
         if (fr <= 0 || !pcm) { X.sons_ko++; return ERR_FORMAT; }
+#ifdef __PS4__
+        size_t pcm_bytes = (size_t)fr * (size_t)nch * sizeof(int16_t);
+        int16_t *opcm = (int16_t *)audio_onion_alloc(pcm_bytes);
+        if (opcm) {
+            memcpy(opcm, pcm, pcm_bytes);
+            free(pcm);
+            pcm = opcm;
+        }
+#endif
         s->pcm = pcm; s->frames = (uint32_t)fr; s->nch = nch; s->rate = rate;
     }
     s->vivant = 1;
@@ -805,7 +911,7 @@ static uint32_t s_release(CPU *c, const uint32_t *a)
         int id = (int)(s - X.s);
         JOURNAL("Sound::release « %s »", s->nom);
         for (int k = 0; k < MAX_CANAUX; k++) if (X.c[k].vivant && X.c[k].son == id) X.c[k].joue = 0;
-        free(s->pcm); if (s->v) stb_vorbis_close(s->v); free(s->brut);
+        audio_onion_free(s->pcm); if (s->v) stb_vorbis_close(s->v); audio_onion_free(s->brut);
         memset(s, 0, sizeof *s);
     }
     pthread_mutex_unlock(&X.mu);

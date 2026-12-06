@@ -2912,6 +2912,12 @@ int d3dv_present(int id, const char *chemin, double moy[3])
         if (V.n_present <= 5 || V.n_present == 20 || (V.n_present % 250) == 0) {
             LOG("[VK-PS4] present #%llu (npipe=%d, reels=%llu, dt=%u)",
                 (unsigned long long)V.n_present, R.npipe, (unsigned long long)R.n_reels, now_ms - s_ps4_last_flip);
+            if ((V.n_present % 500) == 0) {
+                extern void ps4_log_memory(const char *event);
+                extern void sc2_audio_log_mem(void) __attribute__((weak));
+                ps4_log_memory("periodic");
+                if (sc2_audio_log_mem) sc2_audio_log_mem();
+            }
         }
         if (ps4_layer_probe) {
             if (id >= 0 && id < V.nc) ps4_probe_frame(id);
