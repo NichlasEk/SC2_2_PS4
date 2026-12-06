@@ -447,9 +447,9 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
         s->frames = stb_vorbis_stream_length_in_samples(s->v);
     } else {
 #ifdef __PS4__
-        /* Vorbis PCM cache in WB_ONION (512 entries, max 64 MiB): avoids re-decoding
+        /* Vorbis PCM cache in WB_ONION (2048 entries, max 128 MiB): avoids re-decoding
          * repeated battle SFX / unit voices synchronously on the main thread. */
-        enum { VCAP = 512 };
+        enum { VCAP = 2048 };
         static struct { uint64_t h; uint32_t n; int16_t *pcm; uint32_t frames; int nch, rate; } vc[VCAP];
         static size_t vc_bytes = 0;
         uint64_t h = 14695981039346656037ull;
@@ -476,7 +476,7 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
                 memcpy(opcm, pcm, pcm_bytes);
                 free(pcm);
                 pcm = opcm;
-                if (free_s >= 0 && vc_bytes + pcm_bytes <= (64u * 1024u * 1024u)) {
+                if (free_s >= 0 && vc_bytes + pcm_bytes <= (128u * 1024u * 1024u)) {
                     vc[free_s].h = h; vc[free_s].n = n; vc[free_s].pcm = pcm;
                     vc[free_s].frames = (uint32_t)fr; vc[free_s].nch = nch; vc[free_s].rate = rate;
                     vc_bytes += pcm_bytes;

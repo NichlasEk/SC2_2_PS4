@@ -6,6 +6,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
+#ifdef __PS4__
+#include <orbis/libkernel.h>
+#endif
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -150,20 +153,160 @@ typedef struct OpenFile {
     uint8_t *mem;
     size_t   size;
     size_t   pos;
+#ifdef __PS4__
+    int      fd;
+    uint32_t gen;
+    uint8_t  writable;
+#endif
 } OpenFile;
 static OpenFile g_files[MAX_OPEN_FILES];
 static pthread_mutex_t g_files_mtx = PTHREAD_MUTEX_INITIALIZER;
 void recomp_files_lock(void) { pthread_mutex_lock(&g_files_mtx); }
 void recomp_files_unlock(void) { pthread_mutex_unlock(&g_files_mtx); }
 
-static uint32_t alloc_file_handle(FILE *fp) {
+#ifdef __PS4__
+/* 256 MiB WB_ONION 4-way set-associative 64 KiB block cache for ReadFile().
+ * Runs under g_files_mtx using standard fseeko/fread on miss (zero ABI/race risk). */
+#define FCACHE_PAGE_SHIFT 16u
+#define FCACHE_PAGE_SIZE  (1u << FCACHE_PAGE_SHIFT) /* 64 KiB */
+#define FCACHE_SETS       1024u
+#define FCACHE_WAYS       4u
+#define FCACHE_SLOTS      (FCACHE_SETS * FCACHE_WAYS) /* 4096 pages = 256 MiB */
+
+typedef struct {
+    uint32_t gen;
+    uint32_t valid_len;
+    uint64_t page_idx;
+    uint32_t lru;
+} FCacheTag;
+
+static uint8_t        *g_fcache_base = NULL;
+static int             g_fcache_tried = 0;
+static FCacheTag       g_fcache_tags[FCACHE_SLOTS];
+static uint32_t        g_fcache_clock = 0;
+static uint32_t        g_fcache_gen_seq = 0;
+static uint64_t        g_fcache_hits = 0, g_fcache_misses = 0;
+
+static void fcache_init(void) {
+    if (g_fcache_tried) return;
+    g_fcache_tried = 1;
+    const size_t total = (size_t)FCACHE_SLOTS * FCACHE_PAGE_SIZE;
+    off_t off = 0;
+    void *mem = NULL;
+    if (!sceKernelAllocateDirectMemory(0, (off_t)sceKernelGetDirectMemorySize(),
+            total, 16384, ORBIS_KERNEL_WB_ONION, &off)) {
+        if (!sceKernelMapDirectMemory(&mem, total, 3, 0, off, 16384)) {
+            g_fcache_base = (uint8_t *)mem;
+            memset(g_fcache_tags, 0, sizeof(g_fcache_tags));
+            extern void ps4_trace(const char *);
+            ps4_trace("[fcache] 256 MiB WB_ONION block cache ready (4096 x 64 KiB)");
+        } else {
+            sceKernelReleaseDirectMemory(off, total);
+        }
+    }
+}
+
+static void fcache_invalidate_gen(uint32_t gen) {
+    if (!gen || !g_fcache_base) return;
+    for (uint32_t i = 0; i < FCACHE_SLOTS; ++i) {
+        if (g_fcache_tags[i].gen == gen) g_fcache_tags[i].gen = 0;
+    }
+}
+
+/* Must be called with g_files_mtx held. */
+static size_t fcache_read_locked(FILE *fp, uint32_t gen, uint64_t fsize, uint64_t off, uint8_t *dst, size_t nbytes) {
+    if (!g_fcache_base || off >= fsize || nbytes == 0) return 0;
+    if (off + nbytes > fsize) nbytes = (size_t)(fsize - off);
+    size_t done = 0;
+    while (done < nbytes) {
+        uint64_t cur = off + done;
+        uint64_t pidx = cur >> FCACHE_PAGE_SHIFT;
+        uint32_t poff = (uint32_t)(cur & (FCACHE_PAGE_SIZE - 1u));
+        size_t want = nbytes - done;
+        if (poff + want > FCACHE_PAGE_SIZE) want = FCACHE_PAGE_SIZE - poff;
+
+        uint32_t set = (uint32_t)((pidx * 2654435761ull) ^ (uint64_t)gen * 40503ull) & (FCACHE_SETS - 1u);
+        uint32_t base_slot = set * FCACHE_WAYS;
+
+        int hit = -1;
+        for (uint32_t w = 0; w < FCACHE_WAYS; ++w) {
+            FCacheTag *t = &g_fcache_tags[base_slot + w];
+            if (t->gen == gen && t->page_idx == pidx) {
+                hit = (int)(base_slot + w);
+                t->lru = ++g_fcache_clock;
+                break;
+            }
+        }
+        if (hit >= 0) {
+            uint32_t vlen = g_fcache_tags[hit].valid_len;
+            size_t avail = (poff < vlen) ? (vlen - poff) : 0;
+            size_t cp = (want < avail) ? want : avail;
+            if (cp > 0) memcpy(dst + done, g_fcache_base + (size_t)hit * FCACHE_PAGE_SIZE + poff, cp);
+            g_fcache_hits++;
+            done += cp;
+            if (cp < want) break;
+            continue;
+        }
+        g_fcache_misses++;
+        if ((g_fcache_misses & 2047u) == 0u) {
+            extern void sc2_log(const char *fmt, ...) __attribute__((weak));
+            if (sc2_log) sc2_log("[fcache] hits=%llu misses=%llu",
+                                 (unsigned long long)g_fcache_hits, (unsigned long long)g_fcache_misses);
+        }
+        uint32_t vic = base_slot;
+        uint32_t best_lru = 0xFFFFFFFFu;
+        for (uint32_t w = 0; w < FCACHE_WAYS; ++w) {
+            FCacheTag *t = &g_fcache_tags[base_slot + w];
+            if (t->gen == 0) { vic = base_slot + w; break; }
+            if (t->lru < best_lru) { best_lru = t->lru; vic = base_slot + w; }
+        }
+        uint8_t *slot_mem = g_fcache_base + (size_t)vic * FCACHE_PAGE_SIZE;
+        g_fcache_tags[vic].gen = 0;
+        fseeko(fp, (off_t)(pidx << FCACHE_PAGE_SHIFT), SEEK_SET);
+        size_t rd = fread(slot_mem, 1, FCACHE_PAGE_SIZE, fp);
+        if (rd > 0) {
+            g_fcache_tags[vic].gen = gen;
+            g_fcache_tags[vic].page_idx = pidx;
+            g_fcache_tags[vic].valid_len = (uint32_t)rd;
+            g_fcache_tags[vic].lru = ++g_fcache_clock;
+        }
+        size_t avail = (poff < rd) ? (rd - poff) : 0;
+        size_t cp = (want < avail) ? want : avail;
+        if (cp > 0) memcpy(dst + done, slot_mem + poff, cp);
+        done += cp;
+        if (cp < want) break;
+    }
+    return done;
+}
+#endif
+
+static uint32_t alloc_file_handle(FILE *fp, int allow_cache) {
     pthread_mutex_lock(&g_files_mtx);
+#ifdef __PS4__
+    fcache_init();
+#endif
     for (uint32_t i = 0; i < MAX_OPEN_FILES; ++i) {
         if (!g_files[i].fp && !g_files[i].mem) {
             g_files[i].fp = fp;
             g_files[i].mem = NULL;
             g_files[i].size = 0;
             g_files[i].pos = 0;
+#ifdef __PS4__
+            g_files[i].fd = -1;
+            g_files[i].gen = ++g_fcache_gen_seq;
+            if (!g_files[i].gen) g_files[i].gen = ++g_fcache_gen_seq;
+            if (allow_cache) {
+                fseeko(fp, 0, SEEK_END);
+                off_t sz = ftello(fp);
+                fseeko(fp, 0, SEEK_SET);
+                g_files[i].size = (sz > 0) ? (size_t)sz : 0;
+                g_files[i].writable = (g_files[i].size < 65536u) ? 1 : 0;
+            } else {
+                g_files[i].writable = 1;
+            }
+#else
+            (void)allow_cache;
+#endif
             pthread_mutex_unlock(&g_files_mtx);
             return FILE_HANDLE_BASE + i;
         }
@@ -776,7 +919,16 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
                 return;
             }
         }
-        h = alloc_file_handle(fp);
+        int allow_cache = 0;
+#ifdef __PS4__
+        if (!want_write && (!ext || (
+            strcasecmp(ext, ".bin") != 0 &&
+            strcasecmp(ext, ".txt") != 0 &&
+            strcasecmp(ext, ".SC2Bank") != 0))) {
+            allow_cache = 1;
+        }
+#endif
+        h = alloc_file_handle(fp, allow_cache);
         fprintf(stderr, "[fs] CreateFileA(\"%s\") -> 0x%08x (%s)\n", wname, h, path);
         g_last_error = 0;
         stdcall_ret(cpu, 7, h);
@@ -799,6 +951,18 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
                 memcpy(cpu->mem + buf, of->mem + of->pos, got);
                 of->pos += got;
             }
+            pthread_mutex_unlock(&g_files_mtx);
+#ifdef __PS4__
+        } else if (!of->writable && g_fcache_base && of->size > 0) {
+            uint64_t off = povl
+                ? (((uint64_t)mem_r32(cpu, povl + 12u) << 32) | (uint64_t)mem_r32(cpu, povl + 8u))
+                : (uint64_t)of->pos;
+            if ((uint64_t)buf + nbytes <= cpu->mem_size) {
+                got = fcache_read_locked(of->fp, of->gen, (uint64_t)of->size, off, cpu->mem + buf, nbytes);
+            }
+            of->pos = (size_t)(off + got);
+            pthread_mutex_unlock(&g_files_mtx);
+#endif
         } else {
             if (povl) {
                 uint64_t lo = (uint64_t)mem_r32(cpu, povl + 8u);
@@ -808,8 +972,8 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
             if ((uint64_t)buf + nbytes <= cpu->mem_size) {
                 got = fread(cpu->mem + buf, 1, nbytes, of->fp);
             }
+            pthread_mutex_unlock(&g_files_mtx);
         }
-        pthread_mutex_unlock(&g_files_mtx);
         if (pout) mem_w32(cpu, pout, (uint32_t)got);
         if (povl) {
             mem_w32(cpu, povl + 0u, 0u);          /* Internal = STATUS_SUCCESS */
@@ -832,7 +996,16 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
             stdcall_ret(cpu, 5, 1);
             return;
         }
+        pthread_mutex_lock(&g_files_mtx);
+#ifdef __PS4__
+        if (!of->writable) {
+            fseeko(of->fp, (off_t)of->pos, SEEK_SET);
+            of->writable = 1;
+            fcache_invalidate_gen(of->gen);
+        }
+#endif
         size_t put = fwrite(cpu->mem + buf, 1, nbytes, of->fp);
+        pthread_mutex_unlock(&g_files_mtx);
         if (pout) mem_w32(cpu, pout, (uint32_t)put);
         stdcall_ret(cpu, 5, 1);
         return;
@@ -863,8 +1036,20 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
         }
         int whence = (method == 1) ? SEEK_CUR : (method == 2 ? SEEK_END : SEEK_SET);
         pthread_mutex_lock(&g_files_mtx);
-        fseeko(of->fp, (off_t)dist, whence);
-        off_t pos = ftello(of->fp);
+        off_t pos;
+#ifdef __PS4__
+        if (!of->writable && g_fcache_base && of->size > 0) {
+            int64_t base = (method == 1) ? (int64_t)of->pos : (method == 2 ? (int64_t)of->size : 0);
+            int64_t np = base + dist;
+            if (np < 0) np = 0;
+            of->pos = (size_t)np;
+            pos = (off_t)np;
+        } else
+#endif
+        {
+            fseeko(of->fp, (off_t)dist, whence);
+            pos = ftello(of->fp);
+        }
         pthread_mutex_unlock(&g_files_mtx);
         if (p_hi && p_hi + 4u <= cpu->mem_size) mem_w32(cpu, p_hi, (uint32_t)((uint64_t)pos >> 32));
         stdcall_ret(cpu, 4, (uint32_t)pos);
@@ -889,8 +1074,19 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
         } else {
             int whence = (method == 1) ? SEEK_CUR : (method == 2 ? SEEK_END : SEEK_SET);
             pthread_mutex_lock(&g_files_mtx);
-            fseeko(of->fp, (off_t)dist, whence);
-            pos = (int64_t)ftello(of->fp);
+#ifdef __PS4__
+            if (!of->writable && g_fcache_base && of->size > 0) {
+                int64_t base = (method == 1) ? (int64_t)of->pos : (method == 2 ? (int64_t)of->size : 0);
+                int64_t np = base + dist;
+                if (np < 0) np = 0;
+                of->pos = (size_t)np;
+                pos = np;
+            } else
+#endif
+            {
+                fseeko(of->fp, (off_t)dist, whence);
+                pos = (int64_t)ftello(of->fp);
+            }
             pthread_mutex_unlock(&g_files_mtx);
         }
         if (p_new && p_new + 8u <= cpu->mem_size) mem_w64(cpu, p_new, (uint64_t)pos);
@@ -906,10 +1102,17 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
             sz = (uint64_t)of->size;
         } else {
             pthread_mutex_lock(&g_files_mtx);
-            off_t cur = ftello(of->fp);
-            fseeko(of->fp, 0, SEEK_END);
-            sz = (uint64_t)ftello(of->fp);
-            fseeko(of->fp, cur, SEEK_SET);
+#ifdef __PS4__
+            if (!of->writable && g_fcache_base && of->size > 0) {
+                sz = (uint64_t)of->size;
+            } else
+#endif
+            {
+                off_t cur = ftello(of->fp);
+                fseeko(of->fp, 0, SEEK_END);
+                sz = (uint64_t)ftello(of->fp);
+                fseeko(of->fp, cur, SEEK_SET);
+            }
             pthread_mutex_unlock(&g_files_mtx);
         }
         if (p_sz && p_sz + 8u <= cpu->mem_size) mem_w64(cpu, p_sz, sz);
@@ -929,6 +1132,12 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
         if (h >= FILE_HANDLE_BASE && h < FILE_HANDLE_BASE + MAX_OPEN_FILES) {
             pthread_mutex_lock(&g_files_mtx);
             uint32_t i = h - FILE_HANDLE_BASE;
+#ifdef __PS4__
+            fcache_invalidate_gen(g_files[i].gen);
+            g_files[i].gen = 0;
+            g_files[i].fd = -1;
+            g_files[i].writable = 0;
+#endif
             if (g_files[i].fp) { fclose(g_files[i].fp); g_files[i].fp = NULL; }
             if (g_files[i].mem) { free(g_files[i].mem); g_files[i].mem = NULL; g_files[i].size = 0; g_files[i].pos = 0; }
             pthread_mutex_unlock(&g_files_mtx);
