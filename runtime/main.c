@@ -36,6 +36,65 @@ void ps4_log_memory(const char *event)
     ps4_trace(line);
 }
 volatile int g_ps4_draw_stage = 0;
+volatile uint64_t g_ps4_wd_frame = 0;
+const char *volatile g_ps4_wd_phase = "boot";
+const char *volatile g_ps4_wd_flip_stage = "idle";
+volatile uint32_t g_ps4_wd_detail = 0;
+volatile uint32_t g_ps4_wd_ret = 0;
+static void ps4_wd_sigusr1(int sig) {
+    (void)sig;
+    void **fp = (void **)__builtin_frame_address(0);
+    uintptr_t bt[10] = { 0 };
+    for (int i = 0; i < 10 && fp && ((uintptr_t)fp & 7u) == 0 && (uintptr_t)fp > 0x10000u; ++i) {
+        bt[i] = (uintptr_t)fp[1];
+        void **next = (void **)fp[0];
+        if (next <= fp || (uintptr_t)next - (uintptr_t)fp > 0x100000u) break;
+        fp = next;
+    }
+    char m[320];
+    snprintf(m, sizeof(m), "[WATCHDOG-BT] ref=%p bt=%lx,%lx,%lx,%lx,%lx,%lx,%lx,%lx,%lx,%lx",
+             (void *)&ps4_wd_sigusr1,
+             (unsigned long)bt[0], (unsigned long)bt[1], (unsigned long)bt[2],
+             (unsigned long)bt[3], (unsigned long)bt[4], (unsigned long)bt[5],
+             (unsigned long)bt[6], (unsigned long)bt[7], (unsigned long)bt[8],
+             (unsigned long)bt[9]);
+    ps4_trace(m);
+}
+static void *ps4_hang_watchdog_thread(void *arg) {
+    (void)arg;
+    extern pthread_t g_recomp_main_thread;
+    uint64_t last_frame = 0;
+    int stalled_sec = 0;
+    for (;;) {
+        sleep(2);
+        uint64_t cur = g_ps4_wd_frame;
+        if (cur <= 10) {
+            last_frame = cur;
+            stalled_sec = 0;
+            continue;
+        }
+        if (cur != last_frame) {
+            last_frame = cur;
+            stalled_sec = 0;
+        } else {
+            stalled_sec += 2;
+            if (stalled_sec >= 20 && (stalled_sec % 12) == 0) {
+                char m[256];
+                const char *ph = g_ps4_wd_phase;
+                const char *fl = g_ps4_wd_flip_stage;
+                snprintf(m, sizeof(m),
+                         "[WATCHDOG] HANG frame=%llu stalled=%ds phase=%s flip=%s draw_stage=%d detail=0x%08x ret=0x%08x",
+                         (unsigned long long)cur, stalled_sec, ph ? ph : "?", fl ? fl : "?",
+                         g_ps4_draw_stage, (unsigned)g_ps4_wd_detail, (unsigned)g_ps4_wd_ret);
+                ps4_trace(m);
+                if (stalled_sec == 24) {
+                    pthread_kill(g_recomp_main_thread, SIGUSR1);
+                }
+            }
+        }
+    }
+    return NULL;
+}
 static void ps4_crash_sig(int sig) {
     void **fp = (void **)__builtin_frame_address(0);
     uintptr_t bt[6] = { 0 };
@@ -76,6 +135,7 @@ int main(int argc, char **argv) {
     signal(SIGBUS,  ps4_crash_sig);
     signal(SIGILL,  ps4_crash_sig);
     signal(SIGABRT, ps4_crash_sig);
+    signal(SIGUSR1, ps4_wd_sigusr1);
     if (freopen("/data/sc2/stderr.log", "w", stderr)) {
         setvbuf(stderr, NULL, _IONBF, 0);
     }
@@ -83,6 +143,12 @@ int main(int argc, char **argv) {
         setvbuf(stdout, NULL, _IONBF, 0);
     }
     ps4_trace("[1] SC2 main() entered");
+    {
+        pthread_t wd_tid;
+        if (pthread_create(&wd_tid, NULL, ps4_hang_watchdog_thread, NULL) == 0) {
+            pthread_detach(wd_tid);
+        }
+    }
     const char *root_dir = "/data/sc2";
     recomp_set_game_root(root_dir);
 #ifdef SC2_PS4_LOW720
@@ -100,7 +166,27 @@ int main(int argc, char **argv) {
 #endif
     setenv("SC2_SPIRV_PACK", "/data/sc2/sc2-spirv.pak", 0);
     setenv("SC2_VK_ANNEAU_MO", "32", 0);
-    setenv("SC2_ARGS", "-run Campaign/TRaynor01.SC2Map", 0);
+    {
+        int custom_args = 0;
+        FILE *af = fopen("/data/sc2/sc2_args.txt", "r");
+        if (af) {
+            char line[512];
+            if (fgets(line, sizeof(line), af)) {
+                size_t n = strlen(line);
+                while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' ' || line[n - 1] == '\t'))
+                    line[--n] = '\0';
+                if (n > 0) {
+                    setenv("SC2_ARGS", line, 1);
+                    ps4_trace("[args] SC2_ARGS from /data/sc2/sc2_args.txt");
+                    custom_args = 1;
+                }
+            }
+            fclose(af);
+        }
+        if (!custom_args) {
+            setenv("SC2_ARGS", "-run Campaign/TRaynor01.SC2Map", 0);
+        }
+    }
 #else
     const char *root_dir = "extracted/game";
     recomp_set_game_root(root_dir);

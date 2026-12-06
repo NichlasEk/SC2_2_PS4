@@ -80,11 +80,14 @@ static void publish_mixed_channels(unsigned count)
 int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *result)
 {
 #ifdef __PS4__
+    extern const char *volatile g_ps4_wd_phase;
+    g_ps4_wd_phase = "audio_mutex";
     Sc2QueryTiming *timing = sc2_query_timing;
     uint64_t before_lock = timing ? sceKernelGetProcessTime() : 0;
 #endif
     pthread_mutex_lock(&audio.mu);
 #ifdef __PS4__
+    g_ps4_wd_phase = "guest";
     if (timing) {
         ++timing->entries;
         timing->before_gate += before_lock - timing->import_start;
@@ -170,11 +173,14 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
         if (blocked) {
             if (slot < MAX_CANAUX) ++audio.query_waiters;
 #ifdef __PS4__
+            extern const char *volatile g_ps4_wd_phase;
+            g_ps4_wd_phase = method;
             uint64_t before_wait = timing ? sceKernelGetProcessTime() : 0;
 #endif
             while (audio.frames && audio.mixed_channels <= slot)
                 pthread_cond_wait(&audio.cv, &audio.mu);
 #ifdef __PS4__
+            g_ps4_wd_phase = "guest";
             if (timing) timing->condition_us += sceKernelGetProcessTime() - before_wait;
 #endif
             if (slot < MAX_CANAUX) --audio.query_waiters;

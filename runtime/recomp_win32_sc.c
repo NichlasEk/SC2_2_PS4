@@ -278,8 +278,24 @@ static pthread_mutex_t *sc_get_cs(uint32_t cs_va) {
 }
 
 void recomp_enter_critical_section(RecompCpu *cpu) {
-    pthread_mutex_t *m = sc_get_cs(sc_arg32(cpu, 0));
+    uint32_t cs_va = sc_arg32(cpu, 0);
+    pthread_mutex_t *m = sc_get_cs(cs_va);
+#ifdef __PS4__
+    extern pthread_t g_recomp_main_thread;
+    extern const char *volatile g_ps4_wd_phase;
+    extern volatile uint32_t g_ps4_wd_detail;
+    extern volatile uint32_t g_ps4_wd_ret;
+    int is_main = pthread_equal(pthread_self(), g_recomp_main_thread);
+    if (is_main) {
+        g_ps4_wd_detail = cs_va;
+        g_ps4_wd_ret = mem_r32(cpu, cpu->esp);
+        g_ps4_wd_phase = "EnterCriticalSection";
+    }
+#endif
     if (m) pthread_mutex_lock(m);
+#ifdef __PS4__
+    if (is_main) g_ps4_wd_phase = "guest";
+#endif
     sc_stdcall_ret(cpu, 1, 0);
 }
 

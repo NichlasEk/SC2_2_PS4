@@ -40,7 +40,9 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static const uint8_t *g_base;     /* mmap du pack, ou header+index sur PS4 (NULL si absent) */
 #ifdef __PS4__
-static int g_fd = -1;             /* descripteur gardé ouvert pour lecture à la demande (pread) */
+static int g_fd = -1;
+static uint8_t *g_blob_buf = NULL;
+static size_t g_blob_cap = 0;             /* descripteur gardé ouvert pour lecture à la demande (pread) */
 #endif
 static uint64_t g_taille;         /* taille du fichier, vérifiée contre l'en-tête */
 static uint32_t g_n;              /* entrées de l'index */
@@ -132,6 +134,20 @@ static int ouvrir_interne(const char *chemin)
     }
     if (g_fd >= 0) close(g_fd);
     g_fd = fd;
+    if (!g_blob_buf) {
+        size_t cap = 2u * 1024u * 1024u;
+        off_t boff = 0;
+        void *bmem = NULL;
+        if (!sceKernelAllocateDirectMemory(0, (off_t)sceKernelGetDirectMemorySize(),
+                cap, page, ORBIS_KERNEL_WB_ONION, &boff)) {
+            if (!sceKernelMapDirectMemory(&bmem, cap, 3, 0, boff, page)) {
+                g_blob_buf = (uint8_t *)bmem;
+                g_blob_cap = cap;
+            } else {
+                sceKernelReleaseDirectMemory(boff, cap);
+            }
+        }
+    }
     ps4_log_memory("after-shader-pack");
     sc2_log("[shader-pack] storage=%s index_bytes=%zu file_bytes=%llu",
             direct ? "WB_ONION" : "heap", idx_bytes, (unsigned long long)taille);
@@ -230,13 +246,20 @@ int sc2_spv_pack_chercher(uint64_t hash, int ps, sc2_spv_pack_entree *e)
         probleme = "blob hors du fichier";
 #ifdef __PS4__
     uint8_t *blob = NULL;
+    int blob_owned = 0;
     if (!probleme) {
         size_t blob_bytes = (size_t)4 * ((size_t)nmots + nmots_ombre);
-        blob = (uint8_t *)malloc(blob_bytes);
+        if (g_blob_buf && blob_bytes <= g_blob_cap) {
+            blob = g_blob_buf;
+        } else {
+            blob = (uint8_t *)malloc(blob_bytes);
+            blob_owned = (blob != NULL);
+        }
         if (!blob || g_fd < 0) {
-            free(blob);
+            if (blob_owned) free(blob);
             blob = NULL;
             probleme = "lecture blob (oom/fd)";
+            ps4_log_memory("spv-blob-oom");
         } else {
             size_t got = 0;
             while (got < blob_bytes) {
@@ -249,7 +272,10 @@ int sc2_spv_pack_chercher(uint64_t hash, int ps, sc2_spv_pack_entree *e)
             else if (rd_u32(blob) != SPV_PACK_MOT) probleme = "premier mot != 0x07230203";
             else if (nmots_ombre && rd_u32(blob + (size_t)4 * nmots) != SPV_PACK_MOT)
                 probleme = "variante « ombres » : premier mot != 0x07230203";
-            if (probleme) { free(blob); blob = NULL; }
+            if (probleme) {
+                if (blob_owned) free(blob);
+                blob = NULL;
+            }
         }
     }
 #else

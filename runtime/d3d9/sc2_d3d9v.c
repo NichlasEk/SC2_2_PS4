@@ -1547,16 +1547,23 @@ static uint32_t g_sem_attendre_etape;        /* VkPipelineStageFlags de cette at
 
 #ifdef __PS4__
 static void ps4_flip_wait_idle(void);
+extern volatile uint64_t g_ps4_wd_frame;
+extern const char *volatile g_ps4_wd_phase;
 #endif
 
 static void empl_attendre(int i)   /* attends la fence d'un emplacement en vol (cumul pour le bilan) */
 {
 #ifdef __PS4__
+    g_ps4_wd_phase = "ps4_flip_wait_idle";
     ps4_flip_wait_idle();
+    g_ps4_wd_phase = "vkWaitForFences";
 #endif
     double t0 = maintenant_ms();
     uint64_t ta = &sc2_att_debut ? sc2_att_debut() : 0;   /* SC2_ATTENTES : temps bloqué, cause fence */
     vkWaitForFences(V.dev, 1, &V.empl[i].fence, VK_TRUE, UINT64_MAX);
+#ifdef __PS4__
+    g_ps4_wd_phase = "vk_after_fence";
+#endif
     if (ta) sc2_att_fin(ATT_VK_FENCE, 0, ta, 0);
     V.ms_attentes += maintenant_ms() - t0;
     V.n_attentes_fence++;
@@ -2741,7 +2748,9 @@ static ps4_flip_state s_ps4_flip = {
 
 static void *ps4_flip_thread_fn(void *arg) {
     (void)arg;
+    extern const char *volatile g_ps4_wd_flip_stage;
     for (;;) {
+        g_ps4_wd_flip_stage = "idle";
         pthread_mutex_lock(&s_ps4_flip.mu);
         while (!s_ps4_flip.busy)
             pthread_cond_wait(&s_ps4_flip.cv, &s_ps4_flip.mu);
@@ -2749,13 +2758,17 @@ static void *ps4_flip_thread_fn(void *arg) {
         VkFence fence = s_ps4_flip.fence;
         pthread_mutex_unlock(&s_ps4_flip.mu);
 
-        if (fence != VK_NULL_HANDLE)
+        if (fence != VK_NULL_HANDLE) {
+            g_ps4_wd_flip_stage = "wait_fence";
             vkWaitForFences(V.dev, 1, &fence, VK_TRUE, UINT64_MAX);
+        }
+        g_ps4_wd_flip_stage = "vkQueuePresentKHR";
         VkPresentInfoKHR pi = {
             .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount = 1, .pSwapchains = &P4.sc, .pImageIndices = &img_idx
         };
         VkResult pr = vkQueuePresentKHR(V.q, &pi);
+        g_ps4_wd_flip_stage = "after_present";
 
         pthread_mutex_lock(&s_ps4_flip.mu);
         s_ps4_flip.flips++;
@@ -2772,6 +2785,7 @@ static void *ps4_flip_thread_fn(void *arg) {
 
 static void ps4_flip_wait_idle(void) {
     if (!s_ps4_flip.started) return;
+    g_ps4_wd_phase = "ps4_flip_wait_idle";
     uint64_t t0 = sceKernelGetProcessTime();
     pthread_mutex_lock(&s_ps4_flip.mu);
     while (s_ps4_flip.busy)
@@ -2808,9 +2822,11 @@ static int ps4_swapchain_present(int id) {
     if (!ps4_swapchain_init() || id < 0 || id >= V.nc) return soumettre();
     extern void hal_sc2_get_cursor(int *x, int *y) __attribute__((weak));
     ps4_flip_wait_idle();
+    g_ps4_wd_phase = "vkAcquireNextImageKHR";
     uint32_t img_idx = 0;
     uint64_t acquire_start = sceKernelGetProcessTime();
     VkResult r = vkAcquireNextImageKHR(V.dev, P4.sc, UINT64_MAX, VK_NULL_HANDLE, VK_NULL_HANDLE, &img_idx);
+    g_ps4_wd_phase = "ps4_swapchain_blit";
     g_ps4_perf.acquire_us += sceKernelGetProcessTime() - acquire_start;
     if (r || img_idx >= P4.nimg) return soumettre();
     VkDescriptorSet dset = P4.ds[(P4.ds_cur++) & 3u];
@@ -2876,6 +2892,10 @@ int d3dv_present(int id, const char *chemin, double moy[3])
     pthread_mutex_lock(&g_mu);
     g_dans_present = 1;   /* passe 10r (v13) : les soumissions de CETTE présentation (relire comprise) peuvent signaler le sémaphore « rendu » */
     V.n_present++;
+#ifdef __PS4__
+    g_ps4_wd_frame = V.n_present;
+    g_ps4_wd_phase = "d3dv_present";
+#endif
     if (id >= 0 && id < V.nc) V.c[id].n_present++;
     int r = 0;
     extern int  hal_sc2_is_live_window(void) __attribute__((weak));
@@ -3036,6 +3056,7 @@ int d3dv_present(int id, const char *chemin, double moy[3])
         g_ps4_perf.inst_draws = 0;
         g_ps4_perf.draws = 0;
         g_ps4_perf.soum = 0;
+        g_ps4_wd_phase = "guest_after_present";
     }
 #else
     int do_live_readback = 0;
@@ -3811,10 +3832,10 @@ int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32
         }
         if (ok) {
 #ifdef __PS4__
-            VkDeviceSize packed_offset = ~(VkDeviceSize)0;
-            if (nrg == 1 && (uint64_t)w * h == 65536 && !((w | h) & 7u))
-                packed_offset = anneau(NULL, (VkDeviceSize)w * h * 4, 256);
-            extern bool vk_ps4_sc2_upload_tiles(VkCommandBuffer, VkImage, const uint8_t *, uint8_t *);
+            extern uint32_t vk_ps4_sc2_upload_tiles_size(VkImage);
+            extern bool vk_ps4_sc2_upload_tiles(VkCommandBuffer, VkImage, const uint8_t *, uint8_t *, uint32_t);
+            uint32_t packed_bytes = (nrg == 1) ? vk_ps4_sc2_upload_tiles_size(t->img) : 0;
+            VkDeviceSize packed_offset = packed_bytes ? anneau(NULL, packed_bytes, 256) : ~(VkDeviceSize)0;
             int done_inline = 0;
             if (packed_offset != ~(VkDeviceSize)0) {
                 /* TileDMA emits a single compact DMA packet (never overflows PM4),
@@ -3822,7 +3843,7 @@ int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32
                 cb_ouvrir(); rendu_fermer(); barriere();
                 chrono_segment(CH_TELEVERSEMENT, -1);
                 if (vk_ps4_sc2_upload_tiles(CB, t->img, R.anneau_ptr + rg[0].bufferOffset,
-                                            R.anneau_ptr + packed_offset)) {
+                                            R.anneau_ptr + packed_offset, packed_bytes)) {
                     ++g_ps4_perf.packed_uploads;
                     barriere();
                     chrono_segment(CH_HORS_PASSE, -1);
@@ -4635,6 +4656,7 @@ int d3dv_dessiner(const d3dv_dessin *d)
     uint32_t submissions_before, reserve_submissions;
     if (measure_backend) stamp[0] = sceKernelGetProcessTime();
     g_ps4_draw_stage = 1;
+    g_ps4_wd_phase = "d3dv_dessiner";
 #endif
     if (!prets5()) goto fin;
     if (V.rt < 0 || d->vs < 0 || d->ps < 0 || d->vs >= R.nmod || d->ps >= R.nmod) { R.n_refus_cible++; goto fin; }
@@ -5250,6 +5272,7 @@ int d3dv_dessiner(const d3dv_dessin *d)
 fin:
 #ifdef __PS4__
     g_ps4_draw_stage = 0;
+    g_ps4_wd_phase = "guest";
 #endif
     pthread_mutex_unlock(&g_mu);
     return r;

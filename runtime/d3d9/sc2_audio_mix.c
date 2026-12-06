@@ -965,14 +965,13 @@ static uint32_t c_set3DOcclusion(CPU *c, const uint32_t *a) { (void)c; CANAL; ch
 static uint32_t c_get3DOcclusion(CPU *c, const uint32_t *a) { (void)c; CANAL; ecrire_flt(A(1), ch->occl); ecrire_flt(A(2), 0.f); return 0; }
 static uint32_t m_set3DListenerAttributes(CPU *c, const uint32_t *a)   /* (auditeur, pos*, vel*, avant*, haut*) */
 {
-    (void)c; pthread_mutex_lock(&X.mu);
+    (void)c;
     if (maitre(A(0), 0) && A(1) == 0) {
         lire_vec(A(2), X.lpos); lire_vec(A(4), X.lfwd); lire_vec(A(5), X.lup); X.lok = 1;
         if (++X.n3d_ecoute <= 4)
             sc2_trace("[AUDIO] set3DListenerAttributes : pos (%.1f, %.1f, %.1f), avant (%.2f, %.2f, %.2f), haut (%.2f, %.2f, %.2f)",
                     X.lpos[0], X.lpos[1], X.lpos[2], X.lfwd[0], X.lfwd[1], X.lfwd[2], X.lup[0], X.lup[1], X.lup[2]);
     }
-    pthread_mutex_unlock(&X.mu);
     return 0;
 }
 static uint32_t m_set3DRolloffCallback(CPU *c, const uint32_t *a)

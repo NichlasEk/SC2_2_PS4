@@ -33,7 +33,7 @@ echo "[3/4] Patching SPIR-V pack for PS4 (PushConstant->UBO15, Cube/3D->2D) ..."
 python3 "$recomp_dir/tools/patch-spirv-ps4.py" "$RAW_PAK" "$PS4_PAK"
 
 echo "[4/4] Precompiling all PS4 GCN binaries offline across $(nproc) cores ..."
-python3 "$recomp_dir/tools/build-ps4-gcn-pack.py" "$PS4_STACK" "$PS4_PAK" "$GCN_PAK" -j "$(nproc)"
+python3 "$recomp_dir/tools/build-ps4-gcn-pack.py" "$PS4_STACK" "$PS4_PAK" "$GCN_PAK" --raw-pak "$RAW_PAK" -j "$(nproc)"
 
 ls -lh "$PS4_PAK" "$GCN_PAK"
 sha256sum "$PS4_PAK" "$GCN_PAK"

@@ -536,7 +536,22 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t idx) {
     if (strcmp(name, "IsBadCodePtr") == 0) { stdcall_ret(cpu, 1, 0); return; }
     if (strcmp(name, "WaitForSingleObject") == 0) {
         extern uint32_t recomp_wait_for_single_object(uint32_t h, uint32_t ms);
+#ifdef __PS4__
+        extern pthread_t g_recomp_main_thread;
+        extern const char *volatile g_ps4_wd_phase;
+        extern volatile uint32_t g_ps4_wd_detail;
+        extern volatile uint32_t g_ps4_wd_ret;
+        int is_main = pthread_equal(pthread_self(), g_recomp_main_thread);
+        if (is_main) {
+            g_ps4_wd_detail = arg32(cpu, 0);
+            g_ps4_wd_ret = mem_r32(cpu, cpu->esp);
+            g_ps4_wd_phase = "WaitForSingleObject";
+        }
+#endif
         uint32_t r = recomp_wait_for_single_object(arg32(cpu, 0), arg32(cpu, 1));
+#ifdef __PS4__
+        if (is_main) g_ps4_wd_phase = "guest";
+#endif
         stdcall_ret(cpu, 2, r);
         return;
     }

@@ -1,5 +1,5 @@
---- vk_ps4_command.c
-+++ vk_ps4_command.c
+--- /run/media/nichlas/Kingston1TB/ScummVM-PS4/.tools/opengnm-stack/vulkan-ps4/src/vk_ps4_command.c	2026-10-23 23:52:16.717726215 +0200
++++ build-ps4/vk_ps4_command.c	2026-12-06 09:21:48.023067424 +0100
 @@ -1641,6 +1641,17 @@
      }
  }
@@ -79,7 +79,7 @@
              GNM_PROT_CPU_GPU_RW) != GNM_ERROR_OK) goto exhausted;
      void *snapshot = (char *)cmd->vertex_tables.mapped + cmd->vertex_tables_used;
      memcpy(snapshot, table, size);
-@@ -2270,6 +2300,74 @@
+@@ -2270,6 +2300,116 @@
      }
  }
  
@@ -98,63 +98,105 @@
 +
 +/* Private SC2 path: the caller owns two disjoint, CPU-mapped, coherent
 + * staging regions until submission completes. Never use guest memory here. */
++#define SC2_UPLOAD_TILES_MAX_BYTES (4u * 1024u * 1024u)
++
 +static bool pack_sc2_display_tiles(GpaSurfaceContext *ctx, uint32_t width,
-+                                   uint32_t height, const uint8_t *src, uint8_t *packed) {
-+    if ((uint64_t)width * height != 65536 || ((width | height) & 7u) ||
++                                   uint32_t height, uint32_t surface_bytes,
++                                   const uint8_t *src, uint8_t *packed) {
++    if (!width || !height || !surface_bytes || surface_bytes > SC2_UPLOAD_TILES_MAX_BYTES ||
++        (surface_bytes & 255u) ||
 +        ctx->tilemode != GNM_TM_DISPLAY_2D_THIN || ctx->bitsperelement != 32 ||
 +        ctx->numfragsperpixel != 1) return false;
-+    uint64_t visited[16] = {0};
++    if ((uint64_t)surface_bytes > (uint64_t)width * height * 4u)
++        memset(packed, 0, surface_bytes);
 +    for (uint32_t y = 0; y < height; y += 8) {
++        uint32_t max_r = (y + 8 <= height) ? 8 : (height - y);
 +        for (uint32_t x = 0; x < width; x += 8) {
 +            uint64_t offset, bit;
 +            if (sceGpaComputeSurfaceCoord(&offset, &bit, ctx, x, y, 0, 0) != GPA_ERR_OK ||
-+                bit || (offset & 255) || offset >= 65536u * 4u) return false;
-+            uint32_t tile = (uint32_t)(offset >> 8);
-+            uint64_t mask = UINT64_C(1) << (tile & 63);
-+            if (visited[tile >> 6] & mask) return false;
-+            visited[tile >> 6] |= mask;
-+            for (uint32_t row = 0; row < 8; ++row) {
-+                const uint8_t *line = src + ((y + row) * width + x) * 4u;
-+                /* Display32 element order within each tile: x0,x1,y0,x2,y1,y2. */
-+                uint8_t *out = packed + offset + ((row & 6u) * 32u + (row & 1u) * 16u);
-+                memcpy(out, line, 16);
-+                memcpy(out + 32, line + 16, 16);
++                bit || (offset & 255u) || offset + 256u > surface_bytes) return false;
++            if (max_r == 8 && x + 8 <= width) {
++                for (uint32_t row = 0; row < 8; ++row) {
++                    const uint8_t *line = src + ((y + row) * width + x) * 4u;
++                    /* Display32 element order within each tile: x0,x1,y0,x2,y1,y2. */
++                    uint8_t *out = packed + offset + ((row & 6u) * 32u + (row & 1u) * 16u);
++                    memcpy(out, line, 16);
++                    memcpy(out + 32, line + 16, 16);
++                }
++            } else {
++                uint32_t max_c = (x + 8 <= width) ? 8 : (width - x);
++                for (uint32_t row = 0; row < max_r; ++row) {
++                    const uint8_t *line = src + ((y + row) * width + x) * 4u;
++                    for (uint32_t col = 0; col < max_c; ++col) {
++                        uint32_t element = (col & 3u) | ((row & 1u) << 2) |
++                                           ((col & 4u) << 1) | ((row & 6u) << 3);
++                        memcpy(packed + offset + element * 4u, line + col * 4u, 4);
++                    }
++                }
 +            }
 +        }
 +    }
 +    return true;
 +}
 +
-+bool vk_ps4_sc2_upload_tiles(VkCommandBuffer commandBuffer, VkImage image,
-+                             const uint8_t *src, uint8_t *packed) {
-+    VkPs4CommandBuffer *cmd = (VkPs4CommandBuffer *)commandBuffer;
++uint32_t vk_ps4_sc2_upload_tiles_size(VkImage image) {
 +    VkPs4Image *dst = (VkPs4Image *)image;
-+    if (!cmd || !dst || dst->is_depth_target || dst->is_render_target || !dst->memory ||
++    if (!dst || dst->is_depth_target || dst->is_render_target || !dst->memory ||
 +        !dst->memory->gnm_mem.mapped || dst->memory_offset > dst->memory->size ||
 +        dst->create_info.imageType != VK_IMAGE_TYPE_2D || dst->create_info.mipLevels != 1 ||
 +        dst->create_info.arrayLayers != 1 || dst->create_info.samples != VK_SAMPLE_COUNT_1_BIT ||
-+        dst->create_info.format != VK_FORMAT_R8G8B8A8_UNORM ||
-+        !(dst->create_info.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return false;
++        (dst->create_info.format != VK_FORMAT_R8G8B8A8_UNORM &&
++         dst->create_info.format != VK_FORMAT_R8G8B8A8_SRGB) ||
++        !(dst->create_info.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return 0;
 +    uint64_t available = dst->memory->size - dst->memory_offset;
++    uint64_t surface_size = 0;
++    uint32_t alignment = 0;
++    if (sceGnmTexCalcByteSize(&surface_size, &alignment, &dst->gnm_texture) != GNM_ERROR_OK ||
++        !surface_size || surface_size > SC2_UPLOAD_TILES_MAX_BYTES ||
++        surface_size > available || (surface_size & 255u)) return 0;
 +    GpaTextureInfo info = sceGnmTexBuildInfo(&dst->gnm_texture);
 +    GpaTilingParams tp = {0};
 +    GpaSurfaceContext ctx = {0};
-+    if (available < 65536u * 4u || sceGpaTpInit(&tp, &info, 0, 0) != GPA_ERR_OK ||
++    if (sceGpaTpInit(&tp, &info, 0, 0) != GPA_ERR_OK ||
 +        sceGpaInitSurfaceContext(&ctx, available, &tp) != GPA_ERR_OK ||
-+        !pack_sc2_display_tiles(&ctx, dst->create_info.extent.width,
-+                               dst->create_info.extent.height, src, packed)) return false;
++        ctx.tilemode != GNM_TM_DISPLAY_2D_THIN || ctx.bitsperelement != 32 ||
++        ctx.numfragsperpixel != 1) return 0;
++    return (uint32_t)surface_size;
++}
++
++bool vk_ps4_sc2_upload_tiles(VkCommandBuffer commandBuffer, VkImage image,
++                             const uint8_t *src, uint8_t *packed, uint32_t surface_bytes) {
++    VkPs4CommandBuffer *cmd = (VkPs4CommandBuffer *)commandBuffer;
++    VkPs4Image *dst = (VkPs4Image *)image;
++    if (!cmd || !dst || !src || !packed || !surface_bytes ||
++        surface_bytes > SC2_UPLOAD_TILES_MAX_BYTES || (surface_bytes & 255u) ||
++        dst->is_depth_target || dst->is_render_target || !dst->memory ||
++        !dst->memory->gnm_mem.mapped || dst->memory_offset > dst->memory->size) return false;
++    uint64_t available = dst->memory->size - dst->memory_offset;
++    if (available < surface_bytes) return false;
++    GpaTextureInfo info = sceGnmTexBuildInfo(&dst->gnm_texture);
++    GpaTilingParams tp = {0};
++    GpaSurfaceContext ctx = {0};
++    uint32_t width = dst->create_info.extent.width;
++    uint32_t height = dst->create_info.extent.height;
++    if (sceGpaTpInit(&tp, &info, 0, 0) != GPA_ERR_OK ||
++        sceGpaInitSurfaceContext(&ctx, available, &tp) != GPA_ERR_OK ||
++        !pack_sc2_display_tiles(&ctx, width, height, surface_bytes, src, packed)) return false;
 +    uint64_t dest = (uintptr_t)dst->memory->gnm_mem.mapped + dst->memory_offset;
 +    vk_ps4_mark_operation(cmd, "SC2 packed texture upload");
-+    if (!sceGnmDrawCmdCopyMemory(&cmd->gnm_cmd, dest, (uintptr_t)packed, 65536u * 4u))
++    if (!sceGnmDrawCmdCopyMemory(&cmd->gnm_cmd, dest, (uintptr_t)packed, surface_bytes))
 +        return false;
-+    __atomic_fetch_add(&upload_coords_saved, 65536u - 1024u, __ATOMIC_RELAXED);
++    uint64_t tiles = (uint64_t)((width + 7u) / 8u) * ((height + 7u) / 8u);
++    uint64_t px = (uint64_t)width * height;
++    if (px > tiles)
++        __atomic_fetch_add(&upload_coords_saved, px - tiles, __ATOMIC_RELAXED);
 +    return true;
 +}
 +
  VKAPI_ATTR void VKAPI_CALL
  vk_ps4_CmdCopyBufferToImage(VkCommandBuffer commandBuffer, VkBuffer srcBuffer, VkImage dstImage,
                              VkImageLayout dstImageLayout, uint32_t regionCount,
-@@ -2331,14 +2429,42 @@
+@@ -2331,14 +2471,42 @@
          }
          uint64_t srcbase = (uint64_t)src->memory->gnm_mem.mapped + src->memory_offset + r->bufferOffset;
          uint64_t dstbase = (uint64_t)dst->memory->gnm_mem.mapped + dst->memory_offset;
@@ -202,7 +244,7 @@
                  }
                  if (run_size && (x == width || offset != run_offset + run_size)) {
                      if (!sceGnmDrawCmdCopyMemory(&cmd->gnm_cmd, dstbase + run_offset,
-@@ -2347,12 +2473,18 @@
+@@ -2347,12 +2515,18 @@
                      }
                      run_size = 0;
                  }
@@ -223,7 +265,7 @@
      }
  }
  
-@@ -2938,6 +3070,12 @@
+@@ -2938,6 +3112,12 @@
  
  /* === Clear commands === */
  
@@ -236,7 +278,7 @@
  VKAPI_ATTR void VKAPI_CALL
  vk_ps4_CmdClearColorImage(VkCommandBuffer commandBuffer, VkImage image, VkImageLayout imageLayout,
                            const VkClearColorValue *pColor, uint32_t rangeCount,
-@@ -3004,9 +3142,14 @@
+@@ -3004,9 +3184,14 @@
      VkPs4Image *img = (VkPs4Image *)image;
      if (!img->is_depth_target) return;
  
@@ -253,7 +295,7 @@
  
      /* Set depth + stencil clear values and enable clear in DB_RENDER_CONTROL. */
      if (has_depth) {
-@@ -3029,7 +3172,7 @@
+@@ -3029,7 +3214,7 @@
          0, 0,
          img->create_info.extent.width,
          img->create_info.extent.height);

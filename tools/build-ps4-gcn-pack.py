@@ -103,23 +103,69 @@ def fnv1a64(b: bytes) -> int:
     return h
 
 
+def collect_dim3d_keys(raw_pak: Path) -> set[int]:
+    """Return shader keys of pixel shaders that declare OpTypeImage Dim=3D in the unpatched SPIR-V pack."""
+    keys: set[int] = set()
+    with raw_pak.open("rb") as f:
+        hdr = f.read(64)
+        magic, version, count, index, length = struct.unpack_from("<8sIIQQ", hdr)
+        if (magic, version, index) != (b"SC2SPV01", 1, 64):
+            raise ValueError(f"Invalid raw SC2SPV01 pack: {raw_pak}")
+        f.seek(index)
+        idx_bytes = f.read(count * 96)
+        for i in range(count):
+            key, ps, _, _, words, shadows, _, offset = struct.unpack_from("<QBBHIIIQ", idx_bytes, i * 96)
+            if ps != 1 or shadows:
+                continue
+            f.seek(offset)
+            head = f.read(min(words * 4, 2048))
+            nw = len(head) // 4
+            w = struct.unpack(f"<{nw}I", head)
+            pos = 5
+            while pos < nw:
+                ln, op = w[pos] >> 16, w[pos] & 0xFFFF
+                if ln == 0 or op == 54:  # OpFunction
+                    break
+                if op == 25 and ln >= 4 and pos + 3 < nw and w[pos + 3] == 2:  # OpTypeImage Dim=3D
+                    keys.add(key)
+                    break
+                pos += ln
+    return keys
+
+
 def neutral_grade(source: bytes) -> bytes:
-    """Keep tonemapped RGB in r0 when a PS4 volume LUT cannot be sampled (Mar Sara)."""
-    if hashlib.sha256(source).hexdigest() != "379a2468b7131031a049cfede293007fa8dbe5e6d1ba4ec5ddb602ae5f32a37a":
-        return source
+    """Keep tonemapped RGB in rX when a PS4 3D volume LUT cannot be sampled.
+
+    Removes the 6-instruction in-place 3D LUT lookup sequence (already rewritten to .xy by
+    patch-spirv-ps4.py):
+        OpLoad %s, OpLoad %rval %rvar, OpVectorShuffle .xyz, OpVectorShuffle .xy,
+        OpImageSampleImplicitLod/ExplicitLod, OpStore %rvar %res
+    """
     words = struct.unpack(f"<{len(source)//4}I", source)
-    start = end = None
+    insts = []
     i = 5
     while i < len(words):
         length, op = words[i] >> 16, words[i] & 0xFFFF
-        if op == 61 and words[i + 2] == 200:
-            start = i
-        if op == 62 and words[i + 1 : i + 3] == (34, 203):
-            end = i + length
+        insts.append((i, i + length, op, words[i : i + length]))
         i += length
-    if start is None or end is None or start >= end:
-        return source
-    return source[: 4 * start] + source[4 * end :]
+    for idx in range(len(insts) - 5):
+        _, _, op0, w0 = insts[idx]
+        _, _, op1, w1 = insts[idx + 1]
+        _, _, op2, w2 = insts[idx + 2]
+        _, _, op3, w3 = insts[idx + 3]
+        _, _, op4, w4 = insts[idx + 4]
+        _, _, op5, w5 = insts[idx + 5]
+        if op0 == 61 and op1 == 61 and op2 == 79 and op3 == 79 and op4 in (87, 88) and op5 == 62:
+            if (
+                len(w2) == 8 and w2[3] == w1[2] and w2[4] == w1[2] and w2[5:8] == (0, 1, 2)
+                and len(w3) == 7 and w3[3] == w2[2] and w3[4] == w2[2] and w3[5:7] == (0, 1)
+                and w4[3] == w0[2] and w4[4] == w3[2]
+                and w5[1] == w1[3] and w5[2] == w4[2]
+            ):
+                start = insts[idx][0]
+                end = insts[idx + 5][1]
+                return source[: 4 * start] + source[4 * end :]
+    return source
 
 
 def compile_chunk(compiler_path: str, items):
@@ -180,11 +226,25 @@ def main():
     ap.add_argument("ps4_stack", type=Path)
     ap.add_argument("in_pak", type=Path)
     ap.add_argument("out_pak", type=Path)
+    ap.add_argument("--raw-pak", type=Path, default=None,
+                    help="Unpatched SC2SPV01 pack to detect all Dim=3D LUT shaders (default: sibling sc2-spirv-full.pak)")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 8)
     args = ap.parse_args()
 
     t0 = time.time()
     psbc = args.ps4_stack / "opengnm-psbc"
+
+    raw_pak = args.raw_pak
+    if raw_pak is None:
+        cand = args.in_pak.parent / "sc2-spirv-full.pak"
+        if cand.is_file():
+            raw_pak = cand
+    if raw_pak is not None and raw_pak.is_file():
+        dim3d_keys = collect_dim3d_keys(raw_pak)
+        print(f"[gcn-pack] Detected {len(dim3d_keys)} Dim=3D LUT shaders from {raw_pak.name} ({time.time()-t0:.1f}s)", flush=True)
+    else:
+        dim3d_keys = {0xde936e96f6262a87}
+        print("[gcn-pack] Warning: --raw-pak not found, only patching Mar Sara LUT de936e96f6262a87", flush=True)
     data = args.in_pak.read_bytes()
     magic, version, count, index, length = struct.unpack_from("<8sIIQQ", data)
     if (magic, version, index, length) != (b"SC2SPV01", 1, 64, len(data)):
@@ -204,6 +264,7 @@ def main():
         # Dedupe by (spv_hash, spv_size, stage, uniforms, textures)
         work = []
         seen = set()
+        lut_patched = 0
         for i in range(count):
             key, ps, _, _, words, shadows, _, offset = struct.unpack_from("<QBBHIIIQ", data, index + i * 96)
             if ps not in (0, 1) or shadows:
@@ -217,10 +278,15 @@ def main():
             if k in seen:
                 continue
             seen.add(k)
-            compiled_src = neutral_grade(src) if f"{key:016x}" == "de936e96f6262a87" else src
+            if key in dim3d_keys:
+                compiled_src = neutral_grade(src)
+                if compiled_src is not src:
+                    lut_patched += 1
+            else:
+                compiled_src = src
             work.append((spv_hash, len(src), stage, uniforms, textures, compiled_src))
 
-        print(f"[gcn-pack] Compiling {len(work)} unique shaders with {args.jobs} persistent libpsbc workers...", flush=True)
+        print(f"[gcn-pack] Compiling {len(work)} unique shaders ({lut_patched} 3D LUTs patched to neutral_grade) with {args.jobs} persistent libpsbc workers...", flush=True)
 
         cpp = Path(tmp) / "batch.cpp"
         compiler = Path(tmp) / "batch-psbc"
