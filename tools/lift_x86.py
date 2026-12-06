@@ -651,6 +651,58 @@ def build_fp_cc_stmt(ins, cc):
     return f"double _fa = *fpu_slot(cpu, 0), _fb = *fpu_slot(cpu, {idx});{pop_s} int _fc = {cond};"
 
 
+_X87_ST0_BIN = {
+    "fadd": ("+", False, False), "fsub": ("-", False, False), "fsubr": ("-", True, False),
+    "fmul": ("*", False, False), "fdiv": ("/", False, False), "fdivr": ("/", True, False),
+    "fiadd": ("+", False, True), "fisub": ("-", False, True), "fisubr": ("-", True, True),
+    "fimul": ("*", False, True), "fidiv": ("/", False, True), "fidivr": ("/", True, True),
+}
+_X87_MID_INT = {
+    "mov", "movzx", "movsx", "lea", "nop", "push", "pop",
+    "add", "sub", "inc", "dec", "and", "or", "xor", "shl", "shr", "sar", "imul",
+    "cdq", "cwde", "cbw", "cwd", "not", "bswap",
+}
+
+
+def _x87_read_mem(op, is_int: bool):
+    ea = mem_addr_fast(op)
+    if is_int:
+        if op.size == 2: return f"(double)(int16_t)mem_r16(cpu, {ea})"
+        if op.size == 4: return f"(double)(int32_t)mem_r32(cpu, {ea})"
+        if op.size == 8: return f"(double)(int64_t)mem_r64(cpu, {ea})"
+        return None
+    if op.size == 4: return f"(double)mem_rf32(cpu, {ea})"
+    if op.size == 8: return f"mem_rf64(cpu, {ea})"
+    return None
+
+
+def _x87_chain_start(ins):
+    m = ins.mnemonic
+    ops = ins.operands
+    if m == "fldz": return "0.0"
+    if m == "fld1": return "1.0"
+    if m == "fld" and ops and ops[0].type == cx86.X86_OP_MEM and ops[0].size in (4, 8):
+        return _x87_read_mem(ops[0], False)
+    if m == "fild" and ops and ops[0].type == cx86.X86_OP_MEM and ops[0].size in (2, 4, 8):
+        return _x87_read_mem(ops[0], True)
+    return None
+
+
+def _x87_chain_end(ins):
+    m = ins.mnemonic
+    ops = ins.operands
+    if m == "fstp" and ops and ops[0].type == cx86.X86_OP_MEM:
+        ea = mem_addr_fast(ops[0])
+        if ops[0].size == 4: return f"mem_wf32(cpu, {ea}, (float)_ft);"
+        if ops[0].size == 8: return f"mem_wf64(cpu, {ea}, _ft);"
+    if m == "fistp" and ops and ops[0].type == cx86.X86_OP_MEM:
+        ea = mem_addr_fast(ops[0])
+        if ops[0].size == 2: return f"mem_w16(cpu, {ea}, (uint16_t)(int16_t)fpu_round_int(cpu, _ft));"
+        if ops[0].size == 4: return f"mem_w32(cpu, {ea}, (uint32_t)(int32_t)fpu_round_int(cpu, _ft));"
+        if ops[0].size == 8: return f"mem_w64(cpu, {ea}, (uint64_t)fpu_round_int(cpu, _ft));"
+    return None
+
+
 def emit_fused_consumer(kind, kins, cond_expr, func_addrs, local_labels):
     """Emit C statement for jcc/setcc/cmovcc given a boolean C condition expression."""
     kops = kins.operands
@@ -1198,7 +1250,7 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
             if mnem == "fstp":
                 return f"{{ double _v = *fpu_slot(cpu, 0); *fpu_slot(cpu, {idx}) = _v; fpu_pop(cpu); }}"
             return f"*fpu_slot(cpu, {idx}) = *fpu_slot(cpu, 0);"
-        ea = mem_addr_expr(ops[0])
+        ea = mem_addr_fast(ops[0])
         if ops[0].size == 4:
             return f"mem_wf32(cpu, {ea}, (float)(*fpu_slot(cpu, 0)));{pop_s}"
         if ops[0].size == 8:
@@ -1206,7 +1258,7 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
 
     if mnem in ("fist", "fistp"):
         pop_s = " fpu_pop(cpu);" if mnem == "fistp" else ""
-        ea = mem_addr_expr(ops[0])
+        ea = mem_addr_fast(ops[0])
         if ops[0].size == 2:
             return f"mem_w16(cpu, {ea}, (uint16_t)(int16_t)fpu_round_int(cpu, *fpu_slot(cpu, 0)));{pop_s}"
         if ops[0].size == 4:
@@ -1410,13 +1462,13 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
     if mnem in ("movq", "movntq"):
         d, s = ops[0], ops[1]
         if d.type == cx86.X86_OP_REG and d.reg in XMM_REGS:
-            src = f"{xmm_r(s)}.u64[0]" if s.type == cx86.X86_OP_REG else f"mem_r64(cpu, {mem_addr_expr(s)})"
+            src = f"{xmm_r(s)}.u64[0]" if s.type == cx86.X86_OP_REG else f"mem_r64(cpu, {mem_addr_fast(s)})"
             return f"{{ {xmm_r(d)}.u64[0] = {src}; {xmm_r(d)}.u64[1] = 0; }}"
         if s.type == cx86.X86_OP_REG and s.reg in XMM_REGS:
-            return f"mem_w64(cpu, {mem_addr_expr(d)}, {xmm_r(s)}.u64[0]);"
+            return f"mem_w64(cpu, {mem_addr_fast(d)}, {xmm_r(s)}.u64[0]);"
         if d.type == cx86.X86_OP_REG:
             return f"{mm_r(d)} = {read_mm(s)};"
-        return f"mem_wmm(cpu, {mem_addr_expr(d)}, {mm_r(s)});"
+        return f"mem_wmm(cpu, {mem_addr_fast(d)}, {mm_r(s)});"
 
     if mnem in ("comiss", "ucomiss"):
         return f"sse_comiss(cpu, {xmm_r(ops[0])}.f[0], {read_ss(ops[1])});"
@@ -2092,6 +2144,78 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         elif fall in funcs:
                             lines.append(f"    {branch_target_call(fall, funcs)}")
                     i = fused_k + 1
+                    continue
+            # Try promoting straight-line x87 (fld/fild/fldz/fld1 -> st(0)-only ops -> fstp/fistp)
+            # into a local `double _ft` register so Clang keeps it in XMM without cpu->st[] traffic.
+            x87_init = _x87_chain_start(ins)
+            if x87_init is not None and i + 1 < n_pcs:
+                x87_end_k = None
+                x87_end_stmt = None
+                prev_pc = pc
+                prev_sz = ins.size
+                for k in range(i + 1, min(i + 14, n_pcs)):
+                    kpc = ordered_pcs[k]
+                    if kpc != prev_pc + prev_sz or kpc in local_labels:
+                        break
+                    kins = local_ins[kpc]
+                    end_s = _x87_chain_end(kins)
+                    if end_s is not None:
+                        x87_end_k = k
+                        x87_end_stmt = end_s
+                        break
+                    km = kins.mnemonic
+                    if km in ("fchs", "fabs", "fsqrt"):
+                        pass
+                    elif km in _X87_ST0_BIN and len(kins.operands) == 1 and kins.operands[0].type == cx86.X86_OP_MEM and _x87_read_mem(kins.operands[0], _X87_ST0_BIN[km][2]) is not None:
+                        pass
+                    elif km in _X87_MID_INT:
+                        pass
+                    else:
+                        break
+                    prev_pc = kpc
+                    prev_sz = kins.size
+                if x87_end_k is not None:
+                    # Fast raw copy for adjacent fld dword [src]; fstp dword [dst]
+                    if (
+                        x87_end_k == i + 1
+                        and ins.mnemonic == "fld"
+                        and local_ins[ordered_pcs[x87_end_k]].mnemonic == "fstp"
+                        and ins.operands[0].size == 4
+                        and local_ins[ordered_pcs[x87_end_k]].operands[0].size == 4
+                    ):
+                        lines.append(f"    mem_w32(cpu, {mem_addr_fast(local_ins[ordered_pcs[x87_end_k]].operands[0])}, mem_r32(cpu, {mem_addr_fast(ins.operands[0])}));")
+                    else:
+                        lines.append(f"    {{ double _ft = {x87_init};")
+                        for mid_i in range(i + 1, x87_end_k):
+                            mpc = ordered_pcs[mid_i]
+                            mins = local_ins[mpc]
+                            mm = mins.mnemonic
+                            if mm == "fchs":
+                                lines.append("    _ft = -_ft;")
+                            elif mm == "fabs":
+                                lines.append("    _ft = fabs(_ft);")
+                            elif mm == "fsqrt":
+                                lines.append("    _ft = sqrt(_ft);")
+                            elif mm in _X87_ST0_BIN:
+                                c_op, is_rev, is_int = _X87_ST0_BIN[mm]
+                                rv = _x87_read_mem(mins.operands[0], is_int)
+                                lines.append(f"    _ft = ({rv}) {c_op} _ft;" if is_rev else f"    _ft = _ft {c_op} ({rv});")
+                            else:
+                                try:
+                                    ms = lift_instruction(mins, funcs, local_labels, switch_targets, iat, unimpl_counts,
+                                                          flags_dead=not flags_live_out[mpc], thunk_iat=thunk_iat)
+                                except Exception as e:
+                                    ms = f"/* LIFT ERR 0x{mpc:08x}: {e} */"
+                                lines.append(f"    {ms}")
+                        lines.append(f"    {x87_end_stmt} }}")
+                    end_ins = local_ins[ordered_pcs[x87_end_k]]
+                    fall = ordered_pcs[x87_end_k] + end_ins.size
+                    if x87_end_k + 1 >= n_pcs or ordered_pcs[x87_end_k + 1] != fall:
+                        if fall in local_labels:
+                            lines.append(f"    goto L_{fall:08x};")
+                        elif fall in funcs:
+                            lines.append(f"    {branch_target_call(fall, funcs)}")
+                    i = x87_end_k + 1
                     continue
             try:
                 stmt = lift_instruction(ins, funcs, local_labels, switch_targets, iat, unimpl_counts,
