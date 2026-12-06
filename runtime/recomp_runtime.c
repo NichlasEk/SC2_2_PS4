@@ -675,40 +675,152 @@ static void dlm_init(void)
     pthread_mutex_unlock(&g_heap_mtx);
 }
 
+/* Native O(1) thread-safe segregated free-list allocator replacing SC2's lifted
+ * 32-bit dlmalloc (0x009ba140/009ba3d0/009ba8e0/009bab20) in the WB_ONION guest arena.
+ * Eliminates dlmalloc boot/teardown races AND speeds up every guest new/delete.
+ * Header at [ptr-8..ptr-1]:
+ *   ptr-8: 0xD1A00000 | bin_idx (in-use), 0xD1AF0000 (freed)
+ *   ptr-4: chunk_size | 3u  (exact dlmalloc format for fn_009b9ef0 usable_size!) */
+#define NATIVE_DLM_BINS 28
+#define NATIVE_DLM_HUGE 0xFFu
+#define NATIVE_DLM_MAGIC_LIVE 0xD1A00000u
+#define NATIVE_DLM_MAGIC_FREE 0xD1AF0000u
+static const uint32_t g_ndlm_chunk[NATIVE_DLM_BINS] = {
+    16, 24, 32, 48, 64, 96, 128, 192,
+    256, 384, 512, 768, 1024, 1536, 2048, 3072,
+    4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152,
+    65536, 131072, 262144, 524288
+};
+static uint32_t g_ndlm_free[NATIVE_DLM_BINS];
+static uint32_t g_ndlm_slab_cur = 0;
+static uint32_t g_ndlm_slab_end = 0;
+
+static inline int ndlm_bin_for(uint32_t req) {
+    uint32_t need = req + 4u;
+    for (int i = 0; i < NATIVE_DLM_BINS; ++i) {
+        if (need <= g_ndlm_chunk[i]) return i;
+    }
+    return -1;
+}
+
+static uint32_t native_dlm_alloc(RecompCpu *cpu, uint32_t req) {
+    if (req > 0x20000000u) return 0u;
+    uint8_t *mem = cpu->mem;
+    int bin = ndlm_bin_for(req);
+    pthread_mutex_lock(&g_dlm_mtx);
+    if (bin >= 0) {
+        uint32_t ptr = g_ndlm_free[bin];
+        if (ptr >= 0x04000010u && ptr < cpu->mem_size - 16u) {
+            uint32_t next;
+            memcpy(&next, mem + ptr - 12u, 4);
+            g_ndlm_free[bin] = (next >= 0x04000010u && next < cpu->mem_size - 16u) ? next : 0u;
+            uint32_t tag = NATIVE_DLM_MAGIC_LIVE | (uint32_t)bin;
+            memcpy(mem + ptr - 16u, &tag, 4);
+            pthread_mutex_unlock(&g_dlm_mtx);
+            return ptr;
+        }
+        g_ndlm_free[bin] = 0u;
+        uint32_t csz = g_ndlm_chunk[bin];
+        uint32_t stride = (csz + 16u + 15u) & ~15u; /* 16-byte aligned */
+        if (g_ndlm_slab_cur + stride > g_ndlm_slab_end) {
+            uint32_t slab_sz = 2u * 1024u * 1024u;
+            uint32_t slab = recomp_heap_alloc(cpu, slab_sz, 0);
+            if (!slab) { pthread_mutex_unlock(&g_dlm_mtx); return 0u; }
+            slab = (slab + 15u) & ~15u;
+            g_ndlm_slab_cur = slab;
+            g_ndlm_slab_end = slab + slab_sz - 16u;
+        }
+        uint32_t base = g_ndlm_slab_cur;
+        g_ndlm_slab_cur += stride;
+        ptr = base + 16u;
+        uint32_t hdr4[4] = { NATIVE_DLM_MAGIC_LIVE | (uint32_t)bin, 0u, 0u, csz | 3u };
+        memcpy(mem + base, hdr4, 16);
+        pthread_mutex_unlock(&g_dlm_mtx);
+        return ptr;
+    }
+    uint32_t csz = (req + 15u) & ~7u;
+    uint32_t base = recomp_heap_alloc(cpu, csz + 16u, 0);
+    if (!base) { pthread_mutex_unlock(&g_dlm_mtx); return 0u; }
+    uint32_t ptr = base + 16u;
+    uint32_t hdr4[4] = { NATIVE_DLM_MAGIC_LIVE | NATIVE_DLM_HUGE, 0u, 0u, csz | 3u };
+    memcpy(mem + base, hdr4, 16);
+    pthread_mutex_unlock(&g_dlm_mtx);
+    return ptr;
+}
+
+static void native_dlm_free(RecompCpu *cpu, uint32_t ptr) {
+    if (ptr < 0x04000010u || ptr >= cpu->mem_size) return;
+    uint8_t *mem = cpu->mem;
+    pthread_mutex_lock(&g_dlm_mtx);
+    uint32_t tag;
+    memcpy(&tag, mem + ptr - 16u, 4);
+    if ((tag & 0xFFFFFF00u) != NATIVE_DLM_MAGIC_LIVE) {
+        pthread_mutex_unlock(&g_dlm_mtx);
+        return;
+    }
+    uint32_t ftag = NATIVE_DLM_MAGIC_FREE;
+    memcpy(mem + ptr - 16u, &ftag, 4);
+    uint32_t bin = tag & 0xFFu;
+    if (bin < NATIVE_DLM_BINS) {
+        uint32_t head = g_ndlm_free[bin];
+        memcpy(mem + ptr - 12u, &head, 4);
+        g_ndlm_free[bin] = ptr;
+        pthread_mutex_unlock(&g_dlm_mtx);
+        return;
+    }
+    pthread_mutex_unlock(&g_dlm_mtx);
+    recomp_heap_free(cpu, ptr - 16u);
+}
+
+static uint32_t native_dlm_realloc(RecompCpu *cpu, uint32_t ptr, uint32_t new_sz, uint32_t allow_move) {
+    if (!ptr) return allow_move ? native_dlm_alloc(cpu, new_sz) : 0u;
+    if (ptr < 0x04000010u || ptr >= cpu->mem_size) return allow_move ? native_dlm_alloc(cpu, new_sz) : 0u;
+    uint8_t *mem = cpu->mem;
+    uint32_t tag, hdr;
+    memcpy(&tag, mem + ptr - 16u, 4);
+    memcpy(&hdr, mem + ptr - 4u, 4);
+    uint32_t old_usable = ((tag & 0xFFFFFF00u) == NATIVE_DLM_MAGIC_LIVE) ? ((hdr & ~7u) - 4u) : 0u;
+    if (old_usable && new_sz <= old_usable) return ptr;
+    if (!allow_move) return 0u; /* realloc_in_place: cannot grow in place, keep ptr live! */
+    uint32_t nptr = native_dlm_alloc(cpu, new_sz);
+    if (nptr && old_usable) {
+        uint32_t cp = old_usable < new_sz ? old_usable : new_sz;
+        memcpy(mem + nptr, mem + ptr, cp);
+    }
+    if (nptr) native_dlm_free(cpu, ptr);
+    return nptr;
+}
+
 static void dlm_wrap_0(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
     pthread_mutex_lock(&g_dlm_mtx);
     g_dlm_fn[0](cpu, _mem);
     pthread_mutex_unlock(&g_dlm_mtx);
 }
 static void dlm_wrap_1(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
-    if (cpu->ecx < 0x10000u || cpu->ecx >= cpu->mem_size) {
-        cpu->eax = 0u;
-        cpu->esp += 4u;
-        return;
-    }
-    pthread_mutex_lock(&g_dlm_mtx);
-    g_dlm_fn[1](cpu, _mem);
-    pthread_mutex_unlock(&g_dlm_mtx);
+    (void)_mem;
+    cpu->eax = native_dlm_alloc(cpu, cpu->edx);
+    cpu->esp += 4u;
 }
 static void dlm_wrap_2(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
-    if (cpu->edx < 0x10000u || cpu->edx >= cpu->mem_size ||
-        cpu->ecx < 0x10000u || cpu->ecx >= cpu->mem_size) {
-        cpu->esp += 4u;
-        return;
-    }
-    pthread_mutex_lock(&g_dlm_mtx);
-    g_dlm_fn[2](cpu, _mem);
-    pthread_mutex_unlock(&g_dlm_mtx);
+    (void)_mem;
+    native_dlm_free(cpu, cpu->edx);
+    cpu->esp += 4u;
 }
 static void dlm_wrap_3(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
-    pthread_mutex_lock(&g_dlm_mtx);
-    g_dlm_fn[3](cpu, _mem);
-    pthread_mutex_unlock(&g_dlm_mtx);
+    (void)_mem;
+    uint32_t ptr = mem_r32(cpu, cpu->esp + 8u);
+    uint32_t nsz = mem_r32(cpu, cpu->esp + 12u);
+    uint32_t flg = mem_r32(cpu, cpu->esp + 16u);
+    cpu->eax = native_dlm_realloc(cpu, ptr, nsz, flg);
+    cpu->esp += 20u;
 }
 static void dlm_wrap_4(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
-    pthread_mutex_lock(&g_dlm_mtx);
-    g_dlm_fn[4](cpu, _mem);
-    pthread_mutex_unlock(&g_dlm_mtx);
+    (void)_mem;
+    uint32_t ptr = cpu->edx;
+    uint32_t nsz = mem_r32(cpu, cpu->esp + 4u);
+    uint32_t flg = mem_r32(cpu, cpu->esp + 8u);
+    cpu->eax = native_dlm_realloc(cpu, ptr, nsz, flg);
+    cpu->esp += 12u;
 }
 static const RecompLiftedFn g_dlm_wraps[5] = {
     dlm_wrap_0, dlm_wrap_1, dlm_wrap_2, dlm_wrap_3, dlm_wrap_4
@@ -1070,9 +1182,7 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
         recomp_win32_dispatch(cpu, (addr - RECOMP_IAT_TRAMPOLINE_BASE) >> 2);
         return;
     } else if (addr >= 0xF2000000u && addr < 0xF20F0000u) {
-        extern void sc2_set_active_cpu(RecompCpu *cpu);
         extern int  sc2_com_call(RecompCpu *cpu, uint32_t va);
-        sc2_set_active_cpu(cpu);
         if (sc2_com_call(cpu, addr)) return;
     }
     dispatch_call(cpu, addr);

@@ -3052,25 +3052,30 @@ static void sample_present(CPU *cpu, uint64_t entered, int sampled, uint32_t ret
 int sc2_com_call(CPU *c, uint32_t va)
 {
     if (va < SC2_COM_BASE || va >= SC2_COM_END) return 0;
-    uint32_t n = (va - SC2_COM_BASE) / 0x1000u, i = ((va - SC2_COM_BASE) % 0x1000u) / 16u;
+    uint32_t off = va - SC2_COM_BASE;
+    uint32_t n = off >> 12, i = (off & 0xFFFu) >> 4;
     if (n >= (uint32_t)N_CLASSES || i >= (uint32_t)g_classes[n]->nm) return 0;
     com_class *k = g_classes[n];
     com_meth *m = &k->m[i];
     uint32_t ret = rd32(c->esp), self = k->thiscall ? c->ecx : rd32(c->esp + 4);
     const uint32_t *a = (const uint32_t *)GPTR(c->esp + (k->thiscall ? 4u : 8u));
+#ifdef __PS4__
+    uint64_t cnt = ++m->n;
+#else
     uint64_t cnt = __atomic_add_fetch(&m->n, 1, __ATOMIC_RELAXED);
-    if (!m->fn)
+#endif
+    if (__builtin_expect(!m->fn, 0))
         sc2_stop(11, "[D3D9] %s::%s (vtable n°%u, %d args) appelée mais NON IMPLÉMENTÉE (objet 0x%08X, appelant 0x%08X)",
                  k->iface, m->nom, i, m->argc, self, ret);
-    if (cnt <= 3) {
+    if (__builtin_expect(cnt <= 3, 0)) {
         char args[128] = ""; size_t o = 0;
         for (int j = 0; j < m->argc && j < 8; j++)
             o += (size_t)snprintf(args + o, sizeof args - o, "%s0x%X", j ? ", " : "", a[j]);
         sc2_trace("[D3D9] %s::%s(%s)  ← 0x%08X%s", k->iface, m->nom, args, ret, cnt == 3 ? "  (suivants comptés)" : "");
     }
 #ifdef __PS4__
-    int gap_profile = sc2_gap_com_enter(c, ret);
-    int sampled = __atomic_load_n(&sample_cpu, __ATOMIC_ACQUIRE) == c;
+    int sampled = __builtin_expect(__atomic_load_n(&sample_cpu, __ATOMIC_RELAXED) == c, 0);
+    int gap_profile = sampled ? sc2_gap_com_enter(c, ret) : 0;
     uint64_t entered = sampled ? sceKernelGetProcessTime() : 0;
     int gap_outer = sampled && gaps.last_end;
     if (gap_outer) record_guest_gap(entered, c->call_count, ret);
