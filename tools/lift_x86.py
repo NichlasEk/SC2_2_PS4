@@ -615,6 +615,42 @@ def build_alu_cc_stmt(ins, cc):
     return f"{ea_decl}{ty} _r = ({ty})(({ty})({read_a}) {c_op} ({ty})({rhs})); {write_r} int _fc = {cond};"
 
 
+_FP_CMP_OPS = ("comiss", "ucomiss", "comisd", "ucomisd", "fcomi", "fucomi", "fcomip", "fucomip")
+
+
+def build_fp_cc_stmt(ins, cc):
+    """Return C statements executing FP compare (comiss/ucomiss/comisd/ucomisd/fcomi*)
+    and defining `int _fc = ...;`, or None if cc is not fusible."""
+    m = ins.mnemonic
+    if m not in _FP_CMP_OPS:
+        return None
+    cond_map = {
+        "a": "(_fa > _fb)", "nbe": "(_fa > _fb)",
+        "ae": "(_fa >= _fb)", "nb": "(_fa >= _fb)", "nc": "(_fa >= _fb)",
+        "b": "(!(_fa >= _fb))", "c": "(!(_fa >= _fb))", "nae": "(!(_fa >= _fb))",
+        "be": "(!(_fa > _fb))", "na": "(!(_fa > _fb))",
+        "e": "(_fa == _fb || isnan(_fa) || isnan(_fb))", "z": "(_fa == _fb || isnan(_fa) || isnan(_fb))",
+        "ne": "(_fa != _fb && !isnan(_fa) && !isnan(_fb))", "nz": "(_fa != _fb && !isnan(_fa) && !isnan(_fb))",
+        "p": "(isnan(_fa) || isnan(_fb))", "pe": "(isnan(_fa) || isnan(_fb))",
+        "np": "(!isnan(_fa) && !isnan(_fb))", "po": "(!isnan(_fa) && !isnan(_fb))",
+    }
+    cond = cond_map.get(cc)
+    if cond is None:
+        return None
+    ops = ins.operands
+    if m in ("comiss", "ucomiss"):
+        a = f"cpu->xmm[{XMM_REGS[ops[0].reg]}].f[0]"
+        b = f"cpu->xmm[{XMM_REGS[ops[1].reg]}].f[0]" if ops[1].type == cx86.X86_OP_REG else f"mem_rf32(cpu, {mem_addr_fast(ops[1])})"
+        return f"float _fa = {a}, _fb = {b}; int _fc = {cond};"
+    if m in ("comisd", "ucomisd"):
+        a = f"cpu->xmm[{XMM_REGS[ops[0].reg]}].d[0]"
+        b = f"cpu->xmm[{XMM_REGS[ops[1].reg]}].d[0]" if ops[1].type == cx86.X86_OP_REG else f"mem_rf64(cpu, {mem_addr_fast(ops[1])})"
+        return f"double _fa = {a}, _fb = {b}; int _fc = {cond};"
+    idx = ST_REGS[ops[1].reg] if len(ops) >= 2 else ST_REGS[ops[0].reg]
+    pop_s = " fpu_pop(cpu);" if m.endswith("p") else ""
+    return f"double _fa = *fpu_slot(cpu, 0), _fb = *fpu_slot(cpu, {idx});{pop_s} int _fc = {cond};"
+
+
 def emit_fused_consumer(kind, kins, cond_expr, func_addrs, local_labels):
     """Emit C statement for jcc/setcc/cmovcc given a boolean C condition expression."""
     kops = kins.operands
@@ -1995,10 +2031,12 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 lines.append(f"L_{pc:08x}:;")
                 if pc in loop_headers:
                     lines.append('    __asm__ volatile("" ::: "memory");')
-            # Try fusing (cmp|test|sub|dec|add|inc|and|or|xor) + [0..5 flag-preserving ops] + (jcc|setcc|cmovcc)
-            # when flags are dead after the consumer.
-            if ins.mnemonic in ("cmp", "test", "sub", "dec", "add", "inc", "and", "or", "xor") and i + 1 < n_pcs:
+            # Try fusing (cmp|test|sub|dec|add|inc|and|or|xor|comiss|ucomiss|comisd|ucomisd|fcomi*)
+            # + [0..5 flag-preserving ops] + (jcc|setcc|cmovcc) when flags are dead after the consumer.
+            if ins.mnemonic in ("cmp", "test", "sub", "dec", "add", "inc", "and", "or", "xor",
+                                "comiss", "ucomiss", "comisd", "ucomisd", "fcomi", "fucomi", "fcomip", "fucomip") and i + 1 < n_pcs:
                 is_cmp_test = ins.mnemonic in ("cmp", "test")
+                is_fp_cmp = ins.mnemonic in _FP_CMP_OPS
                 fused_k = None
                 fused_kind = None
                 fused_cc = None
@@ -2014,7 +2052,9 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         if not flags_live_out[kpc]:
                             if is_cmp_test and build_cmp_test_cc_cond(ins, cc) is not None:
                                 fused_k, fused_kind, fused_cc = k, kind, cc
-                            elif not is_cmp_test and build_alu_cc_stmt(ins, cc) is not None:
+                            elif is_fp_cmp and build_fp_cc_stmt(ins, cc) is not None:
+                                fused_k, fused_kind, fused_cc = k, kind, cc
+                            elif not is_cmp_test and not is_fp_cmp and build_alu_cc_stmt(ins, cc) is not None:
                                 fused_k, fused_kind, fused_cc = k, kind, cc
                         break
                     if kins.mnemonic not in FLAG_PRESERVING_SAFE:
@@ -2031,6 +2071,9 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         if is_cmp_test:
                             cond = build_cmp_test_cc_cond(ins, fused_cc)
                             lines.append(f"    {{ int _fc = {cond};")
+                        elif is_fp_cmp:
+                            fp_stmt = build_fp_cc_stmt(ins, fused_cc)
+                            lines.append(f"    {{ {fp_stmt}")
                         else:
                             alu_stmt = build_alu_cc_stmt(ins, fused_cc)
                             lines.append(f"    {{ {alu_stmt}")

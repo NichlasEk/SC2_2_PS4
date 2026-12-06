@@ -1636,7 +1636,7 @@ static uint32_t nb_elements(uint32_t type, uint32_t nprim)
  * a changé — en jeu actif, ≈ 87 % des 1 400 dessins par frame, memset + memcpy de ≈ 9 Kio chacun (6,8 % du fil du jeu
  * sur le Fold). Assemblés en entier une seule fois, au premier dessin. */
 static uint8_t g_cvs[D3DV_CONST_TAILLE], g_cps[D3DV_CONST_TAILLE];
-static int g_blocs_prets;
+static int g_blocs_prets = 1;
 static void bloc_consts(uint8_t *b, const uint32_t *f, uint32_t nf, const uint32_t *iv, const uint32_t *bv)
 {
     memset(b, 0, D3DV_CONST_TAILLE);
@@ -1913,7 +1913,16 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
 #endif
         if (kind == 3 && (tusage & 1u)) {         /* texture RENDERTARGET : sa cible Vulkan */
             d.tex[k].source = D3DV_TEX_CIBLE;
-            d.tex[k].id = d3dv_cible(((uint64_t)t << 32) | ((uint64_t)(w & 0xFFFF) << 16) | (h & 0xFFFF), w, h, rd32(t + O_FMT), 0);
+            uint32_t rt_key = (w & 0xFFFFu) | ((h & 0xFFFFu) << 16);
+            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 255u];
+            if (__builtin_expect(ftc->t == t && ftc->gen == rt_key && ftc->buf == 0x80000001u && ftc->id >= 0, 1)) {
+                d.tex[k].id = ftc->id;
+            } else {
+                d.tex[k].id = d3dv_cible(((uint64_t)t << 32) | ((uint64_t)(w & 0xFFFF) << 16) | (h & 0xFFFF), w, h, rd32(t + O_FMT), 0);
+                if (d.tex[k].id >= 0) {
+                    ftc->t = t; ftc->gen = rt_key; ftc->buf = 0x80000001u; ftc->id = d.tex[k].id;
+                }
+            }
         } else if (kind == 3 && (tusage & 2u) && d3dv_ombres()) {
             d.tex[k].source = D3DV_TEX_CIBLE;
             d.tex[k].id = d3dv_cible(((uint64_t)t << 32) | ((uint64_t)(w & 0xFFFF) << 16) | (h & 0xFFFF), w, h, rd32(t + O_FMT), 1);
@@ -2269,10 +2278,10 @@ static void journal_vsc(CPU *c, const uint32_t *a)
         if (start + cnt > (cap)) cnt = (cap) - start; \
         if ((pas) == 4u) { \
             const void *src = GPTR(A(1)); \
+            uint8_t *dst = (bloc) + (base) + (size_t)start * 4u; \
             size_t bytes = (size_t)cnt * 4u; \
-            if (memcmp(&D.tab[start], src, bytes) != 0) { \
-                memcpy(&D.tab[start], src, bytes); \
-                memcpy((bloc) + (base) + (size_t)start * 4u, src, bytes); \
+            if (memcmp(dst, src, bytes) != 0) { \
+                memcpy(dst, src, bytes); \
                 D.gen++; \
             } \
             return 0; \
@@ -2284,7 +2293,13 @@ static void journal_vsc(CPU *c, const uint32_t *a)
                 memcpy((bloc) + (base) + (pas) * (start + i), &v, 4); } } \
         if (change) D.gen++; return 0; } \
     static uint32_t v_Get##nom(CPU *c, uint32_t s, const uint32_t *a) { (void)c; (void)s; \
-        for (uint32_t i = 0; i < A(2) * (mots); i++) wr32(A(1) + 4 * i, A(0) * (mots) + i < (cap) ? D.tab[A(0) * (mots) + i] : 0); return 0; }
+        uint32_t start = A(0) * (mots), cnt = A(2) * (mots); \
+        if ((pas) == 4u && start < (cap)) { \
+            uint32_t n = (start + cnt <= (cap)) ? cnt : ((cap) - start); \
+            memcpy(GPTR(A(1)), (bloc) + (base) + (size_t)start * 4u, (size_t)n * 4u); \
+            return 0; \
+        } \
+        for (uint32_t i = 0; i < cnt; i++) wr32(A(1) + 4 * i, start + i < (cap) ? D.tab[start + i] : 0); return 0; }
 CONSTS(VertexShaderConstantF, vsf, 4, 1024, gen_vs, g_cvs, 0u, 4u) CONSTS(VertexShaderConstantI, vsi, 4, 64, gen_vs, g_cvs, 4096u, 4u)
 CONSTS(VertexShaderConstantB, vsb, 1, 16, gen_vs, g_cvs, 4352u, 16u)
 CONSTS(PixelShaderConstantF, psf, 4, 896, gen_ps, g_cps, 0u, 4u) CONSTS(PixelShaderConstantI, psi, 4, 64, gen_ps, g_cps, 4096u, 4u)
