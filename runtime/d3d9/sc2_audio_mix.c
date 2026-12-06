@@ -833,6 +833,12 @@ static void write_dsp_clock(const uint32_t *a, uint64_t value)
 }
 #ifdef SC2_AUDIO_THREAD
 static uint32_t s_getOpenState(CPU *c, const uint32_t *a);
+static uint32_t s_getLength(CPU *c, const uint32_t *a);
+static uint32_t s_getDefaults(CPU *c, const uint32_t *a);
+static uint32_t s_getFormat(CPU *c, const uint32_t *a);
+static uint32_t s_getMode(CPU *c, const uint32_t *a);
+static uint32_t s_getLoopPoints(CPU *c, const uint32_t *a);
+static uint32_t s_getLoopCount(CPU *c, const uint32_t *a);
 static uint32_t c_isPlaying(CPU *c, const uint32_t *a);
 static uint32_t c_getDelay(CPU *c, const uint32_t *a);
 static uint32_t c_set3DAttributes(CPU *c, const uint32_t *a);

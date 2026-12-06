@@ -917,6 +917,13 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
             call_lifted(cpu, addr, fn);
             return;
         }
+    } else if (addr < RECOMP_COM_TRAMPOLINE_BASE) {
+        uint32_t idx = (addr - RECOMP_IAT_TRAMPOLINE_BASE) >> 2;
+#ifdef __PS4__
+        mark_gap_phase(cpu, GP_IMPORT);
+#endif
+        recomp_win32_dispatch(cpu, idx);
+        return;
     }
     dispatch_uncached(cpu, addr, slot);
 }

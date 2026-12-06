@@ -154,6 +154,12 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
             else if (!strcmp(method, "ChannelGroup::setVolume")) fast = g_setVolume;
             else if (!strcmp(method, "ChannelGroup::getVolume")) fast = g_getVolume;
             else if (!strcmp(method, "ChannelGroup::setMute")) fast = g_setMute;
+            else if (!strcmp(method, "Sound::getLength")) fast = s_getLength;
+            else if (!strcmp(method, "Sound::getDefaults")) fast = s_getDefaults;
+            else if (!strcmp(method, "Sound::getFormat")) fast = s_getFormat;
+            else if (!strcmp(method, "Sound::getMode")) fast = s_getMode;
+            else if (!strcmp(method, "Sound::getLoopPoints")) fast = s_getLoopPoints;
+            else if (!strcmp(method, "Sound::getLoopCount")) fast = s_getLoopCount;
             if (fast) {
                 *result = fast(c, args);
                 pthread_mutex_unlock(&audio.mu);

@@ -620,27 +620,33 @@ static uint32_t sc2_find_close(uint32_t h) {
     return 1u;
 }
 
-int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
+int recomp_sc2_dispatch(RecompCpu *cpu, uint32_t imp_idx, const char *dll, const char *name) {
+    static void *g_sc2_lbl[4096];
+    if (__builtin_expect(imp_idx < 4096u, 1)) {
+        void *lbl = __atomic_load_n(&g_sc2_lbl[imp_idx], __ATOMIC_RELAXED);
+        if (__builtin_expect(lbl != NULL, 1)) goto *lbl;
+    }
+
     ensure_crt_globals(cpu);
 
     /* ---- KERNEL32.dll (SC2 Win32 additions + DYNAMIC GetProcAddress) ---- */
     if (strcasecmp(dll, "KERNEL32.dll") == 0 || strcasecmp(dll, "DYNAMIC") == 0) {
-        if (strcmp(name, "SetProcessDEPPolicy") == 0) { stdcall_ret(cpu, 1, 1u); return 1; }
-        if (strcmp(name, "SetCurrentProcessExplicitAppUserModelID") == 0) { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "SetProcessDPIAware") == 0) { stdcall_ret(cpu, 0, 1u); return 1; }
-        if (strcmp(name, "SetDllDirectoryW") == 0)   { stdcall_ret(cpu, 1, 1u); return 1; }
+        if (strcmp(name, "SetProcessDEPPolicy") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_1, __ATOMIC_RELAXED); L_sc2_1:; stdcall_ret(cpu, 1, 1u); return 1; }
+        if (strcmp(name, "SetCurrentProcessExplicitAppUserModelID") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_2, __ATOMIC_RELAXED); L_sc2_2:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "SetProcessDPIAware") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_3, __ATOMIC_RELAXED); L_sc2_3:; stdcall_ret(cpu, 0, 1u); return 1; }
+        if (strcmp(name, "SetDllDirectoryW") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_4, __ATOMIC_RELAXED); L_sc2_4:; stdcall_ret(cpu, 1, 1u); return 1; }
         if (strcmp(name, "GetUserDefaultUILanguage") == 0 || strcmp(name, "GetSystemDefaultUILanguage") == 0 ||
-            strcmp(name, "GetThreadLocale") == 0) { stdcall_ret(cpu, 0, 0x0409u); return 1; }
-        if (strcmp(name, "FormatMessageW") == 0) { stdcall_ret(cpu, 7, 0u); return 1; }
-        if (strcmp(name, "LocalFree") == 0 || strcmp(name, "GlobalFree") == 0) { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "LocalAlloc") == 0 || strcmp(name, "GlobalAlloc") == 0) {
+            strcmp(name, "GetThreadLocale") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_5, __ATOMIC_RELAXED); L_sc2_5:; stdcall_ret(cpu, 0, 0x0409u); return 1; }
+        if (strcmp(name, "FormatMessageW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_6, __ATOMIC_RELAXED); L_sc2_6:; stdcall_ret(cpu, 7, 0u); return 1; }
+        if (strcmp(name, "LocalFree") == 0 || strcmp(name, "GlobalFree") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_7, __ATOMIC_RELAXED); L_sc2_7:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "LocalAlloc") == 0 || strcmp(name, "GlobalAlloc") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_8, __ATOMIC_RELAXED); L_sc2_8:;
             stdcall_ret(cpu, 2, recomp_heap_alloc(cpu, arg32(cpu, 1) ? arg32(cpu, 1) : 16u, 1));
             return 1;
         }
-        if (strcmp(name, "GlobalLock") == 0 || strcmp(name, "LocalLock") == 0) { stdcall_ret(cpu, 1, arg32(cpu, 0)); return 1; }
-        if (strcmp(name, "GlobalUnlock") == 0 || strcmp(name, "LocalUnlock") == 0) { stdcall_ret(cpu, 1, 1u); return 1; }
-        if (strcmp(name, "GlobalSize") == 0) { stdcall_ret(cpu, 1, recomp_heap_size(cpu, arg32(cpu, 0))); return 1; }
-        if (strcmp(name, "CreateFileMappingW") == 0 || strcmp(name, "CreateFileMappingA") == 0) {
+        if (strcmp(name, "GlobalLock") == 0 || strcmp(name, "LocalLock") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_9, __ATOMIC_RELAXED); L_sc2_9:; stdcall_ret(cpu, 1, arg32(cpu, 0)); return 1; }
+        if (strcmp(name, "GlobalUnlock") == 0 || strcmp(name, "LocalUnlock") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_10, __ATOMIC_RELAXED); L_sc2_10:; stdcall_ret(cpu, 1, 1u); return 1; }
+        if (strcmp(name, "GlobalSize") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_11, __ATOMIC_RELAXED); L_sc2_11:; stdcall_ret(cpu, 1, recomp_heap_size(cpu, arg32(cpu, 0))); return 1; }
+        if (strcmp(name, "CreateFileMappingW") == 0 || strcmp(name, "CreateFileMappingA") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_12, __ATOMIC_RELAXED); L_sc2_12:;
             /* Return NULL for anonymous/named pagefile IPC mappings (hFile == INVALID_HANDLE_VALUE)
              * so SC2's launcher IPC check (0x00809b90) cleanly bypasses the patch dialog. */
             if (arg32(cpu, 0) == 0xFFFFFFFFu) {
@@ -653,41 +659,41 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 6, buf);
             return 1;
         }
-        if (strcmp(name, "OpenFileMappingW") == 0 || strcmp(name, "OpenFileMappingA") == 0) {
+        if (strcmp(name, "OpenFileMappingW") == 0 || strcmp(name, "OpenFileMappingA") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_13, __ATOMIC_RELAXED); L_sc2_13:;
             stdcall_ret(cpu, 3, 0u);
             return 1;
         }
-        if (strcmp(name, "MapViewOfFile") == 0) {
+        if (strcmp(name, "MapViewOfFile") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_14, __ATOMIC_RELAXED); L_sc2_14:;
             stdcall_ret(cpu, 5, arg32(cpu, 0));
             return 1;
         }
-        if (strcmp(name, "UnmapViewOfFile") == 0) {
+        if (strcmp(name, "UnmapViewOfFile") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_15, __ATOMIC_RELAXED); L_sc2_15:;
             stdcall_ret(cpu, 1, 1u);
             return 1;
         }
-        if (strcmp(name, "GetEnvironmentVariableW") == 0) { stdcall_ret(cpu, 3, 0u); return 1; }
-        if (strcmp(name, "SetEnvironmentVariableW") == 0) { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "ConvertThreadToFiber") == 0) {
+        if (strcmp(name, "GetEnvironmentVariableW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_16, __ATOMIC_RELAXED); L_sc2_16:; stdcall_ret(cpu, 3, 0u); return 1; }
+        if (strcmp(name, "SetEnvironmentVariableW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_17, __ATOMIC_RELAXED); L_sc2_17:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "ConvertThreadToFiber") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_18, __ATOMIC_RELAXED); L_sc2_18:;
             stdcall_ret(cpu, 1, fiber_convert_thread(cpu, arg32(cpu, 0)));
             return 1;
         }
-        if (strcmp(name, "ConvertFiberToThread") == 0) { stdcall_ret(cpu, 0, 1u); return 1; }
-        if (strcmp(name, "CreateFiber") == 0) {
+        if (strcmp(name, "ConvertFiberToThread") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_19, __ATOMIC_RELAXED); L_sc2_19:; stdcall_ret(cpu, 0, 1u); return 1; }
+        if (strcmp(name, "CreateFiber") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_20, __ATOMIC_RELAXED); L_sc2_20:;
             stdcall_ret(cpu, 3, fiber_create(cpu, arg32(cpu, 0), arg32(cpu, 1), arg32(cpu, 2)));
             return 1;
         }
-        if (strcmp(name, "CreateFiberEx") == 0) {
+        if (strcmp(name, "CreateFiberEx") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_21, __ATOMIC_RELAXED); L_sc2_21:;
             stdcall_ret(cpu, 5, fiber_create(cpu, arg32(cpu, 1), arg32(cpu, 3), arg32(cpu, 4)));
             return 1;
         }
-        if (strcmp(name, "DeleteFiber") == 0) { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "SwitchToFiber") == 0) {
+        if (strcmp(name, "DeleteFiber") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_22, __ATOMIC_RELAXED); L_sc2_22:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "SwitchToFiber") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_23, __ATOMIC_RELAXED); L_sc2_23:;
             uint32_t target = arg32(cpu, 0);
             stdcall_ret(cpu, 1, 0u);
             fiber_switch(cpu, target);
             return 1;
         }
-        if (strcmp(name, "GetSystemTime") == 0 || strcmp(name, "GetLocalTime") == 0) {
+        if (strcmp(name, "GetSystemTime") == 0 || strcmp(name, "GetLocalTime") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_24, __ATOMIC_RELAXED); L_sc2_24:;
             uint32_t p = arg32(cpu, 0);
             if (p && p + 16u <= cpu->mem_size) {
                 time_t now = time(NULL);
@@ -704,7 +710,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, 0);
             return 1;
         }
-        if (strcmp(name, "GetProcessTimes") == 0) {
+        if (strcmp(name, "GetProcessTimes") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_25, __ATOMIC_RELAXED); L_sc2_25:;
             for (int k = 1; k <= 4; ++k) {
                 uint32_t p = arg32(cpu, k);
                 if (p && p + 8u <= cpu->mem_size) mem_w64(cpu, p, 0ull);
@@ -712,13 +718,13 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 5, 1u);
             return 1;
         }
-        if (strcmp(name, "GetTimeZoneInformation") == 0) {
+        if (strcmp(name, "GetTimeZoneInformation") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_26, __ATOMIC_RELAXED); L_sc2_26:;
             uint32_t p = arg32(cpu, 0);
             if (p && p + 172u <= cpu->mem_size) memset(cpu->mem + p, 0, 172u);
             stdcall_ret(cpu, 1, 0u);
             return 1;
         }
-        if (strcmp(name, "GetSystemTimeAsFileTime") == 0) {
+        if (strcmp(name, "GetSystemTimeAsFileTime") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_27, __ATOMIC_RELAXED); L_sc2_27:;
             uint32_t pft = arg32(cpu, 0);
             struct timeval tv;
             gettimeofday(&tv, NULL);
@@ -730,47 +736,47 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, 0);
             return 1;
         }
-        if (strcmp(name, "InterlockedCompareExchange") == 0) {
+        if (strcmp(name, "InterlockedCompareExchange") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_28, __ATOMIC_RELAXED); L_sc2_28:;
             uint32_t dst = arg32(cpu, 0), exch = arg32(cpu, 1), comp = arg32(cpu, 2);
             uint32_t old = (dst && dst + 4u <= cpu->mem_size) ? mem_r32(cpu, dst) : 0u;
             if (old == comp && dst && dst + 4u <= cpu->mem_size) mem_w32(cpu, dst, exch);
             stdcall_ret(cpu, 3, old);
             return 1;
         }
-        if (strcmp(name, "InterlockedExchange") == 0) {
+        if (strcmp(name, "InterlockedExchange") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_29, __ATOMIC_RELAXED); L_sc2_29:;
             uint32_t dst = arg32(cpu, 0), val = arg32(cpu, 1);
             uint32_t old = (dst && dst + 4u <= cpu->mem_size) ? mem_r32(cpu, dst) : 0u;
             if (dst && dst + 4u <= cpu->mem_size) mem_w32(cpu, dst, val);
             stdcall_ret(cpu, 2, old);
             return 1;
         }
-        if (strcmp(name, "InterlockedIncrement") == 0) {
+        if (strcmp(name, "InterlockedIncrement") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_30, __ATOMIC_RELAXED); L_sc2_30:;
             uint32_t dst = arg32(cpu, 0);
             uint32_t nv = 0;
             if (dst && dst + 4u <= cpu->mem_size) { nv = mem_r32(cpu, dst) + 1u; mem_w32(cpu, dst, nv); }
             stdcall_ret(cpu, 1, nv);
             return 1;
         }
-        if (strcmp(name, "InterlockedDecrement") == 0) {
+        if (strcmp(name, "InterlockedDecrement") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_31, __ATOMIC_RELAXED); L_sc2_31:;
             uint32_t dst = arg32(cpu, 0);
             uint32_t nv = 0;
             if (dst && dst + 4u <= cpu->mem_size) { nv = mem_r32(cpu, dst) - 1u; mem_w32(cpu, dst, nv); }
             stdcall_ret(cpu, 1, nv);
             return 1;
         }
-        if (strcmp(name, "InterlockedExchangeAdd") == 0) {
+        if (strcmp(name, "InterlockedExchangeAdd") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_32, __ATOMIC_RELAXED); L_sc2_32:;
             uint32_t dst = arg32(cpu, 0), val = arg32(cpu, 1);
             uint32_t old = 0;
             if (dst && dst + 4u <= cpu->mem_size) { old = mem_r32(cpu, dst); mem_w32(cpu, dst, old + val); }
             stdcall_ret(cpu, 2, old);
             return 1;
         }
-        if (strcmp(name, "IsDebuggerPresent") == 0) { stdcall_ret(cpu, 0, 0); return 1; }
-        if (strcmp(name, "EncodePointer") == 0 || strcmp(name, "DecodePointer") == 0) {
+        if (strcmp(name, "IsDebuggerPresent") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_33, __ATOMIC_RELAXED); L_sc2_33:; stdcall_ret(cpu, 0, 0); return 1; }
+        if (strcmp(name, "EncodePointer") == 0 || strcmp(name, "DecodePointer") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_34, __ATOMIC_RELAXED); L_sc2_34:;
             stdcall_ret(cpu, 1, arg32(cpu, 0));
             return 1;
         }
-        if (strcmp(name, "GetCommandLineW") == 0) {
+        if (strcmp(name, "GetCommandLineW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_35, __ATOMIC_RELAXED); L_sc2_35:;
             static uint32_t s_cmdw_va = 0;
             if (!s_cmdw_va) {
                 const char *extra = getenv("SC2_ARGS");
@@ -783,7 +789,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 0, s_cmdw_va);
             return 1;
         }
-        if (strcmp(name, "GetStartupInfoW") == 0) {
+        if (strcmp(name, "GetStartupInfoW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_36, __ATOMIC_RELAXED); L_sc2_36:;
             uint32_t p = arg32(cpu, 0);
             if (p && p + 68u <= cpu->mem_size) {
                 memset(cpu->mem + p, 0, 68u);
@@ -792,7 +798,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, 0);
             return 1;
         }
-        if (strcmp(name, "GetModuleHandleW") == 0) {
+        if (strcmp(name, "GetModuleHandleW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_37, __ATOMIC_RELAXED); L_sc2_37:;
             uint32_t p = arg32(cpu, 0);
             if (!p) { stdcall_ret(cpu, 1, 0x00800000u); return 1; }
             char mod[256];
@@ -804,18 +810,18 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, b);
             return 1;
         }
-        if (strcmp(name, "GetModuleFileNameW") == 0) {
+        if (strcmp(name, "GetModuleFileNameW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_38, __ATOMIC_RELAXED); L_sc2_38:;
             uint32_t buf = arg32(cpu, 1), nsz = arg32(cpu, 2);
             const char *path = "C:\\StarCraft II\\Versions\\Base15405\\SC2.exe";
             write_wstr(cpu, buf, nsz, path);
             stdcall_ret(cpu, 3, (uint32_t)strlen(path));
             return 1;
         }
-        if (strcmp(name, "GetVersionExW") == 0) {
+        if (strcmp(name, "GetVersionExW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_39, __ATOMIC_RELAXED); L_sc2_39:;
             kernel_version_ex_w(cpu);
             return 1;
         }
-        if (strcmp(name, "GlobalMemoryStatusEx") == 0) {
+        if (strcmp(name, "GlobalMemoryStatusEx") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_40, __ATOMIC_RELAXED); L_sc2_40:;
             uint32_t p = arg32(cpu, 0);
             if (p && p + 64u <= cpu->mem_size) {
                 mem_w32(cpu, p + 4u, 25u);                      /* dwMemoryLoad */
@@ -830,74 +836,74 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, 1u);
             return 1;
         }
-        if (strcmp(name, "GetSystemInfo") == 0 || strcmp(name, "GetNativeSystemInfo") == 0) {
+        if (strcmp(name, "GetSystemInfo") == 0 || strcmp(name, "GetNativeSystemInfo") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_41, __ATOMIC_RELAXED); L_sc2_41:;
             uint32_t p = arg32(cpu, 0);
             recomp_write_system_info(cpu, p, SC2_PROCESSOR_MASK);
             stdcall_ret(cpu, 1, 0);
             return 1;
         }
-        if (strcmp(name, "GetProcessAffinityMask") == 0) {
+        if (strcmp(name, "GetProcessAffinityMask") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_42, __ATOMIC_RELAXED); L_sc2_42:;
             uint32_t p1 = arg32(cpu, 1), p2 = arg32(cpu, 2);
             if (p1 && (uint64_t)p1 + 4u <= cpu->mem_size) mem_w32(cpu, p1, SC2_PROCESSOR_MASK);
             if (p2 && (uint64_t)p2 + 4u <= cpu->mem_size) mem_w32(cpu, p2, SC2_PROCESSOR_MASK);
             stdcall_ret(cpu, 3, 1u);
             return 1;
         }
-        if (strcmp(name, "SetThreadAffinityMask") == 0) { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "SwitchToThread") == 0)        { stdcall_ret(cpu, 0, 1u); return 1; }
-        if (strcmp(name, "OutputDebugStringW") == 0) {
+        if (strcmp(name, "SetThreadAffinityMask") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_43, __ATOMIC_RELAXED); L_sc2_43:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "SwitchToThread") == 0)        { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_44, __ATOMIC_RELAXED); L_sc2_44:; stdcall_ret(cpu, 0, 1u); return 1; }
+        if (strcmp(name, "OutputDebugStringW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_45, __ATOMIC_RELAXED); L_sc2_45:;
             char msg[512];
             read_wstr_ascii(cpu, arg32(cpu, 0), msg, sizeof(msg));
             fprintf(stderr, "[sc2-dbg] %s", msg);
             stdcall_ret(cpu, 1, 0);
             return 1;
         }
-        if (strcmp(name, "CreateMutexW") == 0 || strcmp(name, "OpenMutexW") == 0) {
+        if (strcmp(name, "CreateMutexW") == 0 || strcmp(name, "OpenMutexW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_46, __ATOMIC_RELAXED); L_sc2_46:;
             stdcall_ret(cpu, 3, 0x42000001u);
             return 1;
         }
         if (strcmp(name, "OpenEventW") == 0 || strcmp(name, "OpenEventA") == 0 ||
-            strcmp(name, "OpenSemaphoreW") == 0) {
+            strcmp(name, "OpenSemaphoreW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_47, __ATOMIC_RELAXED); L_sc2_47:;
             stdcall_ret(cpu, 3, 0u);
             return 1;
         }
-        if (strcmp(name, "SleepEx") == 0) {
+        if (strcmp(name, "SleepEx") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_48, __ATOMIC_RELAXED); L_sc2_48:;
             uint32_t ms = arg32(cpu, 0);
             if (ms > 0u) usleep((ms > 100u ? 100u : ms) * 1000u);
             else sched_yield();
             stdcall_ret(cpu, 2, 0u);
             return 1;
         }
-        if (strcmp(name, "GetCurrentDirectoryW") == 0) {
+        if (strcmp(name, "GetCurrentDirectoryW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_49, __ATOMIC_RELAXED); L_sc2_49:;
             uint32_t nsz = arg32(cpu, 0), buf = arg32(cpu, 1);
             const char *dir = "C:\\StarCraft II";
             write_wstr(cpu, buf, nsz, dir);
             stdcall_ret(cpu, 2, (uint32_t)strlen(dir));
             return 1;
         }
-        if (strcmp(name, "SetCurrentDirectoryW") == 0) { stdcall_ret(cpu, 1, 1u); return 1; }
-        if (strcmp(name, "GetSystemDirectoryW") == 0) {
+        if (strcmp(name, "SetCurrentDirectoryW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_50, __ATOMIC_RELAXED); L_sc2_50:; stdcall_ret(cpu, 1, 1u); return 1; }
+        if (strcmp(name, "GetSystemDirectoryW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_51, __ATOMIC_RELAXED); L_sc2_51:;
             uint32_t buf = arg32(cpu, 0), nsz = arg32(cpu, 1);
             const char *dir = "C:\\Windows\\System32";
             write_wstr(cpu, buf, nsz, dir);
             stdcall_ret(cpu, 2, (uint32_t)strlen(dir));
             return 1;
         }
-        if (strcmp(name, "GetTempPathW") == 0) {
+        if (strcmp(name, "GetTempPathW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_52, __ATOMIC_RELAXED); L_sc2_52:;
             uint32_t nsz = arg32(cpu, 0), buf = arg32(cpu, 1);
             const char *dir = "C:\\Temp\\";
             write_wstr(cpu, buf, nsz, dir);
             stdcall_ret(cpu, 2, (uint32_t)strlen(dir));
             return 1;
         }
-        if (strcmp(name, "GetShortPathNameW") == 0 || strcmp(name, "GetLongPathNameW") == 0) {
+        if (strcmp(name, "GetShortPathNameW") == 0 || strcmp(name, "GetLongPathNameW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_53, __ATOMIC_RELAXED); L_sc2_53:;
             char tmp[512];
             read_wstr_ascii(cpu, arg32(cpu, 0), tmp, sizeof(tmp));
             write_wstr(cpu, arg32(cpu, 1), arg32(cpu, 2), tmp);
             stdcall_ret(cpu, 3, (uint32_t)strlen(tmp));
             return 1;
         }
-        if (strcmp(name, "GetDiskFreeSpaceW") == 0) {
+        if (strcmp(name, "GetDiskFreeSpaceW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_54, __ATOMIC_RELAXED); L_sc2_54:;
             uint32_t p1 = arg32(cpu, 1), p2 = arg32(cpu, 2), p3 = arg32(cpu, 3), p4 = arg32(cpu, 4);
             if (p1 && p1 + 4u <= cpu->mem_size) mem_w32(cpu, p1, 8u);        /* sectors/cluster */
             if (p2 && p2 + 4u <= cpu->mem_size) mem_w32(cpu, p2, 512u);      /* bytes/sector */
@@ -906,7 +912,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 5, 1u);
             return 1;
         }
-        if (strcmp(name, "GetDiskFreeSpaceExW") == 0) {
+        if (strcmp(name, "GetDiskFreeSpaceExW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_55, __ATOMIC_RELAXED); L_sc2_55:;
             uint32_t p1 = arg32(cpu, 1), p2 = arg32(cpu, 2), p3 = arg32(cpu, 3);
             uint64_t avail = 100ull * 1024 * 1024 * 1024;
             if (p1 && p1 + 8u <= cpu->mem_size) mem_w64(cpu, p1, avail);
@@ -915,18 +921,18 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 4, 1u);
             return 1;
         }
-        if (strcmp(name, "GetUserDefaultLCID") == 0 || strcmp(name, "GetSystemDefaultLCID") == 0) {
+        if (strcmp(name, "GetUserDefaultLCID") == 0 || strcmp(name, "GetSystemDefaultLCID") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_56, __ATOMIC_RELAXED); L_sc2_56:;
             stdcall_ret(cpu, 0, 0x0409u); /* en-US */
             return 1;
         }
-        if (strcmp(name, "GetLocaleInfoW") == 0) {
+        if (strcmp(name, "GetLocaleInfoW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_57, __ATOMIC_RELAXED); L_sc2_57:;
             uint32_t buf = arg32(cpu, 2), nsz = arg32(cpu, 3);
             const char *val = "en-US";
             if (buf && nsz) write_wstr(cpu, buf, nsz, val);
             stdcall_ret(cpu, 4, (uint32_t)strlen(val) + 1u);
             return 1;
         }
-        if (strcmp(name, "LoadLibraryW") == 0 || strcmp(name, "LoadLibraryExW") == 0) {
+        if (strcmp(name, "LoadLibraryW") == 0 || strcmp(name, "LoadLibraryExW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_58, __ATOMIC_RELAXED); L_sc2_58:;
             int nargs = (strcmp(name, "LoadLibraryExW") == 0) ? 3 : 1;
             char mod[256];
             read_wstr_ascii(cpu, arg32(cpu, 0), mod, sizeof(mod));
@@ -940,7 +946,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, nargs, hmod);
             return 1;
         }
-        if (strcmp(name, "CreateProcessW") == 0) {
+        if (strcmp(name, "CreateProcessW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_59, __ATOMIC_RELAXED); L_sc2_59:;
             uint32_t lpi = arg32(cpu, 9);
             if (lpi && lpi + 16u <= cpu->mem_size) {
                 mem_w32(cpu, lpi + 0u, 0xF00D0001u);
@@ -952,7 +958,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 10, 1u);
             return 1;
         }
-        if (strcmp(name, "CreateDirectoryW") == 0) {
+        if (strcmp(name, "CreateDirectoryW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_60, __ATOMIC_RELAXED); L_sc2_60:;
             char wpath[512], host[1024];
             read_wstr_ascii(cpu, arg32(cpu, 0), wpath, sizeof(wpath));
             recomp_resolve_game_path(wpath, host, sizeof(host), 1);
@@ -963,7 +969,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 2, 1u);
             return 1;
         }
-        if (strcmp(name, "GetFileTime") == 0) {
+        if (strcmp(name, "GetFileTime") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_61, __ATOMIC_RELAXED); L_sc2_61:;
             for (int k = 1; k <= 3; ++k) {
                 uint32_t p = arg32(cpu, k);
                 if (p && p + 8u <= cpu->mem_size) memset(cpu->mem + p, 0, 8u);
@@ -971,7 +977,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 4, 1u);
             return 1;
         }
-        if (strcmp(name, "DeleteFileW") == 0) {
+        if (strcmp(name, "DeleteFileW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_62, __ATOMIC_RELAXED); L_sc2_62:;
             char wpath[512], host[1024];
             read_wstr_ascii(cpu, arg32(cpu, 0), wpath, sizeof(wpath));
             recomp_resolve_game_path(wpath, host, sizeof(host), 1);
@@ -979,30 +985,30 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, (uint32_t)rc);
             return 1;
         }
-        if (strcmp(name, "RemoveDirectoryW") == 0) { stdcall_ret(cpu, 1, 1u); return 1; }
-        if (strcmp(name, "SetFileAttributesW") == 0) { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "MoveFileW") == 0)        { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "MoveFileExW") == 0)      { stdcall_ret(cpu, 3, 1u); return 1; }
-        if (strcmp(name, "CopyFileW") == 0)        { stdcall_ret(cpu, 3, 1u); return 1; }
-        if (strcmp(name, "GetDriveTypeW") == 0)    { stdcall_ret(cpu, 1, 3u); return 1; } /* DRIVE_FIXED */
-        if (strcmp(name, "GetComputerNameW") == 0) {
+        if (strcmp(name, "RemoveDirectoryW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_63, __ATOMIC_RELAXED); L_sc2_63:; stdcall_ret(cpu, 1, 1u); return 1; }
+        if (strcmp(name, "SetFileAttributesW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_64, __ATOMIC_RELAXED); L_sc2_64:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "MoveFileW") == 0)        { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_65, __ATOMIC_RELAXED); L_sc2_65:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "MoveFileExW") == 0)      { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_66, __ATOMIC_RELAXED); L_sc2_66:; stdcall_ret(cpu, 3, 1u); return 1; }
+        if (strcmp(name, "CopyFileW") == 0)        { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_67, __ATOMIC_RELAXED); L_sc2_67:; stdcall_ret(cpu, 3, 1u); return 1; }
+        if (strcmp(name, "GetDriveTypeW") == 0)    { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_68, __ATOMIC_RELAXED); L_sc2_68:; stdcall_ret(cpu, 1, 3u); return 1; } /* DRIVE_FIXED */
+        if (strcmp(name, "GetComputerNameW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_69, __ATOMIC_RELAXED); L_sc2_69:;
             uint32_t buf = arg32(cpu, 0), plen = arg32(cpu, 1);
             write_wstr(cpu, buf, 32u, "PS4-SC2");
             if (plen && plen + 4u <= cpu->mem_size) mem_w32(cpu, plen, 7u);
             stdcall_ret(cpu, 2, 1u);
             return 1;
         }
-        if (strcmp(name, "GetLogicalDrives") == 0) { stdcall_ret(cpu, 0, 4u); return 1; } /* C: */
-        if (strcmp(name, "CreateToolhelp32Snapshot") == 0) { stdcall_ret(cpu, 2, 0xFFFFFFFFu); return 1; }
-        if (strcmp(name, "GetProcessWorkingSetSize") == 0) {
+        if (strcmp(name, "GetLogicalDrives") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_70, __ATOMIC_RELAXED); L_sc2_70:; stdcall_ret(cpu, 0, 4u); return 1; } /* C: */
+        if (strcmp(name, "CreateToolhelp32Snapshot") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_71, __ATOMIC_RELAXED); L_sc2_71:; stdcall_ret(cpu, 2, 0xFFFFFFFFu); return 1; }
+        if (strcmp(name, "GetProcessWorkingSetSize") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_72, __ATOMIC_RELAXED); L_sc2_72:;
             uint32_t pmin = arg32(cpu, 1), pmax = arg32(cpu, 2);
             if (pmin && pmin + 4u <= cpu->mem_size) mem_w32(cpu, pmin, 64u * 1024u * 1024u);
             if (pmax && pmax + 4u <= cpu->mem_size) mem_w32(cpu, pmax, 512u * 1024u * 1024u);
             stdcall_ret(cpu, 3, 1u);
             return 1;
         }
-        if (strcmp(name, "SetProcessWorkingSetSize") == 0) { stdcall_ret(cpu, 3, 1u); return 1; }
-        if (strcmp(name, "NtQuerySystemInformation") == 0) {
+        if (strcmp(name, "SetProcessWorkingSetSize") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_73, __ATOMIC_RELAXED); L_sc2_73:; stdcall_ret(cpu, 3, 1u); return 1; }
+        if (strcmp(name, "NtQuerySystemInformation") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_74, __ATOMIC_RELAXED); L_sc2_74:;
             uint32_t buf = arg32(cpu, 1), len = arg32(cpu, 2), pret = arg32(cpu, 3);
             if (buf && len && buf + len <= cpu->mem_size) memset(cpu->mem + buf, 0, len);
             if (pret && pret + 4u <= cpu->mem_size) mem_w32(cpu, pret, len);
@@ -1011,25 +1017,25 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
         }
         if (strcmp(name, "Thread32First") == 0 || strcmp(name, "Thread32Next") == 0 ||
             strcmp(name, "Module32FirstW") == 0 || strcmp(name, "Module32NextW") == 0 ||
-            strcmp(name, "Process32FirstW") == 0 || strcmp(name, "Process32NextW") == 0) {
+            strcmp(name, "Process32FirstW") == 0 || strcmp(name, "Process32NextW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_75, __ATOMIC_RELAXED); L_sc2_75:;
             stdcall_ret(cpu, 2, 0u);
             return 1;
         }
-        if (strcmp(name, "GetCurrentThread") == 0)  { stdcall_ret(cpu, 0, 0xFFFFFFFEu); return 1; }
-        if (strcmp(name, "GetCurrentProcess") == 0) { stdcall_ret(cpu, 0, 0xFFFFFFFFu); return 1; }
-        if (strcmp(name, "DuplicateHandle") == 0) {
+        if (strcmp(name, "GetCurrentThread") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_76, __ATOMIC_RELAXED); L_sc2_76:; stdcall_ret(cpu, 0, 0xFFFFFFFEu); return 1; }
+        if (strcmp(name, "GetCurrentProcess") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_77, __ATOMIC_RELAXED); L_sc2_77:; stdcall_ret(cpu, 0, 0xFFFFFFFFu); return 1; }
+        if (strcmp(name, "DuplicateHandle") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_78, __ATOMIC_RELAXED); L_sc2_78:;
             uint32_t ptgt = arg32(cpu, 3);
             if (ptgt && ptgt + 4u <= cpu->mem_size) mem_w32(cpu, ptgt, arg32(cpu, 1));
             stdcall_ret(cpu, 7, 1u);
             return 1;
         }
-        if (strcmp(name, "SetThreadPriority") == 0) { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "GetThreadPriority") == 0) { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "SetPriorityClass") == 0)  { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "GetPriorityClass") == 0)  { stdcall_ret(cpu, 1, 0x20u); return 1; }
-        if (strcmp(name, "SetErrorMode") == 0)      { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "SetProcessAffinityMask") == 0) { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "GetFullPathNameW") == 0) {
+        if (strcmp(name, "SetThreadPriority") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_79, __ATOMIC_RELAXED); L_sc2_79:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "GetThreadPriority") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_80, __ATOMIC_RELAXED); L_sc2_80:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "SetPriorityClass") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_81, __ATOMIC_RELAXED); L_sc2_81:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "GetPriorityClass") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_82, __ATOMIC_RELAXED); L_sc2_82:; stdcall_ret(cpu, 1, 0x20u); return 1; }
+        if (strcmp(name, "SetErrorMode") == 0)      { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_83, __ATOMIC_RELAXED); L_sc2_83:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "SetProcessAffinityMask") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_84, __ATOMIC_RELAXED); L_sc2_84:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "GetFullPathNameW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_85, __ATOMIC_RELAXED); L_sc2_85:;
             char tmp[512];
             read_wstr_ascii(cpu, arg32(cpu, 0), tmp, sizeof(tmp));
             uint32_t nsz = arg32(cpu, 1), buf = arg32(cpu, 2), ppart = arg32(cpu, 3);
@@ -1042,36 +1048,36 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 4, (uint32_t)strlen(tmp));
             return 1;
         }
-        if (strcmp(name, "GetFileAttributesW") == 0) {
+        if (strcmp(name, "GetFileAttributesW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_86, __ATOMIC_RELAXED); L_sc2_86:;
             char tmp[512];
             read_wstr_ascii(cpu, arg32(cpu, 0), tmp, sizeof(tmp));
             fprintf(stderr, "[fs] GetFileAttributesW(\"%s\") -> INVALID\n", tmp);
             stdcall_ret(cpu, 1, 0xFFFFFFFFu);
             return 1;
         }
-        if (strcmp(name, "GetFileAttributesExW") == 0) {
+        if (strcmp(name, "GetFileAttributesExW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_87, __ATOMIC_RELAXED); L_sc2_87:;
             char tmp[512];
             read_wstr_ascii(cpu, arg32(cpu, 0), tmp, sizeof(tmp));
             fprintf(stderr, "[fs] GetFileAttributesExW(\"%s\") -> 0\n", tmp);
             stdcall_ret(cpu, 3, 0u);
             return 1;
         }
-        if (strcmp(name, "CreateFileW") == 0) {
+        if (strcmp(name, "CreateFileW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_88, __ATOMIC_RELAXED); L_sc2_88:;
             char tmp[512];
             read_wstr_ascii(cpu, arg32(cpu, 0), tmp, sizeof(tmp));
             fprintf(stderr, "[fs] CreateFileW(\"%s\") -> INVALID\n", tmp);
             stdcall_ret(cpu, 7, 0xFFFFFFFFu);
             return 1;
         }
-        if (strcmp(name, "FindFirstFileW") == 0) {
+        if (strcmp(name, "FindFirstFileW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_89, __ATOMIC_RELAXED); L_sc2_89:;
             stdcall_ret(cpu, 2, sc2_find_first_w(cpu, arg32(cpu, 0), arg32(cpu, 1)));
             return 1;
         }
-        if (strcmp(name, "FindNextFileW") == 0) {
+        if (strcmp(name, "FindNextFileW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_90, __ATOMIC_RELAXED); L_sc2_90:;
             stdcall_ret(cpu, 2, sc2_find_next_w(cpu, arg32(cpu, 0), arg32(cpu, 1)));
             return 1;
         }
-        if (strcmp(name, "FindClose") == 0) {
+        if (strcmp(name, "FindClose") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_91, __ATOMIC_RELAXED); L_sc2_91:;
             stdcall_ret(cpu, 1, sc2_find_close(arg32(cpu, 0)));
             return 1;
         }
@@ -1079,7 +1085,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
 
     /* ---- WSOCK32.dll / WS2_32.dll ---- */
     if (strcasecmp(dll, "WSOCK32.dll") == 0 || strcasecmp(dll, "WS2_32.dll") == 0) {
-        if (strcmp(name, "ord#115") == 0 || strcmp(name, "WSAStartup") == 0) {
+        if (strcmp(name, "ord#115") == 0 || strcmp(name, "WSAStartup") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_92, __ATOMIC_RELAXED); L_sc2_92:;
             uint32_t p = arg32(cpu, 1);
             if (p && p + 400u <= cpu->mem_size) {
                 memset(cpu->mem + p, 0, 400u);
@@ -1089,16 +1095,16 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 2, 0u);
             return 1;
         }
-        if (strcmp(name, "ord#116") == 0 || strcmp(name, "WSACleanup") == 0) { stdcall_ret(cpu, 0, 0u); return 1; }
-        if (strcmp(name, "ord#111") == 0 || strcmp(name, "WSAGetLastError") == 0) { stdcall_ret(cpu, 0, 0u); return 1; }
-        if (strcmp(name, "ord#112") == 0 || strcmp(name, "WSASetLastError") == 0) { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "ord#57") == 0  || strcmp(name, "gethostname") == 0) {
+        if (strcmp(name, "ord#116") == 0 || strcmp(name, "WSACleanup") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_93, __ATOMIC_RELAXED); L_sc2_93:; stdcall_ret(cpu, 0, 0u); return 1; }
+        if (strcmp(name, "ord#111") == 0 || strcmp(name, "WSAGetLastError") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_94, __ATOMIC_RELAXED); L_sc2_94:; stdcall_ret(cpu, 0, 0u); return 1; }
+        if (strcmp(name, "ord#112") == 0 || strcmp(name, "WSASetLastError") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_95, __ATOMIC_RELAXED); L_sc2_95:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "ord#57") == 0  || strcmp(name, "gethostname") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_96, __ATOMIC_RELAXED); L_sc2_96:;
             uint32_t buf = arg32(cpu, 0), len = arg32(cpu, 1);
             if (buf && len > 4u && buf + len <= cpu->mem_size) strcpy((char *)(cpu->mem + buf), "ps4");
             stdcall_ret(cpu, 2, 0u);
             return 1;
         }
-        if (strcmp(name, "ord#10") == 0 || strcmp(name, "inet_addr") == 0) {
+        if (strcmp(name, "ord#10") == 0 || strcmp(name, "inet_addr") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_97, __ATOMIC_RELAXED); L_sc2_97:;
             const char *s = guest_cstr(cpu, arg32(cpu, 0));
             unsigned a=0, b=0, c=0, d=0;
             uint32_t res = 0xFFFFFFFFu;
@@ -1107,44 +1113,44 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, res);
             return 1;
         }
-        if (strcmp(name, "ord#8") == 0 || strcmp(name, "ord#14") == 0) { /* htonl / ntohl */
+        if (strcmp(name, "ord#8") == 0 || strcmp(name, "ord#14") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_98, __ATOMIC_RELAXED); L_sc2_98:; /* htonl / ntohl */
             uint32_t v = arg32(cpu, 0);
             stdcall_ret(cpu, 1, __builtin_bswap32(v));
             return 1;
         }
-        if (strcmp(name, "ord#9") == 0 || strcmp(name, "ord#15") == 0) { /* htons / ntohs */
+        if (strcmp(name, "ord#9") == 0 || strcmp(name, "ord#15") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_99, __ATOMIC_RELAXED); L_sc2_99:; /* htons / ntohs */
             uint16_t v = (uint16_t)arg32(cpu, 0);
             stdcall_ret(cpu, 1, (uint32_t)((v >> 8) | (v << 8)));
             return 1;
         }
-        if (strcmp(name, "ord#23") == 0) { stdcall_ret(cpu, 3, 0xFFFFFFFFu); return 1; } /* socket */
-        if (strcmp(name, "ord#3") == 0)  { stdcall_ret(cpu, 1, 0u); return 1; } /* closesocket */
-        if (strcmp(name, "ord#52") == 0) { stdcall_ret(cpu, 1, 0u); return 1; } /* gethostbyname */
-        if (strcmp(name, "ord#18") == 0) { stdcall_ret(cpu, 5, 0u); return 1; } /* select */
+        if (strcmp(name, "ord#23") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_100, __ATOMIC_RELAXED); L_sc2_100:; stdcall_ret(cpu, 3, 0xFFFFFFFFu); return 1; } /* socket */
+        if (strcmp(name, "ord#3") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_101, __ATOMIC_RELAXED); L_sc2_101:; stdcall_ret(cpu, 1, 0u); return 1; } /* closesocket */
+        if (strcmp(name, "ord#52") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_102, __ATOMIC_RELAXED); L_sc2_102:; stdcall_ret(cpu, 1, 0u); return 1; } /* gethostbyname */
+        if (strcmp(name, "ord#18") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_103, __ATOMIC_RELAXED); L_sc2_103:; stdcall_ret(cpu, 5, 0u); return 1; } /* select */
     }
 
     /* ---- icuuc44.dll / icuin44.dll ---- */
     if (strcasecmp(dll, "icuuc44.dll") == 0 || strcasecmp(dll, "icuin44.dll") == 0) {
-        if (strcmp(name, "u_setMemoryFunctions_44") == 0) {
+        if (strcmp(name, "u_setMemoryFunctions_44") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_104, __ATOMIC_RELAXED); L_sc2_104:;
             uint32_t perr = arg32(cpu, 4);
             if (perr && perr + 4u <= cpu->mem_size) mem_w32(cpu, perr, 0u);
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "u_init_44") == 0) {
+        if (strcmp(name, "u_init_44") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_105, __ATOMIC_RELAXED); L_sc2_105:;
             uint32_t perr = arg32(cpu, 0);
             if (perr && perr + 4u <= cpu->mem_size) mem_w32(cpu, perr, 0u);
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "u_setDataDirectory_44") == 0) { cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "u_cleanup_44") == 0) { cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "??2UMemory@icu_44@@SAPAXI@Z") == 0) {
+        if (strcmp(name, "u_setDataDirectory_44") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_106, __ATOMIC_RELAXED); L_sc2_106:; cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "u_cleanup_44") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_107, __ATOMIC_RELAXED); L_sc2_107:; cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "??2UMemory@icu_44@@SAPAXI@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_108, __ATOMIC_RELAXED); L_sc2_108:;
             uint32_t sz = arg32(cpu, 0);
             cdecl_ret(cpu, recomp_heap_alloc(cpu, sz ? sz : 16u, 1));
             return 1;
         }
-        if (strcmp(name, "??3UMemory@icu_44@@SAXPAX@Z") == 0) {
+        if (strcmp(name, "??3UMemory@icu_44@@SAXPAX@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_109, __ATOMIC_RELAXED); L_sc2_109:;
             uint32_t p = arg32(cpu, 0);
             if (p) recomp_heap_free(cpu, p);
             cdecl_ret(cpu, 0);
@@ -1152,7 +1158,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
         }
         /* Locale (thiscall) */
         if (strcmp(name, "??0Locale@icu_44@@QAE@XZ") == 0 ||
-            strcmp(name, "??0Locale@icu_44@@QAE@PBD000@Z") == 0) {
+            strcmp(name, "??0Locale@icu_44@@QAE@PBD000@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_110, __ATOMIC_RELAXED); L_sc2_110:;
             int nargs = (strstr(name, "@XZ") != NULL) ? 0 : 4;
             uint32_t o = cpu->ecx;
             const char *lang = (nargs == 4 && arg32(cpu, 0)) ? guest_cstr(cpu, arg32(cpu, 0)) : "en";
@@ -1172,8 +1178,8 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, nargs, o);
             return 1;
         }
-        if (strcmp(name, "??1Locale@icu_44@@UAE@XZ") == 0) { stdcall_ret(cpu, 0, 0u); return 1; }
-        if (strcmp(name, "??4Locale@icu_44@@QAEAAV01@ABV01@@Z") == 0) {
+        if (strcmp(name, "??1Locale@icu_44@@UAE@XZ") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_111, __ATOMIC_RELAXED); L_sc2_111:; stdcall_ret(cpu, 0, 0u); return 1; }
+        if (strcmp(name, "??4Locale@icu_44@@QAEAAV01@ABV01@@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_112, __ATOMIC_RELAXED); L_sc2_112:;
             uint32_t dst = cpu->ecx, src = arg32(cpu, 0);
             if (dst && src && dst + 240u <= cpu->mem_size && src + 240u <= cpu->mem_size) {
                 memcpy(cpu->mem + dst, cpu->mem + src, 240u);
@@ -1183,7 +1189,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, dst);
             return 1;
         }
-        if (strcmp(name, "?getDefault@Locale@icu_44@@SAABV12@XZ") == 0) {
+        if (strcmp(name, "?getDefault@Locale@icu_44@@SAABV12@XZ") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_113, __ATOMIC_RELAXED); L_sc2_113:;
             static uint32_t s_def_loc = 0;
             if (!s_def_loc) {
                 s_def_loc = recomp_heap_alloc(cpu, 360u, 1);
@@ -1198,7 +1204,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, s_def_loc);
             return 1;
         }
-        if (strcmp(name, "?setDefault@Locale@icu_44@@SAXABV12@AAW4UErrorCode@@@Z") == 0) {
+        if (strcmp(name, "?setDefault@Locale@icu_44@@SAXABV12@AAW4UErrorCode@@@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_114, __ATOMIC_RELAXED); L_sc2_114:;
             uint32_t perr = arg32(cpu, 1);
             if (perr && perr + 4u <= cpu->mem_size) mem_w32(cpu, perr, 0u);
             cdecl_ret(cpu, 0u);
@@ -1206,7 +1212,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
         }
         /* UnicodeString (thiscall): +4 len, +8 cap, +12 buf(UTF-16), +16 flags */
         if (strcmp(name, "??0UnicodeString@icu_44@@QAE@XZ") == 0 ||
-            strcmp(name, "??0UnicodeString@icu_44@@QAE@PB_W@Z") == 0) {
+            strcmp(name, "??0UnicodeString@icu_44@@QAE@PB_W@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_115, __ATOMIC_RELAXED); L_sc2_115:;
             int has_w = (strstr(name, "PB_W") != NULL);
             uint32_t o = cpu->ecx;
             uint32_t src = has_w ? arg32(cpu, 0) : 0u;
@@ -1225,7 +1231,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, has_w ? 1 : 0, o);
             return 1;
         }
-        if (strcmp(name, "??1UnicodeString@icu_44@@UAE@XZ") == 0) {
+        if (strcmp(name, "??1UnicodeString@icu_44@@UAE@XZ") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_116, __ATOMIC_RELAXED); L_sc2_116:;
             uint32_t o = cpu->ecx;
             if (o && o + 16u <= cpu->mem_size) {
                 uint32_t b = mem_r32(cpu, o + 12u);
@@ -1235,7 +1241,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             return 1;
         }
         if (strcmp(name, "??4UnicodeString@icu_44@@QAEAAV01@ABV01@@Z") == 0 ||
-            strcmp(name, "?setTo@UnicodeString@icu_44@@QAEAAV12@ABV12@@Z") == 0) {
+            strcmp(name, "?setTo@UnicodeString@icu_44@@QAEAAV12@ABV12@@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_117, __ATOMIC_RELAXED); L_sc2_117:;
             uint32_t o = cpu->ecx, s = arg32(cpu, 0);
             if (o != s && o && s && o + 24u <= cpu->mem_size && s + 16u <= cpu->mem_size) {
                 uint32_t n = mem_r32(cpu, s + 4u), sb = mem_r32(cpu, s + 12u);
@@ -1250,14 +1256,14 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, o);
             return 1;
         }
-        if (strcmp(name, "?getTerminatedBuffer@UnicodeString@icu_44@@QAEPB_WXZ") == 0) {
+        if (strcmp(name, "?getTerminatedBuffer@UnicodeString@icu_44@@QAEPB_WXZ") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_118, __ATOMIC_RELAXED); L_sc2_118:;
             uint32_t o = cpu->ecx;
             uint32_t b = (o && o + 16u <= cpu->mem_size) ? mem_r32(cpu, o + 12u) : 0u;
             stdcall_ret(cpu, 0, b);
             return 1;
         }
         if (strcmp(name, "?toLower@UnicodeString@icu_44@@QAEAAV12@ABVLocale@2@@Z") == 0 ||
-            strcmp(name, "?toUpper@UnicodeString@icu_44@@QAEAAV12@ABVLocale@2@@Z") == 0) {
+            strcmp(name, "?toUpper@UnicodeString@icu_44@@QAEAAV12@ABVLocale@2@@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_119, __ATOMIC_RELAXED); L_sc2_119:;
             int up = (name[3] == 'U');
             uint32_t o = cpu->ecx;
             if (o && o + 16u <= cpu->mem_size) {
@@ -1271,7 +1277,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, o);
             return 1;
         }
-        if (strcmp(name, "?getLength@UnicodeString@icu_44@@MBEHXZ") == 0) {
+        if (strcmp(name, "?getLength@UnicodeString@icu_44@@MBEHXZ") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_120, __ATOMIC_RELAXED); L_sc2_120:;
             uint32_t o = cpu->ecx;
             stdcall_ret(cpu, 0, (o && o + 8u <= cpu->mem_size) ? mem_r32(cpu, o + 4u) : 0u);
             return 1;
@@ -1303,48 +1309,48 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
 
     /* ---- ADVAPI32.dll ---- */
     if (strcasecmp(dll, "ADVAPI32.dll") == 0) {
-        if (strcmp(name, "RegOpenKeyExW") == 0) {
+        if (strcmp(name, "RegOpenKeyExW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_121, __ATOMIC_RELAXED); L_sc2_121:;
             char key[256];
             read_wstr_ascii(cpu, arg32(cpu, 1), key, sizeof(key));
             fprintf(stderr, "[reg] RegOpenKeyExW(\"%s\") -> FILE_NOT_FOUND\n", key);
             stdcall_ret(cpu, 5, 2u); /* ERROR_FILE_NOT_FOUND */
             return 1;
         }
-        if (strcmp(name, "RegCreateKeyExW") == 0) {
+        if (strcmp(name, "RegCreateKeyExW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_122, __ATOMIC_RELAXED); L_sc2_122:;
             uint32_t phk = arg32(cpu, 7);
             if (phk && phk + 4u <= cpu->mem_size) mem_w32(cpu, phk, 0x55000001u);
             stdcall_ret(cpu, 9, 0u);
             return 1;
         }
-        if (strcmp(name, "RegQueryValueExW") == 0) { stdcall_ret(cpu, 6, 2u); return 1; }
-        if (strcmp(name, "RegSetValueExW") == 0)   { stdcall_ret(cpu, 6, 0u); return 1; }
-        if (strcmp(name, "RegCloseKey") == 0)      { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "RegDeleteValueW") == 0 || strcmp(name, "RegDeleteKeyW") == 0) { stdcall_ret(cpu, 2, 0u); return 1; }
-        if (strcmp(name, "GetUserNameW") == 0) {
+        if (strcmp(name, "RegQueryValueExW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_123, __ATOMIC_RELAXED); L_sc2_123:; stdcall_ret(cpu, 6, 2u); return 1; }
+        if (strcmp(name, "RegSetValueExW") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_124, __ATOMIC_RELAXED); L_sc2_124:; stdcall_ret(cpu, 6, 0u); return 1; }
+        if (strcmp(name, "RegCloseKey") == 0)      { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_125, __ATOMIC_RELAXED); L_sc2_125:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "RegDeleteValueW") == 0 || strcmp(name, "RegDeleteKeyW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_126, __ATOMIC_RELAXED); L_sc2_126:; stdcall_ret(cpu, 2, 0u); return 1; }
+        if (strcmp(name, "GetUserNameW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_127, __ATOMIC_RELAXED); L_sc2_127:;
             uint32_t buf = arg32(cpu, 0), plen = arg32(cpu, 1);
             write_wstr(cpu, buf, 32u, "Player");
             if (plen && plen + 4u <= cpu->mem_size) mem_w32(cpu, plen, 7u);
             stdcall_ret(cpu, 2, 1u);
             return 1;
         }
-        if (strcmp(name, "InitializeSecurityDescriptor") == 0) { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "SetSecurityDescriptorDacl") == 0)    { stdcall_ret(cpu, 4, 1u); return 1; }
-        if (strcmp(name, "SetNamedSecurityInfoW") == 0)        { stdcall_ret(cpu, 7, 0u); return 1; }
-        if (strcmp(name, "GetNamedSecurityInfoW") == 0)        { stdcall_ret(cpu, 8, 5u); return 1; }
-        if (strcmp(name, "SetEntriesInAclW") == 0)             { stdcall_ret(cpu, 4, 0u); return 1; }
-        if (strcmp(name, "BuildExplicitAccessWithNameW") == 0) { stdcall_ret(cpu, 5, 0u); return 1; }
-        if (strcmp(name, "AllocateAndInitializeSid") == 0) {
+        if (strcmp(name, "InitializeSecurityDescriptor") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_128, __ATOMIC_RELAXED); L_sc2_128:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "SetSecurityDescriptorDacl") == 0)    { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_129, __ATOMIC_RELAXED); L_sc2_129:; stdcall_ret(cpu, 4, 1u); return 1; }
+        if (strcmp(name, "SetNamedSecurityInfoW") == 0)        { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_130, __ATOMIC_RELAXED); L_sc2_130:; stdcall_ret(cpu, 7, 0u); return 1; }
+        if (strcmp(name, "GetNamedSecurityInfoW") == 0)        { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_131, __ATOMIC_RELAXED); L_sc2_131:; stdcall_ret(cpu, 8, 5u); return 1; }
+        if (strcmp(name, "SetEntriesInAclW") == 0)             { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_132, __ATOMIC_RELAXED); L_sc2_132:; stdcall_ret(cpu, 4, 0u); return 1; }
+        if (strcmp(name, "BuildExplicitAccessWithNameW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_133, __ATOMIC_RELAXED); L_sc2_133:; stdcall_ret(cpu, 5, 0u); return 1; }
+        if (strcmp(name, "AllocateAndInitializeSid") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_134, __ATOMIC_RELAXED); L_sc2_134:;
             uint32_t psid = arg32(cpu, 10);
             if (psid && psid + 4u <= cpu->mem_size) mem_w32(cpu, psid, recomp_heap_alloc(cpu, 32u, 1));
             stdcall_ret(cpu, 11, 1u);
             return 1;
         }
-        if (strcmp(name, "FreeSid") == 0) { stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "FreeSid") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_135, __ATOMIC_RELAXED); L_sc2_135:; stdcall_ret(cpu, 1, 0u); return 1; }
     }
 
     /* ---- SHELL32.dll ---- */
     if (strcasecmp(dll, "SHELL32.dll") == 0) {
-        if (strcmp(name, "SHGetFolderPathW") == 0) {
+        if (strcmp(name, "SHGetFolderPathW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_136, __ATOMIC_RELAXED); L_sc2_136:;
             uint32_t buf = arg32(cpu, 4);
             write_wstr(cpu, buf, 260u, "C:\\Users\\Player\\Documents");
             stdcall_ret(cpu, 5, 0u); /* S_OK */
@@ -1354,20 +1360,20 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
 
     /* ---- PSAPI.DLL ---- */
     if (strcasecmp(dll, "PSAPI.DLL") == 0) {
-        if (strcmp(name, "GetProcessMemoryInfo") == 0) {
+        if (strcmp(name, "GetProcessMemoryInfo") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_137, __ATOMIC_RELAXED); L_sc2_137:;
             uint32_t p = arg32(cpu, 1), sz = arg32(cpu, 2);
             if (p && p + sz <= cpu->mem_size) memset(cpu->mem + p, 0, sz);
             stdcall_ret(cpu, 3, 1u);
             return 1;
         }
-        if (strcmp(name, "EnumProcessModules") == 0) {
+        if (strcmp(name, "EnumProcessModules") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_138, __ATOMIC_RELAXED); L_sc2_138:;
             uint32_t p = arg32(cpu, 1), pneed = arg32(cpu, 3);
             if (p && p + 4u <= cpu->mem_size) mem_w32(cpu, p, 0x00800000u);
             if (pneed && pneed + 4u <= cpu->mem_size) mem_w32(cpu, pneed, 4u);
             stdcall_ret(cpu, 4, 1u);
             return 1;
         }
-        if (strcmp(name, "GetModuleInformation") == 0) {
+        if (strcmp(name, "GetModuleInformation") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_139, __ATOMIC_RELAXED); L_sc2_139:;
             uint32_t p = arg32(cpu, 2);
             if (p && p + 12u <= cpu->mem_size) {
                 mem_w32(cpu, p + 0u, 0x00800000u);
@@ -1377,7 +1383,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 4, 1u);
             return 1;
         }
-        if (strcmp(name, "GetModuleBaseNameW") == 0) {
+        if (strcmp(name, "GetModuleBaseNameW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_140, __ATOMIC_RELAXED); L_sc2_140:;
             write_wstr(cpu, arg32(cpu, 2), arg32(cpu, 3), "SC2.exe");
             stdcall_ret(cpu, 4, 7u);
             return 1;
@@ -1386,19 +1392,19 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
 
     /* ---- COMCTL32.dll ---- */
     if (strcasecmp(dll, "COMCTL32.dll") == 0) {
-        if (strcmp(name, "InitCommonControlsEx") == 0) { stdcall_ret(cpu, 1, 1u); return 1; }
+        if (strcmp(name, "InitCommonControlsEx") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_141, __ATOMIC_RELAXED); L_sc2_141:; stdcall_ret(cpu, 1, 1u); return 1; }
     }
 
     /* ---- USER32.dll (SC2 W-APIs + display/input) ---- */
     if (strcasecmp(dll, "USER32.dll") == 0 || strcasecmp(dll, "DYNAMIC") == 0) {
         static uint32_t s_sc2_wndproc = 0;
-        if (strcmp(name, "GetAsyncKeyState") == 0 || strcmp(name, "GetKeyState") == 0) {
+        if (strcmp(name, "GetAsyncKeyState") == 0 || strcmp(name, "GetKeyState") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_142, __ATOMIC_RELAXED); L_sc2_142:;
             extern uint16_t hal_sc2_get_key_state(int vk) __attribute__((weak));
             uint32_t st = hal_sc2_get_key_state ? (uint32_t)hal_sc2_get_key_state((int)arg32(cpu, 0)) : 0u;
             stdcall_ret(cpu, 1, st);
             return 1;
         }
-        if (strcmp(name, "RegisterClassExW") == 0) {
+        if (strcmp(name, "RegisterClassExW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_143, __ATOMIC_RELAXED); L_sc2_143:;
             uint32_t wc = arg32(cpu, 0);
             if (wc && wc + 12u <= cpu->mem_size) {
                 uint32_t wp = mem_r32(cpu, wc + 8u);
@@ -1410,8 +1416,8 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, 0xC001u);
             return 1;
         }
-        if (strcmp(name, "UnregisterClassW") == 0) { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "CreateWindowExW") == 0) {
+        if (strcmp(name, "UnregisterClassW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_144, __ATOMIC_RELAXED); L_sc2_144:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "CreateWindowExW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_145, __ATOMIC_RELAXED); L_sc2_145:;
             char title[256];
             read_wstr_ascii(cpu, arg32(cpu, 2), title, sizeof(title));
             fprintf(stderr, "[user32] CreateWindowExW(title=\"%s\", w=%u, h=%u) -> hwnd=0x00010001\n",
@@ -1419,13 +1425,13 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 12, 0x00010001u);
             return 1;
         }
-        if (strcmp(name, "DefWindowProcW") == 0)   { stdcall_ret(cpu, 4, 0u); return 1; }
-        if (strcmp(name, "LoadCursorW") == 0)      { stdcall_ret(cpu, 2, 0x00010010u); return 1; }
-        if (strcmp(name, "LoadIconW") == 0)        { stdcall_ret(cpu, 2, 0x00010011u); return 1; }
-        if (strcmp(name, "LoadImageW") == 0)       { stdcall_ret(cpu, 6, 0x00010012u); return 1; }
-        if (strcmp(name, "SetWindowTextW") == 0)   { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "GetWindowTextW") == 0)   { stdcall_ret(cpu, 3, 0u); return 1; }
-        if (strcmp(name, "PeekMessageW") == 0 || strcmp(name, "GetMessageW") == 0) {
+        if (strcmp(name, "DefWindowProcW") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_146, __ATOMIC_RELAXED); L_sc2_146:; stdcall_ret(cpu, 4, 0u); return 1; }
+        if (strcmp(name, "LoadCursorW") == 0)      { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_147, __ATOMIC_RELAXED); L_sc2_147:; stdcall_ret(cpu, 2, 0x00010010u); return 1; }
+        if (strcmp(name, "LoadIconW") == 0)        { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_148, __ATOMIC_RELAXED); L_sc2_148:; stdcall_ret(cpu, 2, 0x00010011u); return 1; }
+        if (strcmp(name, "LoadImageW") == 0)       { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_149, __ATOMIC_RELAXED); L_sc2_149:; stdcall_ret(cpu, 6, 0x00010012u); return 1; }
+        if (strcmp(name, "SetWindowTextW") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_150, __ATOMIC_RELAXED); L_sc2_150:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "GetWindowTextW") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_151, __ATOMIC_RELAXED); L_sc2_151:; stdcall_ret(cpu, 3, 0u); return 1; }
+        if (strcmp(name, "PeekMessageW") == 0 || strcmp(name, "GetMessageW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_152, __ATOMIC_RELAXED); L_sc2_152:;
             extern int  hal_sc2_pop_win32_msg(uint32_t *msg, uint32_t *wp, uint32_t *lp) __attribute__((weak));
             extern void hal_sc2_get_cursor(int *x, int *y) __attribute__((weak));
             static int s_peek_valid = 0;
@@ -1473,28 +1479,28 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, nargs, is_get ? 1u : 0u);
             return 1;
         }
-        if (strcmp(name, "TranslateMessage") == 0) {
+        if (strcmp(name, "TranslateMessage") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_153, __ATOMIC_RELAXED); L_sc2_153:;
             stdcall_ret(cpu, 1, 1u);
             return 1;
         }
-        if (strcmp(name, "GetMessageTime") == 0) {
+        if (strcmp(name, "GetMessageTime") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_154, __ATOMIC_RELAXED); L_sc2_154:;
             extern uint32_t hal_get_time_ms(void);
             stdcall_ret(cpu, 0, hal_get_time_ms());
             return 1;
         }
-        if (strcmp(name, "GetMessagePos") == 0) {
+        if (strcmp(name, "GetMessagePos") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_155, __ATOMIC_RELAXED); L_sc2_155:;
             extern void hal_sc2_get_cursor(int *x, int *y) __attribute__((weak));
             int mx = 640, my = 360;
             if (hal_sc2_get_cursor) hal_sc2_get_cursor(&mx, &my);
             stdcall_ret(cpu, 0, ((uint32_t)(uint16_t)my << 16) | (uint16_t)mx);
             return 1;
         }
-        if (strcmp(name, "GetMessageExtraInfo") == 0) { stdcall_ret(cpu, 0, 0u); return 1; }
-        if (strcmp(name, "TrackMouseEvent") == 0)     { stdcall_ret(cpu, 1, 1u); return 1; }
-        if (strcmp(name, "PostMessageW") == 0)        { stdcall_ret(cpu, 4, 1u); return 1; }
-        if (strcmp(name, "SendMessageW") == 0)        { stdcall_ret(cpu, 4, 0u); return 1; }
-        if (strcmp(name, "VkKeyScanW") == 0)          { stdcall_ret(cpu, 1, arg32(cpu, 0) & 0xFFu); return 1; }
-        if (strcmp(name, "DispatchMessageW") == 0) {
+        if (strcmp(name, "GetMessageExtraInfo") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_156, __ATOMIC_RELAXED); L_sc2_156:; stdcall_ret(cpu, 0, 0u); return 1; }
+        if (strcmp(name, "TrackMouseEvent") == 0)     { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_157, __ATOMIC_RELAXED); L_sc2_157:; stdcall_ret(cpu, 1, 1u); return 1; }
+        if (strcmp(name, "PostMessageW") == 0)        { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_158, __ATOMIC_RELAXED); L_sc2_158:; stdcall_ret(cpu, 4, 1u); return 1; }
+        if (strcmp(name, "SendMessageW") == 0)        { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_159, __ATOMIC_RELAXED); L_sc2_159:; stdcall_ret(cpu, 4, 0u); return 1; }
+        if (strcmp(name, "VkKeyScanW") == 0)          { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_160, __ATOMIC_RELAXED); L_sc2_160:; stdcall_ret(cpu, 1, arg32(cpu, 0) & 0xFFu); return 1; }
+        if (strcmp(name, "DispatchMessageW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_161, __ATOMIC_RELAXED); L_sc2_161:;
             uint32_t pmsg = arg32(cpu, 0);
             uint32_t res = 0u;
             if (s_sc2_wndproc && pmsg && pmsg + 16u <= cpu->mem_size) {
@@ -1525,14 +1531,14 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 1, res);
             return 1;
         }
-        if (strcmp(name, "MsgWaitForMultipleObjects") == 0 || strcmp(name, "MsgWaitForMultipleObjectsEx") == 0) {
+        if (strcmp(name, "MsgWaitForMultipleObjects") == 0 || strcmp(name, "MsgWaitForMultipleObjectsEx") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_162, __ATOMIC_RELAXED); L_sc2_162:;
             uint32_t ms = arg32(cpu, 3);
             if (ms > 10u) usleep(10000u);
             else if (ms > 0u) usleep(ms * 1000u);
             stdcall_ret(cpu, 5, 0x102u); /* WAIT_TIMEOUT */
             return 1;
         }
-        if (strcmp(name, "GetWindowPlacement") == 0) {
+        if (strcmp(name, "GetWindowPlacement") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_163, __ATOMIC_RELAXED); L_sc2_163:;
             uint32_t p = arg32(cpu, 1);
             if (p && p + 44u <= cpu->mem_size) {
                 memset(cpu->mem + p, 0, 44u);
@@ -1544,9 +1550,9 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 2, 1u);
             return 1;
         }
-        if (strcmp(name, "SetWindowPlacement") == 0) { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "IsIconic") == 0 || strcmp(name, "IsZoomed") == 0) { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "MessageBoxW") == 0) {
+        if (strcmp(name, "SetWindowPlacement") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_164, __ATOMIC_RELAXED); L_sc2_164:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "IsIconic") == 0 || strcmp(name, "IsZoomed") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_165, __ATOMIC_RELAXED); L_sc2_165:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "MessageBoxW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_166, __ATOMIC_RELAXED); L_sc2_166:;
             char txt[512], cap[256];
             uint32_t utype = arg32(cpu, 3);
             uint32_t ret_va = mem_r32(cpu, cpu->esp);
@@ -1556,34 +1562,34 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 4, 1u);
             return 1;
         }
-        if (strcmp(name, "GetKeyboardLayout") == 0) { stdcall_ret(cpu, 1, 0x04090409u); return 1; }
-        if (strcmp(name, "GetKeyboardLayoutList") == 0) {
+        if (strcmp(name, "GetKeyboardLayout") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_167, __ATOMIC_RELAXED); L_sc2_167:; stdcall_ret(cpu, 1, 0x04090409u); return 1; }
+        if (strcmp(name, "GetKeyboardLayoutList") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_168, __ATOMIC_RELAXED); L_sc2_168:;
             uint32_t n = arg32(cpu, 0), p = arg32(cpu, 1);
             if (n > 0 && p && p + 4u <= cpu->mem_size) mem_w32(cpu, p, 0x04090409u);
             stdcall_ret(cpu, 2, 1u);
             return 1;
         }
-        if (strcmp(name, "ActivateKeyboardLayout") == 0) { stdcall_ret(cpu, 2, 0x04090409u); return 1; }
-        if (strcmp(name, "ToUnicodeEx") == 0)   { stdcall_ret(cpu, 7, 0u); return 1; }
-        if (strcmp(name, "VkKeyScanExW") == 0)  { stdcall_ret(cpu, 2, arg32(cpu, 0)); return 1; }
-        if (strcmp(name, "GetKeyNameTextW") == 0) { stdcall_ret(cpu, 3, 0u); return 1; }
-        if (strcmp(name, "CreateIconIndirect") == 0) { stdcall_ret(cpu, 1, 0x00010020u); return 1; }
-        if (strcmp(name, "DestroyIcon") == 0 || strcmp(name, "DestroyCursor") == 0) { stdcall_ret(cpu, 1, 1u); return 1; }
-        if (strcmp(name, "GetIconInfo") == 0) { stdcall_ret(cpu, 2, 0u); return 1; }
-        if (strcmp(name, "GetKeyboardLayoutNameW") == 0) {
+        if (strcmp(name, "ActivateKeyboardLayout") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_169, __ATOMIC_RELAXED); L_sc2_169:; stdcall_ret(cpu, 2, 0x04090409u); return 1; }
+        if (strcmp(name, "ToUnicodeEx") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_170, __ATOMIC_RELAXED); L_sc2_170:; stdcall_ret(cpu, 7, 0u); return 1; }
+        if (strcmp(name, "VkKeyScanExW") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_171, __ATOMIC_RELAXED); L_sc2_171:; stdcall_ret(cpu, 2, arg32(cpu, 0)); return 1; }
+        if (strcmp(name, "GetKeyNameTextW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_172, __ATOMIC_RELAXED); L_sc2_172:; stdcall_ret(cpu, 3, 0u); return 1; }
+        if (strcmp(name, "CreateIconIndirect") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_173, __ATOMIC_RELAXED); L_sc2_173:; stdcall_ret(cpu, 1, 0x00010020u); return 1; }
+        if (strcmp(name, "DestroyIcon") == 0 || strcmp(name, "DestroyCursor") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_174, __ATOMIC_RELAXED); L_sc2_174:; stdcall_ret(cpu, 1, 1u); return 1; }
+        if (strcmp(name, "GetIconInfo") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_175, __ATOMIC_RELAXED); L_sc2_175:; stdcall_ret(cpu, 2, 0u); return 1; }
+        if (strcmp(name, "GetKeyboardLayoutNameW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_176, __ATOMIC_RELAXED); L_sc2_176:;
             write_wstr(cpu, arg32(cpu, 0), 16u, "00000409");
             stdcall_ret(cpu, 1, 1u);
             return 1;
         }
-        if (strcmp(name, "MapVirtualKeyW") == 0)   { stdcall_ret(cpu, 2, arg32(cpu, 0)); return 1; }
-        if (strcmp(name, "SystemParametersInfoW") == 0) { stdcall_ret(cpu, 4, 1u); return 1; }
-        if (strcmp(name, "GetDoubleClickTime") == 0) { stdcall_ret(cpu, 0, 500u); return 1; }
-        if (strcmp(name, "GetCaretBlinkTime") == 0)  { stdcall_ret(cpu, 0, 500u); return 1; }
-        if (strcmp(name, "MonitorFromWindow") == 0 || strcmp(name, "MonitorFromPoint") == 0) {
+        if (strcmp(name, "MapVirtualKeyW") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_177, __ATOMIC_RELAXED); L_sc2_177:; stdcall_ret(cpu, 2, arg32(cpu, 0)); return 1; }
+        if (strcmp(name, "SystemParametersInfoW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_178, __ATOMIC_RELAXED); L_sc2_178:; stdcall_ret(cpu, 4, 1u); return 1; }
+        if (strcmp(name, "GetDoubleClickTime") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_179, __ATOMIC_RELAXED); L_sc2_179:; stdcall_ret(cpu, 0, 500u); return 1; }
+        if (strcmp(name, "GetCaretBlinkTime") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_180, __ATOMIC_RELAXED); L_sc2_180:; stdcall_ret(cpu, 0, 500u); return 1; }
+        if (strcmp(name, "MonitorFromWindow") == 0 || strcmp(name, "MonitorFromPoint") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_181, __ATOMIC_RELAXED); L_sc2_181:;
             stdcall_ret(cpu, (strcmp(name, "MonitorFromPoint") == 0) ? 3 : 2, 0x00020001u);
             return 1;
         }
-        if (strcmp(name, "GetMonitorInfoW") == 0) {
+        if (strcmp(name, "GetMonitorInfoW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_182, __ATOMIC_RELAXED); L_sc2_182:;
             uint32_t p = arg32(cpu, 1);
             if (p && p + 40u <= cpu->mem_size) {
                 mem_w32(cpu, p + 4u, 0u);    mem_w32(cpu, p + 8u, 0u);
@@ -1595,7 +1601,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             stdcall_ret(cpu, 2, 1u);
             return 1;
         }
-        if (strcmp(name, "EnumDisplayMonitors") == 0) {
+        if (strcmp(name, "EnumDisplayMonitors") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_183, __ATOMIC_RELAXED); L_sc2_183:;
             uint32_t cb = arg32(cpu, 2), data = arg32(cpu, 3);
             stdcall_ret(cpu, 4, 1u);
             if (cb) {
@@ -1615,7 +1621,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cpu->eax = 1u;
             return 1;
         }
-        if (strcmp(name, "EnumDisplayDevicesW") == 0) {
+        if (strcmp(name, "EnumDisplayDevicesW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_184, __ATOMIC_RELAXED); L_sc2_184:;
             uint32_t dev_num = arg32(cpu, 1), pdev = arg32(cpu, 2);
             if (dev_num == 0u && pdev && pdev + 840u <= cpu->mem_size) {
                 write_wstr(cpu, pdev + 4u, 32u, "\\\\.\\DISPLAY1");
@@ -1627,7 +1633,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             }
             return 1;
         }
-        if (strcmp(name, "EnumDisplaySettingsW") == 0) {
+        if (strcmp(name, "EnumDisplaySettingsW") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_185, __ATOMIC_RELAXED); L_sc2_185:;
             uint32_t mode = arg32(cpu, 1), p = arg32(cpu, 2);
             if (mode == 0xFFFFFFFFu || mode == 0u) {
                 if (p && p + 220u <= cpu->mem_size) {
@@ -1646,37 +1652,37 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
 
     /* ---- MSVCR80.dll ---- */
     if (strcasecmp(dll, "MSVCR80.dll") == 0) {
-        if (strcmp(name, "__set_app_type") == 0) { cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "__setusermatherr") == 0) { cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "_controlfp_s") == 0) {
+        if (strcmp(name, "__set_app_type") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_186, __ATOMIC_RELAXED); L_sc2_186:; cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "__setusermatherr") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_187, __ATOMIC_RELAXED); L_sc2_187:; cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "_controlfp_s") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_188, __ATOMIC_RELAXED); L_sc2_188:;
             uint32_t pcur = arg32(cpu, 0);
             if (pcur && pcur + 4u <= cpu->mem_size) mem_w32(cpu, pcur, 0x0009001Fu);
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "_configthreadlocale") == 0) { cdecl_ret(cpu, 2u); return 1; }
-        if (strcmp(name, "__p__fmode") == 0) { cdecl_ret(cpu, g_crt_fmode_va); return 1; }
-        if (strcmp(name, "__p__commode") == 0) { cdecl_ret(cpu, g_crt_commode_va); return 1; }
-        if (strcmp(name, "_errno") == 0) { cdecl_ret(cpu, g_crt_errno_va); return 1; }
-        if (strcmp(name, "localeconv") == 0) { cdecl_ret(cpu, g_crt_locale_va); return 1; }
-        if (strcmp(name, "_encode_pointer") == 0 || strcmp(name, "_decode_pointer") == 0) {
+        if (strcmp(name, "_configthreadlocale") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_189, __ATOMIC_RELAXED); L_sc2_189:; cdecl_ret(cpu, 2u); return 1; }
+        if (strcmp(name, "__p__fmode") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_190, __ATOMIC_RELAXED); L_sc2_190:; cdecl_ret(cpu, g_crt_fmode_va); return 1; }
+        if (strcmp(name, "__p__commode") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_191, __ATOMIC_RELAXED); L_sc2_191:; cdecl_ret(cpu, g_crt_commode_va); return 1; }
+        if (strcmp(name, "_errno") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_192, __ATOMIC_RELAXED); L_sc2_192:; cdecl_ret(cpu, g_crt_errno_va); return 1; }
+        if (strcmp(name, "localeconv") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_193, __ATOMIC_RELAXED); L_sc2_193:; cdecl_ret(cpu, g_crt_locale_va); return 1; }
+        if (strcmp(name, "_encode_pointer") == 0 || strcmp(name, "_decode_pointer") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_194, __ATOMIC_RELAXED); L_sc2_194:;
             cdecl_ret(cpu, arg32(cpu, 0));
             return 1;
         }
         if (strcmp(name, "_lock") == 0 || strcmp(name, "_unlock") == 0 ||
-            strcmp(name, "_crt_debugger_hook") == 0) {
+            strcmp(name, "_crt_debugger_hook") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_195, __ATOMIC_RELAXED); L_sc2_195:;
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "_onexit") == 0) { cdecl_ret(cpu, arg32(cpu, 0)); return 1; }
-        if (strcmp(name, "__dllonexit") == 0) { cdecl_ret(cpu, arg32(cpu, 0)); return 1; }
+        if (strcmp(name, "_onexit") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_196, __ATOMIC_RELAXED); L_sc2_196:; cdecl_ret(cpu, arg32(cpu, 0)); return 1; }
+        if (strcmp(name, "__dllonexit") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_197, __ATOMIC_RELAXED); L_sc2_197:; cdecl_ret(cpu, arg32(cpu, 0)); return 1; }
         if (strcmp(name, "_amsg_exit") == 0 || strcmp(name, "_invoke_watson") == 0 ||
-            strcmp(name, "_invalid_parameter_noinfo") == 0) {
+            strcmp(name, "_invalid_parameter_noinfo") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_198, __ATOMIC_RELAXED); L_sc2_198:;
             fprintf(stderr, "[msvcr80] %s(0x%08x)\n", name, arg32(cpu, 0));
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "_initterm") == 0 || strcmp(name, "_initterm_e") == 0) {
+        if (strcmp(name, "_initterm") == 0 || strcmp(name, "_initterm_e") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_199, __ATOMIC_RELAXED); L_sc2_199:;
             uint32_t start = arg32(cpu, 0);
             uint32_t end   = arg32(cpu, 1);
             int is_e = (strcmp(name, "_initterm_e") == 0);
@@ -1701,7 +1707,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, rc);
             return 1;
         }
-        if (strcmp(name, "__wgetmainargs") == 0) {
+        if (strcmp(name, "__wgetmainargs") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_200, __ATOMIC_RELAXED); L_sc2_200:;
             uint32_t pargc = arg32(cpu, 0);
             uint32_t pargv = arg32(cpu, 1);
             uint32_t penv  = arg32(cpu, 2);
@@ -1736,7 +1742,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "__getmainargs") == 0) {
+        if (strcmp(name, "__getmainargs") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_201, __ATOMIC_RELAXED); L_sc2_201:;
             uint32_t pargc = arg32(cpu, 0);
             uint32_t pargv = arg32(cpu, 1);
             uint32_t penv  = arg32(cpu, 2);
@@ -1751,17 +1757,17 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "malloc") == 0 || strcmp(name, "??2@YAPAXI@Z") == 0 || strcmp(name, "??_U@YAPAXI@Z") == 0) {
+        if (strcmp(name, "malloc") == 0 || strcmp(name, "??2@YAPAXI@Z") == 0 || strcmp(name, "??_U@YAPAXI@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_202, __ATOMIC_RELAXED); L_sc2_202:;
             uint32_t sz = arg32(cpu, 0);
             cdecl_ret(cpu, recomp_heap_alloc(cpu, sz ? sz : 1u, 0));
             return 1;
         }
-        if (strcmp(name, "calloc") == 0) {
+        if (strcmp(name, "calloc") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_203, __ATOMIC_RELAXED); L_sc2_203:;
             uint32_t n = arg32(cpu, 0), sz = arg32(cpu, 1);
             cdecl_ret(cpu, recomp_heap_alloc(cpu, (n * sz) ? (n * sz) : 1u, 1));
             return 1;
         }
-        if (strcmp(name, "realloc") == 0) {
+        if (strcmp(name, "realloc") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_204, __ATOMIC_RELAXED); L_sc2_204:;
             uint32_t old = arg32(cpu, 0), sz = arg32(cpu, 1);
             if (!old) { cdecl_ret(cpu, recomp_heap_alloc(cpu, sz ? sz : 1u, 0)); return 1; }
             if (!sz) { recomp_heap_free(cpu, old); cdecl_ret(cpu, 0); return 1; }
@@ -1774,40 +1780,40 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, n);
             return 1;
         }
-        if (strcmp(name, "free") == 0 || strcmp(name, "??3@YAXPAX@Z") == 0 || strcmp(name, "??_V@YAXPAX@Z") == 0) {
+        if (strcmp(name, "free") == 0 || strcmp(name, "??3@YAXPAX@Z") == 0 || strcmp(name, "??_V@YAXPAX@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_205, __ATOMIC_RELAXED); L_sc2_205:;
             uint32_t p = arg32(cpu, 0);
             if (p) recomp_heap_free(cpu, p);
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "_msize") == 0) {
+        if (strcmp(name, "_msize") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_206, __ATOMIC_RELAXED); L_sc2_206:;
             cdecl_ret(cpu, recomp_heap_size(cpu, arg32(cpu, 0)));
             return 1;
         }
-        if (strcmp(name, "memcmp") == 0) {
+        if (strcmp(name, "memcmp") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_207, __ATOMIC_RELAXED); L_sc2_207:;
             uint32_t a = arg32(cpu, 0), b = arg32(cpu, 1), n = arg32(cpu, 2);
             int r = (n && a + n <= cpu->mem_size && b + n <= cpu->mem_size) ? memcmp(cpu->mem + a, cpu->mem + b, n) : 0;
             cdecl_ret(cpu, (uint32_t)r);
             return 1;
         }
-        if (strcmp(name, "memchr") == 0) {
+        if (strcmp(name, "memchr") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_208, __ATOMIC_RELAXED); L_sc2_208:;
             uint32_t a = arg32(cpu, 0), c = arg32(cpu, 1), n = arg32(cpu, 2);
             void *p = (n && a + n <= cpu->mem_size) ? memchr(cpu->mem + a, (int)(c & 0xFFu), n) : NULL;
             cdecl_ret(cpu, p ? (uint32_t)((uint8_t *)p - cpu->mem) : 0u);
             return 1;
         }
-        if (strcmp(name, "strlen") == 0) { cdecl_ret(cpu, (uint32_t)strlen(guest_cstr(cpu, arg32(cpu, 0)))); return 1; }
-        if (strcmp(name, "strcmp") == 0) { cdecl_ret(cpu, (uint32_t)strcmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
-        if (strcmp(name, "strncmp") == 0) { cdecl_ret(cpu, (uint32_t)strncmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)), arg32(cpu, 2))); return 1; }
-        if (strcmp(name, "_stricmp") == 0) { cdecl_ret(cpu, (uint32_t)strcasecmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
-        if (strcmp(name, "_strnicmp") == 0) { cdecl_ret(cpu, (uint32_t)strncasecmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)), arg32(cpu, 2))); return 1; }
-        if (strcmp(name, "strcpy") == 0) {
+        if (strcmp(name, "strlen") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_209, __ATOMIC_RELAXED); L_sc2_209:; cdecl_ret(cpu, (uint32_t)strlen(guest_cstr(cpu, arg32(cpu, 0)))); return 1; }
+        if (strcmp(name, "strcmp") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_210, __ATOMIC_RELAXED); L_sc2_210:; cdecl_ret(cpu, (uint32_t)strcmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
+        if (strcmp(name, "strncmp") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_211, __ATOMIC_RELAXED); L_sc2_211:; cdecl_ret(cpu, (uint32_t)strncmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)), arg32(cpu, 2))); return 1; }
+        if (strcmp(name, "_stricmp") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_212, __ATOMIC_RELAXED); L_sc2_212:; cdecl_ret(cpu, (uint32_t)strcasecmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
+        if (strcmp(name, "_strnicmp") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_213, __ATOMIC_RELAXED); L_sc2_213:; cdecl_ret(cpu, (uint32_t)strncasecmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)), arg32(cpu, 2))); return 1; }
+        if (strcmp(name, "strcpy") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_214, __ATOMIC_RELAXED); L_sc2_214:;
             uint32_t d = arg32(cpu, 0);
             strcpy((char *)(cpu->mem + d), guest_cstr(cpu, arg32(cpu, 1)));
             cdecl_ret(cpu, d);
             return 1;
         }
-        if (strcmp(name, "strncpy_s") == 0) {
+        if (strcmp(name, "strncpy_s") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_215, __ATOMIC_RELAXED); L_sc2_215:;
             uint32_t d = arg32(cpu, 0), dsz = arg32(cpu, 1), s = arg32(cpu, 2), cnt = arg32(cpu, 3);
             if (d && dsz && d + dsz <= cpu->mem_size) {
                 const char *src = guest_cstr(cpu, s);
@@ -1820,7 +1826,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "strcpy_s") == 0) {
+        if (strcmp(name, "strcpy_s") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_216, __ATOMIC_RELAXED); L_sc2_216:;
             uint32_t d = arg32(cpu, 0), dsz = arg32(cpu, 1), s = arg32(cpu, 2);
             if (d && dsz && d + dsz <= cpu->mem_size) {
                 const char *src = guest_cstr(cpu, s);
@@ -1832,7 +1838,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "strcat_s") == 0) {
+        if (strcmp(name, "strcat_s") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_217, __ATOMIC_RELAXED); L_sc2_217:;
             uint32_t d = arg32(cpu, 0), dsz = arg32(cpu, 1), s = arg32(cpu, 2);
             if (d && dsz && d + dsz <= cpu->mem_size) {
                 char *dst = (char *)(cpu->mem + d);
@@ -1846,53 +1852,53 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "memcpy_s") == 0 || strcmp(name, "memmove_s") == 0) {
+        if (strcmp(name, "memcpy_s") == 0 || strcmp(name, "memmove_s") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_218, __ATOMIC_RELAXED); L_sc2_218:;
             uint32_t d = arg32(cpu, 0), dsz = arg32(cpu, 1), s = arg32(cpu, 2), n = arg32(cpu, 3);
             if (n && n <= dsz && d + n <= cpu->mem_size && s + n <= cpu->mem_size)
                 memmove(cpu->mem + d, cpu->mem + s, n);
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "strncpy") == 0) {
+        if (strcmp(name, "strncpy") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_219, __ATOMIC_RELAXED); L_sc2_219:;
             uint32_t d = arg32(cpu, 0), n = arg32(cpu, 2);
             strncpy((char *)(cpu->mem + d), guest_cstr(cpu, arg32(cpu, 1)), n);
             cdecl_ret(cpu, d);
             return 1;
         }
-        if (strcmp(name, "strchr") == 0) {
+        if (strcmp(name, "strchr") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_220, __ATOMIC_RELAXED); L_sc2_220:;
             uint32_t s = arg32(cpu, 0);
             const char *p = strchr(guest_cstr(cpu, s), (int)(arg32(cpu, 1) & 0xFFu));
             cdecl_ret(cpu, p ? (uint32_t)((const uint8_t *)p - cpu->mem) : 0u);
             return 1;
         }
-        if (strcmp(name, "strrchr") == 0) {
+        if (strcmp(name, "strrchr") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_221, __ATOMIC_RELAXED); L_sc2_221:;
             uint32_t s = arg32(cpu, 0);
             const char *p = strrchr(guest_cstr(cpu, s), (int)(arg32(cpu, 1) & 0xFFu));
             cdecl_ret(cpu, p ? (uint32_t)((const uint8_t *)p - cpu->mem) : 0u);
             return 1;
         }
-        if (strcmp(name, "strstr") == 0) {
+        if (strcmp(name, "strstr") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_222, __ATOMIC_RELAXED); L_sc2_222:;
             uint32_t s = arg32(cpu, 0);
             const char *p = strstr(guest_cstr(cpu, s), guest_cstr(cpu, arg32(cpu, 1)));
             cdecl_ret(cpu, p ? (uint32_t)((const uint8_t *)p - cpu->mem) : 0u);
             return 1;
         }
-        if (strcmp(name, "isspace") == 0) { cdecl_ret(cpu, (uint32_t)isspace((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "isdigit") == 0) { cdecl_ret(cpu, (uint32_t)isdigit((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "isxdigit") == 0) { cdecl_ret(cpu, (uint32_t)isxdigit((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "isalpha") == 0) { cdecl_ret(cpu, (uint32_t)isalpha((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "isalnum") == 0) { cdecl_ret(cpu, (uint32_t)isalnum((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "isprint") == 0)  { cdecl_ret(cpu, (uint32_t)isprint((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "ispunct") == 0)  { cdecl_ret(cpu, (uint32_t)ispunct((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "iscntrl") == 0)  { cdecl_ret(cpu, (uint32_t)iscntrl((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "isgraph") == 0)  { cdecl_ret(cpu, (uint32_t)isgraph((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "islower") == 0)  { cdecl_ret(cpu, (uint32_t)islower((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "isupper") == 0)  { cdecl_ret(cpu, (uint32_t)isupper((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "tolower") == 0) { cdecl_ret(cpu, (uint32_t)tolower((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "toupper") == 0) { cdecl_ret(cpu, (uint32_t)toupper((int)arg32(cpu, 0) & 0xFF)); return 1; }
-        if (strcmp(name, "atoi") == 0) { cdecl_ret(cpu, (uint32_t)atoi(guest_cstr(cpu, arg32(cpu, 0)))); return 1; }
-        if (strcmp(name, "atof") == 0) { fpu_push(cpu, atof(guest_cstr(cpu, arg32(cpu, 0)))); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "strtol") == 0) {
+        if (strcmp(name, "isspace") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_223, __ATOMIC_RELAXED); L_sc2_223:; cdecl_ret(cpu, (uint32_t)isspace((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "isdigit") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_224, __ATOMIC_RELAXED); L_sc2_224:; cdecl_ret(cpu, (uint32_t)isdigit((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "isxdigit") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_225, __ATOMIC_RELAXED); L_sc2_225:; cdecl_ret(cpu, (uint32_t)isxdigit((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "isalpha") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_226, __ATOMIC_RELAXED); L_sc2_226:; cdecl_ret(cpu, (uint32_t)isalpha((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "isalnum") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_227, __ATOMIC_RELAXED); L_sc2_227:; cdecl_ret(cpu, (uint32_t)isalnum((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "isprint") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_228, __ATOMIC_RELAXED); L_sc2_228:; cdecl_ret(cpu, (uint32_t)isprint((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "ispunct") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_229, __ATOMIC_RELAXED); L_sc2_229:; cdecl_ret(cpu, (uint32_t)ispunct((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "iscntrl") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_230, __ATOMIC_RELAXED); L_sc2_230:; cdecl_ret(cpu, (uint32_t)iscntrl((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "isgraph") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_231, __ATOMIC_RELAXED); L_sc2_231:; cdecl_ret(cpu, (uint32_t)isgraph((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "islower") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_232, __ATOMIC_RELAXED); L_sc2_232:; cdecl_ret(cpu, (uint32_t)islower((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "isupper") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_233, __ATOMIC_RELAXED); L_sc2_233:; cdecl_ret(cpu, (uint32_t)isupper((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "tolower") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_234, __ATOMIC_RELAXED); L_sc2_234:; cdecl_ret(cpu, (uint32_t)tolower((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "toupper") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_235, __ATOMIC_RELAXED); L_sc2_235:; cdecl_ret(cpu, (uint32_t)toupper((int)arg32(cpu, 0) & 0xFF)); return 1; }
+        if (strcmp(name, "atoi") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_236, __ATOMIC_RELAXED); L_sc2_236:; cdecl_ret(cpu, (uint32_t)atoi(guest_cstr(cpu, arg32(cpu, 0)))); return 1; }
+        if (strcmp(name, "atof") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_237, __ATOMIC_RELAXED); L_sc2_237:; fpu_push(cpu, atof(guest_cstr(cpu, arg32(cpu, 0)))); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "strtol") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_238, __ATOMIC_RELAXED); L_sc2_238:;
             uint32_t s = arg32(cpu, 0), ep = arg32(cpu, 1);
             char *endp = NULL;
             long v = strtol(guest_cstr(cpu, s), &endp, (int)arg32(cpu, 2));
@@ -1900,7 +1906,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, (uint32_t)v);
             return 1;
         }
-        if (strcmp(name, "strtoul") == 0) {
+        if (strcmp(name, "strtoul") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_239, __ATOMIC_RELAXED); L_sc2_239:;
             uint32_t s = arg32(cpu, 0), ep = arg32(cpu, 1);
             char *endp = NULL;
             unsigned long v = strtoul(guest_cstr(cpu, s), &endp, (int)arg32(cpu, 2));
@@ -1908,7 +1914,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, (uint32_t)v);
             return 1;
         }
-        if (strcmp(name, "qsort") == 0) {
+        if (strcmp(name, "qsort") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_240, __ATOMIC_RELAXED); L_sc2_240:;
             uint32_t base = arg32(cpu, 0), num = arg32(cpu, 1), sz = arg32(cpu, 2), cmp = arg32(cpu, 3);
             if (num > 1u && sz && base + num * sz <= cpu->mem_size) {
                 RecompCpu *prev_cpu = g_qsort_cpu;
@@ -1922,7 +1928,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "_time64") == 0) {
+        if (strcmp(name, "_time64") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_241, __ATOMIC_RELAXED); L_sc2_241:;
             time_t t = time(NULL);
             uint32_t pt = arg32(cpu, 0);
             if (pt && pt + 8u <= cpu->mem_size) mem_w64(cpu, pt, (uint64_t)t);
@@ -1930,60 +1936,60 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, (uint32_t)t);
             return 1;
         }
-        if (strcmp(name, "_CIpow") == 0) {
+        if (strcmp(name, "_CIpow") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_242, __ATOMIC_RELAXED); L_sc2_242:;
             double y = fpu_pop(cpu);
             *fpu_slot(cpu, 0) = pow(*fpu_slot(cpu, 0), y);
             cdecl_ret(cpu, cpu->eax);
             return 1;
         }
-        if (strcmp(name, "_CIatan2") == 0) {
+        if (strcmp(name, "_CIatan2") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_243, __ATOMIC_RELAXED); L_sc2_243:;
             double x = fpu_pop(cpu);
             *fpu_slot(cpu, 0) = atan2(*fpu_slot(cpu, 0), x);
             cdecl_ret(cpu, cpu->eax);
             return 1;
         }
-        if (strcmp(name, "_CIfmod") == 0) {
+        if (strcmp(name, "_CIfmod") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_244, __ATOMIC_RELAXED); L_sc2_244:;
             double y = fpu_pop(cpu);
             *fpu_slot(cpu, 0) = fmod(*fpu_slot(cpu, 0), y);
             cdecl_ret(cpu, cpu->eax);
             return 1;
         }
-        if (strcmp(name, "_CIsin") == 0)   { *fpu_slot(cpu, 0) = sin(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
-        if (strcmp(name, "_CIcos") == 0)   { *fpu_slot(cpu, 0) = cos(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
-        if (strcmp(name, "_CItan") == 0)   { *fpu_slot(cpu, 0) = tan(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
-        if (strcmp(name, "_CIsqrt") == 0)  { crt_ci_sqrt(cpu); return 1; }
-        if (strcmp(name, "_CIexp") == 0)   { *fpu_slot(cpu, 0) = exp(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
-        if (strcmp(name, "_CIlog") == 0)   { *fpu_slot(cpu, 0) = log(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
-        if (strcmp(name, "_CIlog10") == 0) { *fpu_slot(cpu, 0) = log10(*fpu_slot(cpu, 0)); cdecl_ret(cpu, cpu->eax); return 1; }
-        if (strcmp(name, "_CIasin") == 0)  { *fpu_slot(cpu, 0) = asin(*fpu_slot(cpu, 0));  cdecl_ret(cpu, cpu->eax); return 1; }
-        if (strcmp(name, "_CIacos") == 0)  { *fpu_slot(cpu, 0) = acos(*fpu_slot(cpu, 0));  cdecl_ret(cpu, cpu->eax); return 1; }
-        if (strcmp(name, "_CIatan") == 0)  { *fpu_slot(cpu, 0) = atan(*fpu_slot(cpu, 0));  cdecl_ret(cpu, cpu->eax); return 1; }
-        if (strcmp(name, "_ftol2") == 0 || strcmp(name, "_ftol2_sse") == 0) {
+        if (strcmp(name, "_CIsin") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_245, __ATOMIC_RELAXED); L_sc2_245:; *fpu_slot(cpu, 0) = sin(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
+        if (strcmp(name, "_CIcos") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_246, __ATOMIC_RELAXED); L_sc2_246:; *fpu_slot(cpu, 0) = cos(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
+        if (strcmp(name, "_CItan") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_247, __ATOMIC_RELAXED); L_sc2_247:; *fpu_slot(cpu, 0) = tan(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
+        if (strcmp(name, "_CIsqrt") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_248, __ATOMIC_RELAXED); L_sc2_248:; crt_ci_sqrt(cpu); return 1; }
+        if (strcmp(name, "_CIexp") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_249, __ATOMIC_RELAXED); L_sc2_249:; *fpu_slot(cpu, 0) = exp(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
+        if (strcmp(name, "_CIlog") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_250, __ATOMIC_RELAXED); L_sc2_250:; *fpu_slot(cpu, 0) = log(*fpu_slot(cpu, 0));   cdecl_ret(cpu, cpu->eax); return 1; }
+        if (strcmp(name, "_CIlog10") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_251, __ATOMIC_RELAXED); L_sc2_251:; *fpu_slot(cpu, 0) = log10(*fpu_slot(cpu, 0)); cdecl_ret(cpu, cpu->eax); return 1; }
+        if (strcmp(name, "_CIasin") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_252, __ATOMIC_RELAXED); L_sc2_252:; *fpu_slot(cpu, 0) = asin(*fpu_slot(cpu, 0));  cdecl_ret(cpu, cpu->eax); return 1; }
+        if (strcmp(name, "_CIacos") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_253, __ATOMIC_RELAXED); L_sc2_253:; *fpu_slot(cpu, 0) = acos(*fpu_slot(cpu, 0));  cdecl_ret(cpu, cpu->eax); return 1; }
+        if (strcmp(name, "_CIatan") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_254, __ATOMIC_RELAXED); L_sc2_254:; *fpu_slot(cpu, 0) = atan(*fpu_slot(cpu, 0));  cdecl_ret(cpu, cpu->eax); return 1; }
+        if (strcmp(name, "_ftol2") == 0 || strcmp(name, "_ftol2_sse") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_255, __ATOMIC_RELAXED); L_sc2_255:;
             int64_t v = (int64_t)fpu_pop(cpu);
             cpu->edx = (uint32_t)((uint64_t)v >> 32);
             cdecl_ret(cpu, (uint32_t)v);
             return 1;
         }
-        if (strcmp(name, "floor") == 0) { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, floor(x)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "ceil") == 0)  { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, ceil(x));  cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "sqrt") == 0)  { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, sqrt(x));  cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "sin") == 0)   { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, sin(x));   cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "cos") == 0)   { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, cos(x));   cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "tan") == 0)   { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, tan(x));   cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "asin") == 0)  { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, asin(x));  cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "acos") == 0)  { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, acos(x));  cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "atan") == 0)  { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, atan(x));  cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "exp") == 0)   { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, exp(x));   cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "log") == 0)   { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, log(x));   cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "log10") == 0) { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, log10(x)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "pow") == 0)   { double x = mem_rf64(cpu, cpu->esp + 4u), y = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, pow(x, y)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "fmod") == 0)  { double x = mem_rf64(cpu, cpu->esp + 4u), y = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, fmod(x, y)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "_finite") == 0) { double x = mem_rf64(cpu, cpu->esp + 4u); cdecl_ret(cpu, isfinite(x) ? 1u : 0u); return 1; }
-        if (strcmp(name, "_isnan") == 0)  { double x = mem_rf64(cpu, cpu->esp + 4u); cdecl_ret(cpu, isnan(x) ? 1u : 0u); return 1; }
-        if (strcmp(name, "_copysign") == 0) { double x = mem_rf64(cpu, cpu->esp + 4u), y = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, copysign(x, y)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "_chgsign") == 0)  { double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, -x); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "_hypot") == 0 || strcmp(name, "hypot") == 0) { double x = mem_rf64(cpu, cpu->esp + 4u), y = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, hypot(x, y)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "modf") == 0)  {
+        if (strcmp(name, "floor") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_256, __ATOMIC_RELAXED); L_sc2_256:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, floor(x)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "ceil") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_257, __ATOMIC_RELAXED); L_sc2_257:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, ceil(x));  cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "sqrt") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_258, __ATOMIC_RELAXED); L_sc2_258:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, sqrt(x));  cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "sin") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_259, __ATOMIC_RELAXED); L_sc2_259:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, sin(x));   cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "cos") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_260, __ATOMIC_RELAXED); L_sc2_260:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, cos(x));   cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "tan") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_261, __ATOMIC_RELAXED); L_sc2_261:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, tan(x));   cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "asin") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_262, __ATOMIC_RELAXED); L_sc2_262:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, asin(x));  cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "acos") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_263, __ATOMIC_RELAXED); L_sc2_263:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, acos(x));  cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "atan") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_264, __ATOMIC_RELAXED); L_sc2_264:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, atan(x));  cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "exp") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_265, __ATOMIC_RELAXED); L_sc2_265:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, exp(x));   cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "log") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_266, __ATOMIC_RELAXED); L_sc2_266:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, log(x));   cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "log10") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_267, __ATOMIC_RELAXED); L_sc2_267:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, log10(x)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "pow") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_268, __ATOMIC_RELAXED); L_sc2_268:; double x = mem_rf64(cpu, cpu->esp + 4u), y = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, pow(x, y)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "fmod") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_269, __ATOMIC_RELAXED); L_sc2_269:; double x = mem_rf64(cpu, cpu->esp + 4u), y = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, fmod(x, y)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "_finite") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_270, __ATOMIC_RELAXED); L_sc2_270:; double x = mem_rf64(cpu, cpu->esp + 4u); cdecl_ret(cpu, isfinite(x) ? 1u : 0u); return 1; }
+        if (strcmp(name, "_isnan") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_271, __ATOMIC_RELAXED); L_sc2_271:; double x = mem_rf64(cpu, cpu->esp + 4u); cdecl_ret(cpu, isnan(x) ? 1u : 0u); return 1; }
+        if (strcmp(name, "_copysign") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_272, __ATOMIC_RELAXED); L_sc2_272:; double x = mem_rf64(cpu, cpu->esp + 4u), y = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, copysign(x, y)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "_chgsign") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_273, __ATOMIC_RELAXED); L_sc2_273:; double x = mem_rf64(cpu, cpu->esp + 4u); fpu_push(cpu, -x); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "_hypot") == 0 || strcmp(name, "hypot") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_274, __ATOMIC_RELAXED); L_sc2_274:; double x = mem_rf64(cpu, cpu->esp + 4u), y = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, hypot(x, y)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "modf") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_275, __ATOMIC_RELAXED); L_sc2_275:;
             double x = mem_rf64(cpu, cpu->esp + 4u);
             uint32_t piptr = mem_r32(cpu, cpu->esp + 12u);
             double ip = 0.0;
@@ -1993,8 +1999,8 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "ldexp") == 0) { double x = mem_rf64(cpu, cpu->esp + 4u); int e = (int)mem_r32(cpu, cpu->esp + 12u); fpu_push(cpu, ldexp(x, e)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "frexp") == 0) {
+        if (strcmp(name, "ldexp") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_276, __ATOMIC_RELAXED); L_sc2_276:; double x = mem_rf64(cpu, cpu->esp + 4u); int e = (int)mem_r32(cpu, cpu->esp + 12u); fpu_push(cpu, ldexp(x, e)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "frexp") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_277, __ATOMIC_RELAXED); L_sc2_277:;
             double x = mem_rf64(cpu, cpu->esp + 4u);
             uint32_t pexp = mem_r32(cpu, cpu->esp + 12u);
             int e = 0;
@@ -2004,25 +2010,25 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "sinh") == 0)  { fpu_push(cpu, sinh(mem_rf64(cpu, cpu->esp + 4u))); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "cosh") == 0)  { fpu_push(cpu, cosh(mem_rf64(cpu, cpu->esp + 4u))); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "tanh") == 0)  { fpu_push(cpu, tanh(mem_rf64(cpu, cpu->esp + 4u))); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "atan2") == 0) { double y = mem_rf64(cpu, cpu->esp + 4u), x = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, atan2(y, x)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "ldexp") == 0) { double x = mem_rf64(cpu, cpu->esp + 4u); int e = (int)mem_r32(cpu, cpu->esp + 12u); fpu_push(cpu, ldexp(x, e)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "sprintf") == 0) {
+        if (strcmp(name, "sinh") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_278, __ATOMIC_RELAXED); L_sc2_278:; fpu_push(cpu, sinh(mem_rf64(cpu, cpu->esp + 4u))); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "cosh") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_279, __ATOMIC_RELAXED); L_sc2_279:; fpu_push(cpu, cosh(mem_rf64(cpu, cpu->esp + 4u))); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "tanh") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_280, __ATOMIC_RELAXED); L_sc2_280:; fpu_push(cpu, tanh(mem_rf64(cpu, cpu->esp + 4u))); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "atan2") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_281, __ATOMIC_RELAXED); L_sc2_281:; double y = mem_rf64(cpu, cpu->esp + 4u), x = mem_rf64(cpu, cpu->esp + 12u); fpu_push(cpu, atan2(y, x)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "ldexp") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_282, __ATOMIC_RELAXED); L_sc2_282:; double x = mem_rf64(cpu, cpu->esp + 4u); int e = (int)mem_r32(cpu, cpu->esp + 12u); fpu_push(cpu, ldexp(x, e)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "sprintf") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_283, __ATOMIC_RELAXED); L_sc2_283:;
             uint32_t dst = arg32(cpu, 0);
             int n = guest_vsnprintf(cpu, (char *)(cpu->mem + dst), 4096u, guest_cstr(cpu, arg32(cpu, 1)), cpu->esp + 12u);
             cdecl_ret(cpu, (uint32_t)n);
             return 1;
         }
-        if (strcmp(name, "sprintf_s") == 0 || strcmp(name, "_snprintf") == 0) {
+        if (strcmp(name, "sprintf_s") == 0 || strcmp(name, "_snprintf") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_284, __ATOMIC_RELAXED); L_sc2_284:;
             uint32_t dst = arg32(cpu, 0), sz = arg32(cpu, 1);
             int n = guest_vsnprintf(cpu, (char *)(cpu->mem + dst), sz, guest_cstr(cpu, arg32(cpu, 2)), cpu->esp + 16u);
             cdecl_ret(cpu, (uint32_t)n);
             return 1;
         }
         if (strcmp(name, "swprintf_s") == 0 || strcmp(name, "_snwprintf") == 0 ||
-            strcmp(name, "vswprintf_s") == 0 || strcmp(name, "_vsnwprintf") == 0) {
+            strcmp(name, "vswprintf_s") == 0 || strcmp(name, "_vsnwprintf") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_285, __ATOMIC_RELAXED); L_sc2_285:;
             uint32_t dst = arg32(cpu, 0), sz = arg32(cpu, 1), fmt_va = arg32(cpu, 2);
             char fmt_a[512], tmp[2048];
             read_wstr_ascii(cpu, fmt_va, fmt_a, sizeof(fmt_a));
@@ -2032,31 +2038,31 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, (uint32_t)n);
             return 1;
         }
-        if (strcmp(name, "_snprintf_s") == 0) {
+        if (strcmp(name, "_snprintf_s") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_286, __ATOMIC_RELAXED); L_sc2_286:;
             uint32_t dst = arg32(cpu, 0), sz = arg32(cpu, 1);
             int n = guest_vsnprintf(cpu, (char *)(cpu->mem + dst), sz, guest_cstr(cpu, arg32(cpu, 3)), cpu->esp + 20u);
             cdecl_ret(cpu, (uint32_t)n);
             return 1;
         }
-        if (strcmp(name, "vsprintf") == 0) {
+        if (strcmp(name, "vsprintf") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_287, __ATOMIC_RELAXED); L_sc2_287:;
             uint32_t dst = arg32(cpu, 0);
             int n = guest_vsnprintf(cpu, (char *)(cpu->mem + dst), 4096u, guest_cstr(cpu, arg32(cpu, 1)), arg32(cpu, 2));
             cdecl_ret(cpu, (uint32_t)n);
             return 1;
         }
-        if (strcmp(name, "vsprintf_s") == 0 || strcmp(name, "_vsnprintf") == 0) {
+        if (strcmp(name, "vsprintf_s") == 0 || strcmp(name, "_vsnprintf") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_288, __ATOMIC_RELAXED); L_sc2_288:;
             uint32_t dst = arg32(cpu, 0), sz = arg32(cpu, 1);
             int n = guest_vsnprintf(cpu, (char *)(cpu->mem + dst), sz, guest_cstr(cpu, arg32(cpu, 2)), arg32(cpu, 3));
             cdecl_ret(cpu, (uint32_t)n);
             return 1;
         }
-        if (strcmp(name, "_vsnprintf_s") == 0) {
+        if (strcmp(name, "_vsnprintf_s") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_289, __ATOMIC_RELAXED); L_sc2_289:;
             uint32_t dst = arg32(cpu, 0), sz = arg32(cpu, 1);
             int n = guest_vsnprintf(cpu, (char *)(cpu->mem + dst), sz, guest_cstr(cpu, arg32(cpu, 3)), arg32(cpu, 4));
             cdecl_ret(cpu, (uint32_t)n);
             return 1;
         }
-        if (strcmp(name, "sscanf") == 0 || strcmp(name, "sscanf_s") == 0) {
+        if (strcmp(name, "sscanf") == 0 || strcmp(name, "sscanf_s") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_290, __ATOMIC_RELAXED); L_sc2_290:;
             const char *src = guest_cstr(cpu, arg32(cpu, 0));
             const char *fmt = guest_cstr(cpu, arg32(cpu, 1));
             int is_s = (strcmp(name, "sscanf_s") == 0);
@@ -2173,30 +2179,30 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, (uint32_t)matched);
             return 1;
         }
-        if (strcmp(name, "_vscprintf") == 0) {
+        if (strcmp(name, "_vscprintf") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_291, __ATOMIC_RELAXED); L_sc2_291:;
             int n = guest_vsnprintf(cpu, NULL, 0, guest_cstr(cpu, arg32(cpu, 0)), arg32(cpu, 1));
             cdecl_ret(cpu, (uint32_t)n);
             return 1;
         }
-        if (strcmp(name, "_setjmp3") == 0 || strcmp(name, "_setjmp") == 0) { cdecl_ret(cpu, 0u); return 1; }
-        if (strcmp(name, "__iob_func") == 0) {
+        if (strcmp(name, "_setjmp3") == 0 || strcmp(name, "_setjmp") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_292, __ATOMIC_RELAXED); L_sc2_292:; cdecl_ret(cpu, 0u); return 1; }
+        if (strcmp(name, "__iob_func") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_293, __ATOMIC_RELAXED); L_sc2_293:;
             static uint32_t s_iob_va = 0;
             if (!s_iob_va) s_iob_va = recomp_heap_alloc(cpu, 256u, 1);
             cdecl_ret(cpu, s_iob_va);
             return 1;
         }
-        if (strcmp(name, "fputs") == 0) {
+        if (strcmp(name, "fputs") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_294, __ATOMIC_RELAXED); L_sc2_294:;
             fprintf(stderr, "[sc2-fputs] %s", guest_cstr(cpu, arg32(cpu, 0)));
             cdecl_ret(cpu, 0u);
             return 1;
         }
-        if (strcmp(name, "fputc") == 0) { cdecl_ret(cpu, arg32(cpu, 0)); return 1; }
-        if (strcmp(name, "puts") == 0)  { fprintf(stderr, "[sc2-puts] %s\n", guest_cstr(cpu, arg32(cpu, 0))); cdecl_ret(cpu, 0u); return 1; }
-        if (strcmp(name, "fflush") == 0) { cdecl_ret(cpu, 0u); return 1; }
-        if (strcmp(name, "getenv") == 0 || strcmp(name, "_wgetenv") == 0) { cdecl_ret(cpu, 0u); return 1; }
-        if (strcmp(name, "srand") == 0) { srand(arg32(cpu, 0)); cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "rand") == 0)  { cdecl_ret(cpu, (uint32_t)(rand() & 0x7FFF)); return 1; }
-        if (strcmp(name, "strtod") == 0) {
+        if (strcmp(name, "fputc") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_295, __ATOMIC_RELAXED); L_sc2_295:; cdecl_ret(cpu, arg32(cpu, 0)); return 1; }
+        if (strcmp(name, "puts") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_296, __ATOMIC_RELAXED); L_sc2_296:; fprintf(stderr, "[sc2-puts] %s\n", guest_cstr(cpu, arg32(cpu, 0))); cdecl_ret(cpu, 0u); return 1; }
+        if (strcmp(name, "fflush") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_297, __ATOMIC_RELAXED); L_sc2_297:; cdecl_ret(cpu, 0u); return 1; }
+        if (strcmp(name, "getenv") == 0 || strcmp(name, "_wgetenv") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_298, __ATOMIC_RELAXED); L_sc2_298:; cdecl_ret(cpu, 0u); return 1; }
+        if (strcmp(name, "srand") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_299, __ATOMIC_RELAXED); L_sc2_299:; srand(arg32(cpu, 0)); cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "rand") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_300, __ATOMIC_RELAXED); L_sc2_300:; cdecl_ret(cpu, (uint32_t)(rand() & 0x7FFF)); return 1; }
+        if (strcmp(name, "strtod") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_301, __ATOMIC_RELAXED); L_sc2_301:;
             uint32_t s = arg32(cpu, 0), ep = arg32(cpu, 1);
             char *endp = NULL;
             double v = strtod(guest_cstr(cpu, s), &endp);
@@ -2205,14 +2211,14 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "strcspn") == 0) { cdecl_ret(cpu, (uint32_t)strcspn(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
-        if (strcmp(name, "strspn") == 0)  { cdecl_ret(cpu, (uint32_t)strspn(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
-        if (strcmp(name, "strpbrk") == 0) {
+        if (strcmp(name, "strcspn") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_302, __ATOMIC_RELAXED); L_sc2_302:; cdecl_ret(cpu, (uint32_t)strcspn(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
+        if (strcmp(name, "strspn") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_303, __ATOMIC_RELAXED); L_sc2_303:; cdecl_ret(cpu, (uint32_t)strspn(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
+        if (strcmp(name, "strpbrk") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_304, __ATOMIC_RELAXED); L_sc2_304:;
             const char *p = strpbrk(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)));
             cdecl_ret(cpu, p ? (uint32_t)((const uint8_t *)p - cpu->mem) : 0u);
             return 1;
         }
-        if (strcmp(name, "_wfullpath") == 0) {
+        if (strcmp(name, "_wfullpath") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_305, __ATOMIC_RELAXED); L_sc2_305:;
             uint32_t dst = arg32(cpu, 0), rel = arg32(cpu, 1), max_ch = arg32(cpu, 2);
             char tmp[512];
             read_wstr_ascii(cpu, rel, tmp, sizeof(tmp));
@@ -2221,7 +2227,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, dst);
             return 1;
         }
-        if (strcmp(name, "_fullpath") == 0) {
+        if (strcmp(name, "_fullpath") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_306, __ATOMIC_RELAXED); L_sc2_306:;
             uint32_t dst = arg32(cpu, 0), rel = arg32(cpu, 1), max_ch = arg32(cpu, 2);
             const char *s = guest_cstr(cpu, rel);
             if (!dst) { max_ch = 512u; dst = recomp_heap_alloc(cpu, max_ch, 1); }
@@ -2229,21 +2235,21 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, dst);
             return 1;
         }
-        if (strcmp(name, "wcslen") == 0) {
+        if (strcmp(name, "wcslen") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_307, __ATOMIC_RELAXED); L_sc2_307:;
             uint32_t s = arg32(cpu, 0), len = 0;
             while (s && s + len * 2u + 2u <= cpu->mem_size && mem_r16(cpu, s + len * 2u) != 0) len++;
             cdecl_ret(cpu, len);
             return 1;
         }
-        if (strcmp(name, "_create_locale") == 0) { cdecl_ret(cpu, g_crt_locale_va); return 1; }
-        if (strcmp(name, "_free_locale") == 0)   { cdecl_ret(cpu, 0); return 1; }
-        if (strcmp(name, "setlocale") == 0) {
+        if (strcmp(name, "_create_locale") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_308, __ATOMIC_RELAXED); L_sc2_308:; cdecl_ret(cpu, g_crt_locale_va); return 1; }
+        if (strcmp(name, "_free_locale") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_309, __ATOMIC_RELAXED); L_sc2_309:; cdecl_ret(cpu, 0); return 1; }
+        if (strcmp(name, "setlocale") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_310, __ATOMIC_RELAXED); L_sc2_310:;
             static uint32_t s_loc_va = 0;
             if (!s_loc_va) { s_loc_va = recomp_heap_alloc(cpu, 16u, 1); strcpy((char *)(cpu->mem + s_loc_va), "C"); }
             cdecl_ret(cpu, s_loc_va);
             return 1;
         }
-        if (strcmp(name, "_strtod_l") == 0) {
+        if (strcmp(name, "_strtod_l") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_311, __ATOMIC_RELAXED); L_sc2_311:;
             uint32_t s = arg32(cpu, 0), ep = arg32(cpu, 1);
             char *endp = NULL;
             double v = strtod(guest_cstr(cpu, s), &endp);
@@ -2252,7 +2258,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "_strtol_l") == 0) {
+        if (strcmp(name, "_strtol_l") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_312, __ATOMIC_RELAXED); L_sc2_312:;
             uint32_t s = arg32(cpu, 0), ep = arg32(cpu, 1);
             char *endp = NULL;
             long v = strtol(guest_cstr(cpu, s), &endp, (int)arg32(cpu, 2));
@@ -2260,7 +2266,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, (uint32_t)v);
             return 1;
         }
-        if (strcmp(name, "_strtoul_l") == 0) {
+        if (strcmp(name, "_strtoul_l") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_313, __ATOMIC_RELAXED); L_sc2_313:;
             uint32_t s = arg32(cpu, 0), ep = arg32(cpu, 1);
             char *endp = NULL;
             unsigned long v = strtoul(guest_cstr(cpu, s), &endp, (int)arg32(cpu, 2));
@@ -2268,9 +2274,9 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, (uint32_t)v);
             return 1;
         }
-        if (strcmp(name, "_stricmp_l") == 0)  { cdecl_ret(cpu, (uint32_t)strcasecmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
-        if (strcmp(name, "_strnicmp_l") == 0) { cdecl_ret(cpu, (uint32_t)strncasecmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)), arg32(cpu, 2))); return 1; }
-        if (strcmp(name, "_beginthreadex") == 0) {
+        if (strcmp(name, "_stricmp_l") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_314, __ATOMIC_RELAXED); L_sc2_314:; cdecl_ret(cpu, (uint32_t)strcasecmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)))); return 1; }
+        if (strcmp(name, "_strnicmp_l") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_315, __ATOMIC_RELAXED); L_sc2_315:; cdecl_ret(cpu, (uint32_t)strncasecmp(guest_cstr(cpu, arg32(cpu, 0)), guest_cstr(cpu, arg32(cpu, 1)), arg32(cpu, 2))); return 1; }
+        if (strcmp(name, "_beginthreadex") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_316, __ATOMIC_RELAXED); L_sc2_316:;
             uint32_t stk_sz = arg32(cpu, 1), start_va = arg32(cpu, 2), param_va = arg32(cpu, 3), ptid = arg32(cpu, 5);
             if (stk_sz < 0x100000u) stk_sz = 0x100000u;
             Sc2ThreadArgs *ta = (Sc2ThreadArgs *)calloc(1, sizeof(*ta));
@@ -2305,21 +2311,21 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             cdecl_ret(cpu, 0x45000000u + tid);
             return 1;
         }
-        if (strcmp(name, "_endthreadex") == 0) {
+        if (strcmp(name, "_endthreadex") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_317, __ATOMIC_RELAXED); L_sc2_317:;
             cpu->exit_code = arg32(cpu, 0);
             recomp_halt(cpu);
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "clock") == 0) { cdecl_ret(cpu, (uint32_t)clock()); return 1; }
-        if (strcmp(name, "exit") == 0 || strcmp(name, "_exit") == 0 || strcmp(name, "abort") == 0) {
+        if (strcmp(name, "clock") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_318, __ATOMIC_RELAXED); L_sc2_318:; cdecl_ret(cpu, (uint32_t)clock()); return 1; }
+        if (strcmp(name, "exit") == 0 || strcmp(name, "_exit") == 0 || strcmp(name, "abort") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_319, __ATOMIC_RELAXED); L_sc2_319:;
             fprintf(stderr, "[msvcr80] %s(%u)\n", name, arg32(cpu, 0));
             cpu->exit_code = arg32(cpu, 0);
             recomp_halt(cpu);
             cdecl_ret(cpu, 0);
             return 1;
         }
-        if (strcmp(name, "_purecall") == 0) {
+        if (strcmp(name, "_purecall") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_320, __ATOMIC_RELAXED); L_sc2_320:;
             fprintf(stderr, "[msvcr80] _purecall!\n");
             recomp_halt(cpu);
             cdecl_ret(cpu, 0);
@@ -2329,13 +2335,13 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
 
     /* ---- MSVCP80.dll (7 std::string methods) ---- */
     if (strcasecmp(dll, "MSVCP80.dll") == 0) {
-        if (strcmp(name, "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@PBD@Z") == 0) {
+        if (strcmp(name, "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@PBD@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_321, __ATOMIC_RELAXED); L_sc2_321:;
             const char *s = guest_cstr(cpu, arg32(cpu, 0));
             msvc8_str_init(cpu, cpu->ecx, s, strlen(s));
             thiscall_ret(cpu, 1, cpu->ecx);
             return 1;
         }
-        if (strcmp(name, "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@ABV01@@Z") == 0) {
+        if (strcmp(name, "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@ABV01@@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_322, __ATOMIC_RELAXED); L_sc2_322:;
             uint32_t other = arg32(cpu, 0);
             const char *s = msvc8_str_ptr(cpu, other);
             uint32_t len = (other && other + 28u <= cpu->mem_size) ? mem_r32(cpu, other + 20u) : 0u;
@@ -2343,7 +2349,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             thiscall_ret(cpu, 1, cpu->ecx);
             return 1;
         }
-        if (strcmp(name, "??1?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@XZ") == 0) {
+        if (strcmp(name, "??1?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@XZ") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_323, __ATOMIC_RELAXED); L_sc2_323:;
             uint32_t this_va = cpu->ecx;
             if (this_va && this_va + 28u <= cpu->mem_size) {
                 uint32_t myres = mem_r32(cpu, this_va + 24u);
@@ -2357,7 +2363,7 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             thiscall_ret(cpu, 0, 0);
             return 1;
         }
-        if (strcmp(name, "?c_str@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEPBDXZ") == 0) {
+        if (strcmp(name, "?c_str@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEPBDXZ") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_324, __ATOMIC_RELAXED); L_sc2_324:;
             uint32_t this_va = cpu->ecx;
             uint32_t res = 0;
             if (this_va && this_va + 28u <= cpu->mem_size) {
@@ -2366,14 +2372,14 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
             thiscall_ret(cpu, 0, res);
             return 1;
         }
-        if (strcmp(name, "?compare@?$char_traits@D@std@@SAHPBD0I@Z") == 0) {
+        if (strcmp(name, "?compare@?$char_traits@D@std@@SAHPBD0I@Z") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_325, __ATOMIC_RELAXED); L_sc2_325:;
             uint32_t a = arg32(cpu, 0), b = arg32(cpu, 1), n = arg32(cpu, 2);
             int r = (n && a + n <= cpu->mem_size && b + n <= cpu->mem_size) ? memcmp(cpu->mem + a, cpu->mem + b, n) : 0;
             cdecl_ret(cpu, (uint32_t)r);
             return 1;
         }
         if (strcmp(name, "?_Xran@_String_base@std@@SAXXZ") == 0 ||
-            strcmp(name, "?_Xlen@_String_base@std@@SAXXZ") == 0) {
+            strcmp(name, "?_Xlen@_String_base@std@@SAXXZ") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_326, __ATOMIC_RELAXED); L_sc2_326:;
             fprintf(stderr, "[msvcp80] %s!\n", name);
             cdecl_ret(cpu, 0);
             return 1;
@@ -2388,33 +2394,36 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
 
     /* ---- IMM32.dll ---- */
     if (strcasecmp(dll, "IMM32.dll") == 0) {
-        if (strcmp(name, "ImmAssociateContext") == 0)    { stdcall_ret(cpu, 2, 0u); return 1; }
-        if (strcmp(name, "ImmAssociateContextEx") == 0)  { stdcall_ret(cpu, 3, 1u); return 1; }
-        if (strcmp(name, "ImmGetContext") == 0)          { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "ImmReleaseContext") == 0)      { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "ImmCreateContext") == 0)       { stdcall_ret(cpu, 0, 0x47000001u); return 1; }
-        if (strcmp(name, "ImmDestroyContext") == 0)      { stdcall_ret(cpu, 1, 1u); return 1; }
-        if (strcmp(name, "ImmSetOpenStatus") == 0)       { stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "ImmGetOpenStatus") == 0)       { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "ImmSetCompositionWindow") == 0){ stdcall_ret(cpu, 2, 1u); return 1; }
-        if (strcmp(name, "ImmGetProperty") == 0)         { stdcall_ret(cpu, 2, 0u); return 1; }
-        if (strcmp(name, "ImmGetVirtualKey") == 0)       { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "ImmSetCompositionStringW") == 0){ stdcall_ret(cpu, 6, 1u); return 1; }
-        if (strcmp(name, "ImmGetCompositionStringW") == 0){ stdcall_ret(cpu, 4, 0u); return 1; }
-        if (strcmp(name, "ImmGetCandidateListW") == 0)   { stdcall_ret(cpu, 4, 0u); return 1; }
-        if (strcmp(name, "ImmNotifyIME") == 0)           { stdcall_ret(cpu, 4, 1u); return 1; }
-        if (strcmp(name, "ImmGetConversionStatus") == 0) { stdcall_ret(cpu, 3, 1u); return 1; }
-        if (strcmp(name, "ImmSetConversionStatus") == 0) { stdcall_ret(cpu, 3, 1u); return 1; }
-        if (strcmp(name, "ImmGetDefaultIMEWnd") == 0)    { stdcall_ret(cpu, 1, 0u); return 1; }
-        if (strcmp(name, "ImmIsUIMessageW") == 0 || strcmp(name, "ImmIsUIMessageA") == 0) { stdcall_ret(cpu, 4, 0u); return 1; }
+        if (strcmp(name, "ImmAssociateContext") == 0)    { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_327, __ATOMIC_RELAXED); L_sc2_327:; stdcall_ret(cpu, 2, 0u); return 1; }
+        if (strcmp(name, "ImmAssociateContextEx") == 0)  { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_328, __ATOMIC_RELAXED); L_sc2_328:; stdcall_ret(cpu, 3, 1u); return 1; }
+        if (strcmp(name, "ImmGetContext") == 0)          { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_329, __ATOMIC_RELAXED); L_sc2_329:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "ImmReleaseContext") == 0)      { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_330, __ATOMIC_RELAXED); L_sc2_330:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "ImmCreateContext") == 0)       { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_331, __ATOMIC_RELAXED); L_sc2_331:; stdcall_ret(cpu, 0, 0x47000001u); return 1; }
+        if (strcmp(name, "ImmDestroyContext") == 0)      { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_332, __ATOMIC_RELAXED); L_sc2_332:; stdcall_ret(cpu, 1, 1u); return 1; }
+        if (strcmp(name, "ImmSetOpenStatus") == 0)       { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_333, __ATOMIC_RELAXED); L_sc2_333:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "ImmGetOpenStatus") == 0)       { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_334, __ATOMIC_RELAXED); L_sc2_334:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "ImmSetCompositionWindow") == 0){ if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_335, __ATOMIC_RELAXED); L_sc2_335:; stdcall_ret(cpu, 2, 1u); return 1; }
+        if (strcmp(name, "ImmGetProperty") == 0)         { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_336, __ATOMIC_RELAXED); L_sc2_336:; stdcall_ret(cpu, 2, 0u); return 1; }
+        if (strcmp(name, "ImmGetVirtualKey") == 0)       { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_337, __ATOMIC_RELAXED); L_sc2_337:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "ImmSetCompositionStringW") == 0){ if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_338, __ATOMIC_RELAXED); L_sc2_338:; stdcall_ret(cpu, 6, 1u); return 1; }
+        if (strcmp(name, "ImmGetCompositionStringW") == 0){ if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_339, __ATOMIC_RELAXED); L_sc2_339:; stdcall_ret(cpu, 4, 0u); return 1; }
+        if (strcmp(name, "ImmGetCandidateListW") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_340, __ATOMIC_RELAXED); L_sc2_340:; stdcall_ret(cpu, 4, 0u); return 1; }
+        if (strcmp(name, "ImmNotifyIME") == 0)           { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_341, __ATOMIC_RELAXED); L_sc2_341:; stdcall_ret(cpu, 4, 1u); return 1; }
+        if (strcmp(name, "ImmGetConversionStatus") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_342, __ATOMIC_RELAXED); L_sc2_342:; stdcall_ret(cpu, 3, 1u); return 1; }
+        if (strcmp(name, "ImmSetConversionStatus") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_343, __ATOMIC_RELAXED); L_sc2_343:; stdcall_ret(cpu, 3, 1u); return 1; }
+        if (strcmp(name, "ImmGetDefaultIMEWnd") == 0)    { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_344, __ATOMIC_RELAXED); L_sc2_344:; stdcall_ret(cpu, 1, 0u); return 1; }
+        if (strcmp(name, "ImmIsUIMessageW") == 0 || strcmp(name, "ImmIsUIMessageA") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_345, __ATOMIC_RELAXED); L_sc2_345:; stdcall_ret(cpu, 4, 0u); return 1; }
     }
 
     /* ---- fmodex_4_28_08.dll (REAL FMOD Ex 4.28.08 engine + Ogg Vorbis/WAV mixer!) ---- */
     if (strcasecmp(dll, "fmodex_4_28_08.dll") == 0) {
+        if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_fmod, __ATOMIC_RELAXED);
+    L_sc2_fmod:;
         extern void sc2_set_active_cpu(RecompCpu *cpu);
         typedef uint32_t (*sc2_imp_fn)(RecompCpu *c, const uint32_t *a);
         typedef struct { const char *nom; int argc; int conv; sc2_imp_fn fn; } sc2_imp_def;
         extern const sc2_imp_def *sc2_audio_find(const char *nom);
+        static const sc2_imp_def *g_fmod_def[4096];
 #ifndef __PS4__
         extern void sc2_audio_sortie_definir(void (*cb)(const int16_t *, size_t, void *), void *ctx);
         extern void hal_sc2_audio_cb(const int16_t *pcm, size_t n_frames, void *ctx) __attribute__((weak));
@@ -2428,7 +2437,11 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
         }
 #endif
         sc2_set_active_cpu(cpu);
-        const sc2_imp_def *def = sc2_audio_find(name);
+        const sc2_imp_def *def = (imp_idx < 4096u) ? __atomic_load_n(&g_fmod_def[imp_idx], __ATOMIC_RELAXED) : NULL;
+        if (!def) {
+            def = sc2_audio_find(name);
+            if (def && imp_idx < 4096u) __atomic_store_n(&g_fmod_def[imp_idx], def, __ATOMIC_RELAXED);
+        }
         if (def && def->fn) {
             uint32_t a[16];
             int n = def->argc > 16 ? 16 : def->argc;
@@ -2442,9 +2455,9 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
 
     /* ---- d3d9.dll ---- */
     if (strcasecmp(dll, "d3d9.dll") == 0) {
-        if (strcmp(name, "D3DPERF_BeginEvent") == 0) { stdcall_ret(cpu, 2, 0); return 1; }
-        if (strcmp(name, "D3DPERF_EndEvent") == 0)   { stdcall_ret(cpu, 0, 0); return 1; }
-        if (strcmp(name, "Direct3DCreate9") == 0) {
+        if (strcmp(name, "D3DPERF_BeginEvent") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_346, __ATOMIC_RELAXED); L_sc2_346:; stdcall_ret(cpu, 2, 0); return 1; }
+        if (strcmp(name, "D3DPERF_EndEvent") == 0)   { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_347, __ATOMIC_RELAXED); L_sc2_347:; stdcall_ret(cpu, 0, 0); return 1; }
+        if (strcmp(name, "Direct3DCreate9") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_348, __ATOMIC_RELAXED); L_sc2_348:;
             extern void sc2_set_active_cpu(RecompCpu *cpu);
             extern uint32_t sc2_d3d9_create(uint32_t sdk);
             sc2_set_active_cpu(cpu);
@@ -2458,6 +2471,8 @@ int recomp_sc2_dispatch(RecompCpu *cpu, const char *dll, const char *name) {
 
     /* ---- d3dx9_41.dll ---- */
     if (strcasecmp(dll, "d3dx9_41.dll") == 0) {
+        if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_d3dx, __ATOMIC_RELAXED);
+    L_sc2_d3dx:;
         extern void sc2_set_active_cpu(RecompCpu *cpu);
         extern uint32_t sc2_d3dx_image_info(RecompCpu *c, const uint32_t *a);
         extern uint32_t sc2_d3dx_create_texture(RecompCpu *c, const uint32_t *a, int genre);
