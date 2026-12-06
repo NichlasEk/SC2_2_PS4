@@ -681,6 +681,11 @@ static void dlm_wrap_0(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
     pthread_mutex_unlock(&g_dlm_mtx);
 }
 static void dlm_wrap_1(RecompCpu *restrict cpu, uint8_t *restrict _mem) {
+    if (cpu->ecx < 0x10000u || cpu->ecx >= cpu->mem_size) {
+        cpu->eax = 0u;
+        cpu->esp += 4u;
+        return;
+    }
     pthread_mutex_lock(&g_dlm_mtx);
     g_dlm_fn[1](cpu, _mem);
     pthread_mutex_unlock(&g_dlm_mtx);
