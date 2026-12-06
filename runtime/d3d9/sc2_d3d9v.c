@@ -304,7 +304,7 @@ typedef struct {
     uint32_t nattr, nflux;
     struct { uint32_t loc, flux, vkfmt, offset; } attr[16];
     uint32_t stride[16];
-    uint32_t blend, src, dst, op, src_a, dst_a, op_a, masque;
+    uint32_t blend, src, dst, op, src_a, dst_a, op_a, masque, blend_factor;
     uint32_t prof;                           /* passe 7v2 : bit k = le sampler k lit une PROFONDEUR (SC2_OMBRES=1 seulement) */
     uint32_t zbiais, zpente;                 /* passe 7v3 : D3DRS DEPTHBIAS / SLOPESCALEDEPTHBIAS (SC2_OMBRES=1 seulement) */
     /* 21/10 : stencil D3D9 (op = D3DSTENCILOP, func = D3DCMP). RÉFÉRENCE exclue : état dynamique
@@ -4061,6 +4061,12 @@ static VkPipeline pipeline5(const cle_pipe *k)
         .srcAlphaBlendFactor = facteur(k->src_a), .dstAlphaBlendFactor = facteur(k->dst_a), .alphaBlendOp = operation(k->op_a),
         .colorWriteMask = k->masque & 0xF };
     VkPipelineColorBlendStateCreateInfo cb = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &cba };
+    if (k->blend_factor) {
+        cb.blendConstants[0] = (float)((k->blend_factor >> 16) & 0xFFu) / 255.f;
+        cb.blendConstants[1] = (float)((k->blend_factor >>  8) & 0xFFu) / 255.f;
+        cb.blendConstants[2] = (float)((k->blend_factor >>  0) & 0xFFu) / 255.f;
+        cb.blendConstants[3] = (float)((k->blend_factor >> 24) & 0xFFu) / 255.f;
+    }
     VkDynamicState dyn[3] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_STENCIL_REFERENCE };
     VkPipelineDynamicStateCreateInfo ds = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
                                             .dynamicStateCount = 3, .pDynamicStates = dyn };
@@ -4922,6 +4928,9 @@ int d3dv_dessiner(const d3dv_dessin *d)
     k.inst = finst;                          /* V2.2 */
     k.blend = d->blend; k.src = d->src; k.dst = d->dst; k.op = d->op; k.src_a = d->src_a; k.dst_a = d->dst_a; k.op_a = d->op_a;
     k.masque = d->masque_couleur;
+    if (d->blend && (d->src == 14 || d->src == 15 || d->dst == 14 || d->dst == 15 ||
+                     d->src_a == 14 || d->src_a == 15 || d->dst_a == 14 || d->dst_a == 15))
+        k.blend_factor = d->blend_factor;
     /* passe 7n (diagnostic) : SC2_VK_PS_DIAG=<n° de cible> (ou « tout ») → PS magenta sur les draws de cette
      * cible : la géométrie seule, indépendamment de l'ombrage du jeu */
     static int diag_lu, diag_cible = -2;
@@ -5070,6 +5079,15 @@ int d3dv_dessiner(const d3dv_dessin *d)
     float vw = V.vp[2] ? (float)V.vp[2] : (float)t->w, vh = V.vp[3] ? (float)V.vp[3] : (float)t->h;
     VkViewport vp = { (float)V.vp[0], (float)V.vp[1], vw, vh, V.zmin, V.zmax > V.zmin ? V.zmax : 1.f };
     VkRect2D sc = { { 0, 0 }, { t->w, t->h } };
+    if (d->sc_en) {
+        int32_t sx0 = d->sc[0] < 0 ? 0 : d->sc[0];
+        int32_t sy0 = d->sc[1] < 0 ? 0 : d->sc[1];
+        int32_t sx1 = d->sc[2] > (int32_t)t->w ? (int32_t)t->w : d->sc[2];
+        int32_t sy1 = d->sc[3] > (int32_t)t->h ? (int32_t)t->h : d->sc[3];
+        if (sx1 <= sx0 || sy1 <= sy0) { r = 0; goto fin; }
+        sc.offset.x = sx0; sc.offset.y = sy0;
+        sc.extent.width = (uint32_t)(sx1 - sx0); sc.extent.height = (uint32_t)(sy1 - sy0);
+    }
 #ifdef __PS4__
     if (same_pipeline && !memcmp(&vp, &ps4_scene_viewport, sizeof vp)) {
         ++g_ps4_perf.same_viewport;

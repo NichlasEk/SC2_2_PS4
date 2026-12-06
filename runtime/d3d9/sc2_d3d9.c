@@ -1504,7 +1504,15 @@ static int module_de(int sid)                       /* -1 : pas de traduction */
         }
 #endif
         si->module = t ? d3dv_module(spv, nmots, si->ps) : -2;
-        if (si->module < 0) si->module = -2;
+        if (si->module < 0) {
+            static int s_miss_log = 0;
+            if (s_miss_log < 32) {
+                s_miss_log++;
+                sc2_log("[SPV-MISS] %s %016llx (t=%d)", si->ps ? "ps" : "vs",
+                        (unsigned long long)si->hash, t != NULL);
+            }
+            si->module = -2;
+        }
     }
     return si->module >= 0 ? si->module : -1;
 }
@@ -1798,6 +1806,9 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
     if (D.rs[206]) { d.src_a = D.rs[207]; d.dst_a = D.rs[208]; d.op_a = D.rs[209]; }
     else { d.src_a = d.src; d.dst_a = d.dst; d.op_a = d.op; }
     d.masque_couleur = D.rs[168];
+    d.blend_factor = D.rs[193];
+    d.sc_en = D.rs[174];
+    memcpy(d.sc, D.scissor, sizeof d.sc);
     d.zt = D.rs[7]; d.zw = D.rs[14]; d.zf = D.rs[23]; d.cull = D.rs[22];     /* passe 7n : profondeur et culling */
     d.zbiais = D.rs[195]; d.zpente = D.rs[175];                               /* passe 7v3 : biais de profondeur */
     /* 21/10 : stencil D3D9 — les 13 D3DRS tels quels (valeurs brutes : op = D3DSTENCILOP, func = D3DCMP) */
@@ -1893,7 +1904,15 @@ static void compter_draw(uint32_t type, int indexe)
     int v = shader_id(D.vs), p = shader_id(D.ps); if (v >= 0) g_shaders[v].n_draw++; if (p >= 0) g_shaders[p].n_draw++; ui2d_compter(v);
     if (__builtin_expect(g_etats & E_DETAIL, 0)) etats_compter(type, indexe);   /* V1.3 : le seul coût par dessin */
 }
-static void lumiere(uint32_t t, uint32_t n) { g_n_lumiere++; d3dv_draw(t, n); }
+static void lumiere(uint32_t t, uint32_t n)
+{
+    g_n_lumiere++;
+#ifndef __PS4__
+    d3dv_draw(t, n);
+#else
+    (void)t; (void)n;
+#endif
+}
 static uint32_t v_DrawPrimitive(CPU *c, uint32_t s, const uint32_t *a)
 { (void)c; (void)s; compter_draw(A(0), 0); if (!d3dv_actif() || dessin_reel(A(0), A(2), 0, 0, 0, 0, A(1), NULL, 0, NULL, 0)) lumiere(A(0), A(2)); return 0; }
 /* (Type, BaseVertexIndex, MinVertexIndex, NumVertices, StartIndex, PrimCount) */

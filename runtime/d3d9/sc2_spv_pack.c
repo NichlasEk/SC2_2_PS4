@@ -38,7 +38,10 @@ __attribute__((weak)) void sc2_log(const char *fmt, ...)
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
-static const uint8_t *g_base;     /* mmap du pack, ou NULL */
+static const uint8_t *g_base;     /* mmap du pack, ou header+index sur PS4 (NULL si absent) */
+#ifdef __PS4__
+static int g_fd = -1;             /* descripteur gardé ouvert pour lecture à la demande (pread) */
+#endif
 static uint64_t g_taille;         /* taille du fichier, vérifiée contre l'en-tête */
 static uint32_t g_n;              /* entrées de l'index */
 static char g_chemin[1024];       /* chemin du pack ouvert ("" : aucun) */
@@ -89,12 +92,17 @@ static int ouvrir_interne(const char *chemin)
     off_t end_off = lseek(fd, 0, SEEK_END);
     if (end_off < 64) { close(fd); noter_absence("%s : fichier trop petit", chemin); return -1; }
     uint64_t taille = (uint64_t)end_off;
-    if (lseek(fd, 0, SEEK_SET) < 0) { close(fd); noter_absence("%s : seek failed", chemin); return -1; }
-    /* The pack remains CPU-readable for the process lifetime. Keep it off
-     * the heap used for compiled shaders and D3DX temporary buffers. */
+    uint8_t hdr[64];
+    ssize_t hn = pread(fd, hdr, sizeof hdr, 0);
+    if (hn != (ssize_t)sizeof hdr) { close(fd); noter_absence("%s : lecture en-tête échouée", chemin); return -1; }
+    uint32_t n;
+    if (valider_index(chemin, hdr, taille, &n)) { close(fd); return -1; }
+    /* Load ONLY header + sorted 96-byte index (~7 MB for all 75k shaders);
+     * individual SPIR-V blobs are read on demand via pread() once per unique shader. */
+    size_t idx_bytes = 64u + (size_t)n * SPV_PACK_ENTREE;
     ps4_log_memory("before-shader-pack");
     const size_t page = 16384;
-    size_t mapped = ((size_t)taille + page - 1) & ~(page - 1);
+    size_t mapped = (idx_bytes + page - 1) & ~(page - 1);
     off_t offset = 0;
     void *direct = NULL;
     if (!sceKernelAllocateDirectMemory(0, (off_t)sceKernelGetDirectMemorySize(),
@@ -104,26 +112,29 @@ static int ouvrir_interne(const char *chemin)
             direct = NULL;
         }
     }
-    uint8_t *buf = direct ? direct : malloc((size_t)taille);
-    if (!buf) { close(fd); noter_absence("%s : malloc échoué", chemin); return -1; }
+    uint8_t *buf = direct ? direct : malloc(idx_bytes);
+    if (!buf) { close(fd); noter_absence("%s : malloc index échoué", chemin); return -1; }
     size_t got = 0;
-    while (got < (size_t)taille) {
-        ssize_t n = read(fd, buf + got, (size_t)taille - got);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        got += (size_t)n;
+    while (got < idx_bytes) {
+        ssize_t r = pread(fd, buf + got, idx_bytes - got, (off_t)got);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        got += (size_t)r;
     }
-    close(fd);
-    if (got != (size_t)taille) {
+    if (got != idx_bytes) {
+        close(fd);
         if (direct) {
             sceKernelMunmap(direct, mapped);
             sceKernelReleaseDirectMemory(offset, mapped);
         } else free(buf);
-        noter_absence("%s : lecture incomplète", chemin);
+        noter_absence("%s : lecture index incomplète", chemin);
         return -1;
     }
+    if (g_fd >= 0) close(g_fd);
+    g_fd = fd;
     ps4_log_memory("after-shader-pack");
-    sc2_log("[shader-pack] storage=%s bytes=%llu", direct ? "WB_ONION" : "heap", (unsigned long long)taille);
+    sc2_log("[shader-pack] storage=%s index_bytes=%zu file_bytes=%llu",
+            direct ? "WB_ONION" : "heap", idx_bytes, (unsigned long long)taille);
     const uint8_t *base = buf;
 #else
     struct stat st;
@@ -132,20 +143,13 @@ static int ouvrir_interne(const char *chemin)
     const uint8_t *base = mmap(NULL, (size_t)taille, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);   /* le mapping vit sa vie : jamais défait, descripteur inutile */
     if (base == MAP_FAILED) { noter_absence("%s : mmap échoué", chemin); return -1; }
-#endif
 
     uint32_t n;
     if (valider_index(chemin, base, taille, &n)) {
-#ifdef __PS4__
-        if (direct) {
-            sceKernelMunmap(buf, mapped);
-            sceKernelReleaseDirectMemory(offset, mapped);
-        } else free(buf);
-#else
         munmap((void *)base, (size_t)taille);
-#endif
         return -1;
     }
+#endif
 
     free(g_journal);   /* état de l'éventuel pack précédent (son mmap, lui, reste) */
     g_journal = calloc((n + 7) / 8, 1);   /* NULL si pénurie : une entrée invalide sera ressignalée à chaque recherche */
@@ -224,9 +228,35 @@ int sc2_spv_pack_chercher(uint64_t hash, int ps, sc2_spv_pack_entree *e)
     else if (off_spv % 16 != 0) probleme = "off_spv non aligné sur 16";
     else if (off_spv > g_taille || 4 * ((uint64_t)nmots + nmots_ombre) > g_taille - off_spv)   /* somme sur 64 bits : pas de débordement */
         probleme = "blob hors du fichier";
+#ifdef __PS4__
+    uint8_t *blob = NULL;
+    if (!probleme) {
+        size_t blob_bytes = (size_t)4 * ((size_t)nmots + nmots_ombre);
+        blob = (uint8_t *)malloc(blob_bytes);
+        if (!blob || g_fd < 0) {
+            free(blob);
+            blob = NULL;
+            probleme = "lecture blob (oom/fd)";
+        } else {
+            size_t got = 0;
+            while (got < blob_bytes) {
+                ssize_t r = pread(g_fd, blob + got, blob_bytes - got, (off_t)(off_spv + got));
+                if (r < 0 && errno == EINTR) continue;
+                if (r <= 0) break;
+                got += (size_t)r;
+            }
+            if (got != blob_bytes) probleme = "lecture blob incomplète";
+            else if (rd_u32(blob) != SPV_PACK_MOT) probleme = "premier mot != 0x07230203";
+            else if (nmots_ombre && rd_u32(blob + (size_t)4 * nmots) != SPV_PACK_MOT)
+                probleme = "variante « ombres » : premier mot != 0x07230203";
+            if (probleme) { free(blob); blob = NULL; }
+        }
+    }
+#else
     else if (rd_u32(g_base + off_spv) != SPV_PACK_MOT) probleme = "premier mot != 0x07230203";
     else if (nmots_ombre && rd_u32(g_base + off_spv + (uint64_t)4 * nmots) != SPV_PACK_MOT)
         probleme = "variante « ombres » : premier mot != 0x07230203";
+#endif
     if (probleme) {   /* entrée invalide = non trouvée, journalisée une seule fois */
         if (g_journal && !(g_journal[lo / 8] >> (lo % 8) & 1)) {
             g_journal[lo / 8] |= (uint8_t)(1u << (lo % 8));
@@ -243,9 +273,15 @@ int sc2_spv_pack_chercher(uint64_t hash, int ps, sc2_spv_pack_entree *e)
     memcpy(e->entrees, ent + 32, sizeof e->entrees);
     memcpy(e->samplers, ent + 80, sizeof e->samplers);
     e->nmots = nmots;
+#ifdef __PS4__
+    e->spv = (const uint32_t *)blob;
+    e->nmots_ombre = nmots_ombre;
+    e->spv_ombre = nmots_ombre ? (const uint32_t *)(blob + (size_t)4 * nmots) : NULL;
+#else
     e->spv = (const uint32_t *)(g_base + off_spv);   /* off_spv multiple de 16 : pointeur aligné */
     e->nmots_ombre = nmots_ombre;
     e->spv_ombre = nmots_ombre ? (const uint32_t *)(g_base + off_spv + (uint64_t)4 * nmots) : NULL;
+#endif
     return 1;
 }
 
