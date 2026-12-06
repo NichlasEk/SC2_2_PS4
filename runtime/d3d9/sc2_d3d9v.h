@@ -147,5 +147,6 @@ int d3dv_en_vol(void);                      /* 1 : deux frames en vol ; 0 : sync
  * les frames en vol (une cible en usage est gardée) ; compteurs pour [MEM]. */
 void d3dv_oublier(const uint32_t *objs, int n);
 void d3dv_oublis(uint64_t *tex, uint64_t *tam, int *tex_vivantes, int *tam_vivants, uint64_t *cibles, int *cibles_vivantes);
+void d3dv_rt_sync(void);
 
 #endif

@@ -272,6 +272,16 @@ static struct {
 #endif
 } V = { .rendu = -1, .rendu_ds = -1, .rt = -1, .ds = -1 };
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+#ifdef __PS4__
+static pthread_mutex_t g_tex_cache_mu = PTHREAD_MUTEX_INITIALIZER;
+static void rt_init_ps4(void);
+static int rt_try_enqueue_tex_reupload(uint64_t cle, int genre, uint32_t w, uint32_t h,
+                                       uint32_t d, uint32_t fmt, uint32_t niveaux,
+                                       const void *donnees, uint32_t taille, uint32_t gen);
+#define D3DV_RT_FN(ret, name) static ret name##_impl
+#else
+#define D3DV_RT_FN(ret, name) ret name
+#endif
 
 /* ---- passe 5d : état des draws réels ------------------------------------------ */
 #define MAX_MODULES  16384  /* passe 7q : un module par shader traduit utilisé (mission > 1 024) ; passe 10t : ≈ 500 par mission,
@@ -1343,6 +1353,9 @@ int d3dv_init(void)
     if (!V.essaye) { V.essaye = 1; V.actif = init_interne(); }
     int a = V.actif;
     pthread_mutex_unlock(&g_mu);
+#ifdef __PS4__
+    if (a) rt_init_ps4();
+#endif
     return a;
 }
 int d3dv_actif(void) { return V.actif; }
@@ -1913,10 +1926,13 @@ static void tam_retirer(int id)                      /* sous g_mu : pierre tomba
         h = (h + 1) & HACHE_TAM_MASQUE;
     }
 }
-void d3dv_oublier(const uint32_t *objs, int n)
+D3DV_RT_FN(void, d3dv_oublier)(const uint32_t *objs, int n)
 {
     if (!V.actif || n <= 0) return;
     pthread_mutex_lock(&g_mu);
+#ifdef __PS4__
+    pthread_mutex_lock(&g_tex_cache_mu);
+#endif
     int vu = 0;
     for (int i = 0; i < n; i++) {
         int id = tex_trouver(objs[i]);
@@ -1947,6 +1963,9 @@ void d3dv_oublier(const uint32_t *objs, int n)
     if (g_cib_tombes > (int)(HACHE_CIBLES_TAILLE / 4)) hache_refaire(g_hache_cibles, HACHE_CIBLES_TAILLE, 2);
     if (g_tam_tombes > (int)(HACHE_TAM_TAILLE / 4)) hache_refaire(g_hache_tam, HACHE_TAM_TAILLE, 0);
     if (vu) R.epoque++;
+#ifdef __PS4__
+    pthread_mutex_unlock(&g_tex_cache_mu);
+#endif
     pthread_mutex_unlock(&g_mu);
 }
 void d3dv_oublis(uint64_t *tex, uint64_t *tam, int *tex_vivantes, int *tam_vivants, uint64_t *cibles, int *cibles_vivantes)
@@ -2115,7 +2134,26 @@ int d3dv_ombres(void)
 int d3dv_cible(uint64_t cle, uint32_t w, uint32_t h, uint32_t fmt, int profondeur)
 {
     if (!V.actif || !w || !h || w > 16384 || h > 16384) return -1;
+#ifdef __PS4__
+    pthread_mutex_lock(&g_tex_cache_mu);
+    {
+        int id_fast = cible_trouver(cle);
+        if (id_fast >= 0) {
+            cible *tf = &V.c[id_fast];
+            int prof_fast = profondeur || fmt_profondeur(fmt);
+            if (tf->w == w && tf->h == h && tf->prof == prof_fast && tf->fmt == fmt) {
+                pthread_mutex_unlock(&g_tex_cache_mu);
+                return id_fast;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_tex_cache_mu);
+    d3dv_rt_sync();
+#endif
     pthread_mutex_lock(&g_mu);
+#ifdef __PS4__
+    pthread_mutex_lock(&g_tex_cache_mu);
+#endif
     int prof = profondeur || fmt_profondeur(fmt);
     int id = cible_trouver(cle);   /* passe 10r */
     if (id >= 0) {
@@ -2140,13 +2178,16 @@ int d3dv_cible(uint64_t cle, uint32_t w, uint32_t h, uint32_t fmt, int profondeu
                 LOG("[VK] cible n°%d : %u×%u D3DFMT %u → VkFormat %d%s", id, w, h, fmt, (int)t->vf, prof ? " (profondeur)" : "");
         }
     }
+#ifdef __PS4__
+    pthread_mutex_unlock(&g_tex_cache_mu);
+#endif
     pthread_mutex_unlock(&g_mu);
     return id;
 }
 
 /* Passe 7w : StretchRect D3D9 entre deux cibles (surfaces de rendu, niveaux de textures RENDERTARGET, backbuffer) :
  * vkCmdBlitImage avec mise à l'échelle. rs/rd : RECT D3D9 (gauche, haut, droite, bas) ou NULL = surface entière. */
-int d3dv_copier(int src, const int32_t *rs, int dst, const int32_t *rd, int lineaire)
+D3DV_RT_FN(int, d3dv_copier)(int src, const int32_t *rs, int dst, const int32_t *rd, int lineaire)
 {
     if (!V.actif || src < 0 || dst < 0 || src >= V.nc || dst >= V.nc || src == dst) return -1;
     pthread_mutex_lock(&g_mu);
@@ -2182,11 +2223,11 @@ int d3dv_copier(int src, const int32_t *rs, int dst, const int32_t *rd, int line
 }
 /* Passe 7v2 : slots vus liés à une profondeur pour un module PS (bit k) — pour le traducteur / la recapture. */
 uint32_t d3dv_profondeur_module(int ps) { return ps >= 0 && ps < MAX_MODULES ? R.prof_module[ps] : 0; }
-int d3dv_rt_courante(void) { return V.actif ? V.rt : -1; }
+D3DV_RT_FN(int, d3dv_rt_courante)(void) { return V.actif ? V.rt : -1; }
 
-void d3dv_rt(int id) { if (V.actif) V.rt = id >= 0 && id < V.nc && !V.c[id].prof ? id : -1; }
-void d3dv_ds(int id) { if (V.actif) V.ds = id >= 0 && id < V.nc && V.c[id].prof ? id : -1; }
-void d3dv_viewport(uint32_t x, uint32_t y, uint32_t w, uint32_t h, float zmin, float zmax)
+D3DV_RT_FN(void, d3dv_rt)(int id) { if (V.actif) V.rt = id >= 0 && id < V.nc && !V.c[id].prof ? id : -1; }
+D3DV_RT_FN(void, d3dv_ds)(int id) { if (V.actif) V.ds = id >= 0 && id < V.nc && V.c[id].prof ? id : -1; }
+D3DV_RT_FN(void, d3dv_viewport)(uint32_t x, uint32_t y, uint32_t w, uint32_t h, float zmin, float zmax)
 {
     V.vp[0] = x; V.vp[1] = y; V.vp[2] = w; V.vp[3] = h; V.zmin = zmin; V.zmax = zmax;
 }
@@ -2242,7 +2283,7 @@ static int ps4_clear_stencil(uint32_t n, const int32_t *rects, uint32_t referenc
 }
 #endif
 
-void d3dv_clear(uint32_t n, const int32_t *rects, uint32_t flags, uint32_t couleur, float z, uint32_t stencil)
+D3DV_RT_FN(void, d3dv_clear)(uint32_t n, const int32_t *rects, uint32_t flags, uint32_t couleur, float z, uint32_t stencil)
 {
     if (!V.actif) return;
     pthread_mutex_lock(&g_mu);
@@ -2320,7 +2361,7 @@ void d3dv_clear(uint32_t n, const int32_t *rects, uint32_t flags, uint32_t coule
     pthread_mutex_unlock(&g_mu);
 }
 
-void d3dv_scene(int debut) { (void)debut; if (V.actif) { pthread_mutex_lock(&g_mu); cb_ouvrir(); pthread_mutex_unlock(&g_mu); } }
+D3DV_RT_FN(void, d3dv_scene)(int debut) { (void)debut; if (V.actif) { pthread_mutex_lock(&g_mu); cb_ouvrir(); pthread_mutex_unlock(&g_mu); } }
 
 /* ---- Draw : « mode lumière » ---------------------------------------------------- */
 static VkPipeline pipeline_pour(VkFormat f, VkFormat df)
@@ -2387,7 +2428,7 @@ static VkPipeline pipeline_pour(VkFormat f, VkFormat df)
     return p;
 }
 
-void d3dv_draw(uint32_t prim, uint32_t nprim)
+D3DV_RT_FN(void, d3dv_draw)(uint32_t prim, uint32_t nprim)
 {
     (void)prim;
     if (!V.actif) return;
@@ -2470,6 +2511,7 @@ static int relire(int id, uint8_t *rgba)   /* sous g_mu ; rgba = w*h*4 */
 void d3dv_vider_cibles(const char *dir, uint32_t frame)
 {
     if (!V.actif) return;
+    d3dv_rt_sync();
     mkdir(dir, 0755);
     pthread_mutex_lock(&g_mu);
     for (int i = 0; i < V.nc; i++) {
@@ -2492,6 +2534,7 @@ void d3dv_vider_cibles(const char *dir, uint32_t frame)
 int d3dv_lire(int id, uint8_t *rgba)
 {
     if (!V.actif || id < 0 || id >= V.nc) return -1;
+    d3dv_rt_sync();
     pthread_mutex_lock(&g_mu);
     int r = relire(id, rgba);
     pthread_mutex_unlock(&g_mu);
@@ -2885,7 +2928,7 @@ static int ps4_swapchain_present(int id) {
 }
 #endif
 
-int d3dv_present(int id, const char *chemin, double moy[3])
+D3DV_RT_FN(int, d3dv_present)(int id, const char *chemin, double moy[3])
 {
     if (!V.actif) return -1;
     if (&sc2_att_present) sc2_att_present();   /* SC2_ATTENTES : marque CE fil « jeu » (faible : absent de test_d3d9v) */
@@ -3162,6 +3205,7 @@ static void bilan5(void);
 void d3dv_bilan(void)
 {
     if (!V.actif) return;
+    d3dv_rt_sync();
     bilan5();
     if (CH.actif) {   /* passe 10s (chrono GPU) : dernière fenêtre (incomplète), puis total du run */
         static char l[2304];
@@ -3341,6 +3385,7 @@ static int prets5(void)
 int d3dv_module(const uint32_t *spv, uint32_t nmots, int ps)
 {
     if (!V.actif) return -1;
+    d3dv_rt_sync();
     pthread_mutex_lock(&g_mu);
     int id = -1;
     if (R.nmod >= MAX_MODULES) {
@@ -3732,31 +3777,18 @@ static void noter_fmt(uint32_t f, int conv, int nouvelle, uint64_t octets, uint3
     if (niv > g_tfmt[i].nivmax) g_tfmt[i].nivmax = niv;
 }
 
-int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32_t d, uint32_t fmt, uint32_t niveaux,
-                         const void *donnees, uint32_t taille, uint32_t gen)
+static int d3dv_texture_niveaux_impl(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32_t d, uint32_t fmt, uint32_t niveaux,
+                                     const void *donnees, uint32_t taille, uint32_t gen)
 {
-    if (!V.actif || !w || !h) return -1;
-#ifdef __PS4__
-    if (genre != 2) return -1; /* vulkan-ps4 only supports 2D mipLevels=1 uploads */
-    niveaux = 1;
-#endif
     uint32_t faces = genre == 3 ? 6 : 1;                       /* cube (passe 7l) : 6 faces × chaîne, ordre DDS */
     pthread_mutex_lock(&g_mu);
+#ifdef __PS4__
+    pthread_mutex_lock(&g_tex_cache_mu);
+#endif
     int id = -1;
     if (!prets5()) goto fin;
 #ifdef __PS4__
     const int cached = tex_trouver(cle);
-    if (cached >= 0) {
-        const tex5 *entry = &R.t[cached];
-        if (entry->img && entry->vue && entry->gen == gen && gen != ~0u &&
-            entry->w == w && entry->h == h && entry->fmt == fmt &&
-            entry->genre == 2 && entry->d == 1 && entry->niv == 1 &&
-            donnees && taille >= taille_niveau(fmt, w, h, 1)) {
-            ++g_ps4_perf.texture_reuses;
-            id = cached;
-            goto fin;
-        }
-    }
 #endif
     fmt_tex ft;
     if (vk_tex(fmt, &ft)) { R.n_tex_ko++; goto fin; }
@@ -3896,8 +3928,46 @@ int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32
         } else R.n_tex_ko++;
     } else if (nouvelle) noter_fmt(fmt, ft.conv, 1, 0, niveaux);
 fin:
+#ifdef __PS4__
+    pthread_mutex_unlock(&g_tex_cache_mu);
+#endif
     pthread_mutex_unlock(&g_mu);
     return id;
+}
+int d3dv_texture_niveaux(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32_t d, uint32_t fmt, uint32_t niveaux,
+                         const void *donnees, uint32_t taille, uint32_t gen)
+{
+    if (!V.actif || !w || !h) return -1;
+#ifdef __PS4__
+    if (genre != 2) return -1; /* vulkan-ps4 only supports 2D mipLevels=1 uploads */
+    niveaux = 1;
+    uint32_t lvl0_bytes = taille_niveau(fmt, w, h, 1);
+    int reupload_id = -1;
+    pthread_mutex_lock(&g_tex_cache_mu);
+    {
+        const int cached_fast = tex_trouver(cle);
+        if (cached_fast >= 0) {
+            const tex5 *entry = &R.t[cached_fast];
+            if (entry->img && entry->vue &&
+                entry->w == w && entry->h == h && entry->fmt == fmt &&
+                entry->genre == 2 && entry->d == 1 && entry->niv == 1 &&
+                donnees && taille >= lvl0_bytes) {
+                if (entry->gen == gen && gen != ~0u) {
+                    __atomic_fetch_add(&g_ps4_perf.texture_reuses, 1u, __ATOMIC_RELAXED);
+                    pthread_mutex_unlock(&g_tex_cache_mu);
+                    return cached_fast;
+                }
+                reupload_id = cached_fast;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_tex_cache_mu);
+    if (reupload_id >= 0 && rt_try_enqueue_tex_reupload(cle, genre, w, h, 1, fmt, 1, donnees, lvl0_bytes, gen)) {
+        return reupload_id;
+    }
+    d3dv_rt_sync();
+#endif
+    return d3dv_texture_niveaux_impl(cle, genre, w, h, d, fmt, niveaux, donnees, taille, gen);
 }
 int d3dv_texture(uint64_t cle, int genre, uint32_t w, uint32_t h, uint32_t d, uint32_t fmt,
                  const void *donnees, uint32_t taille, uint32_t gen)
@@ -4650,7 +4720,7 @@ static void ps4_pack_large(const d3dv_dessin *d, float *dst)
 
 #endif
 
-int d3dv_dessiner(const d3dv_dessin *d)
+D3DV_RT_FN(int, d3dv_dessiner)(const d3dv_dessin *d)
 {
     if (!V.actif) return -1;
     pthread_mutex_lock(&g_mu);
@@ -5368,4 +5438,6 @@ static void bilan5(void)
                (unsigned long long)(R.n_sets_liberes + V.empl[V.cur].pool_en_cours), (unsigned long long)R.n_pool_raz,
                (unsigned long long)R.n_pool_plein, R.pool_max, POOL_SETS);
 }
+
+#include "sc2_d3d9_rt.inc"
 #endif   /* SC2_D3D9V_TABLE_VOLATILS : fin du backend complet (début sous l'en-tête) */

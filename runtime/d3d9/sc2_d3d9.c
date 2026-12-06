@@ -342,8 +342,100 @@ static com_meth M_VOL[] = { IUNK, RES, BASETEX, { "GetLevelDesc", 2, vo_GetLevel
 /* passe 10r : chaque Lock avance O_GEN du tampon (offset 52, déjà la génération des textures —
  * pour un VB/IB il n'avait AUCUN usage : cf. b_GetDesc, m_Release, buf_of) ; le backend Vulkan
  * recopie un tampon statique mis en cache dont la génération a changé. */
+#ifdef __PS4__
+/* Zero-copy 4-slot rotating backing store for D3DUSAGE_DYNAMIC VBs/IBs so the
+ * PS4 Render Thread reads dynamic geometry directly from guest memory without
+ * copying megabytes into staging on every draw. */
+#define DYN_RING_CAP 64
+static struct {
+    uint32_t obj, sz, slot;
+    uint32_t buf[4];
+    uint32_t frame[4];
+} g_dyn_ring[DYN_RING_CAP];
+
+static void dyn_ring_forget(uint32_t s)
+{
+    for (int i = 0; i < DYN_RING_CAP; ++i) {
+        if (g_dyn_ring[i].obj == s) { g_dyn_ring[i].obj = 0; break; }
+    }
+}
+
+uint32_t sc2_frames_presentees(void);
+
+static uint32_t dyn_ring_lock(uint32_t s, uint32_t offset, uint32_t flags)
+{
+    uint32_t sz = rd32(s + O_W);
+    if (!sz) sz = 16;
+    uint32_t cur_f = sc2_frames_presentees() + 1u;
+    int idx = -1, free_i = -1;
+    for (int i = 0; i < DYN_RING_CAP; ++i) {
+        if (g_dyn_ring[i].obj == s) { idx = i; break; }
+        if (free_i < 0 && g_dyn_ring[i].obj == 0) free_i = i;
+    }
+    if (idx < 0 && free_i >= 0) {
+        idx = free_i;
+        memset(&g_dyn_ring[idx], 0, sizeof g_dyn_ring[idx]);
+        g_dyn_ring[idx].obj = s;
+        g_dyn_ring[idx].sz = sz;
+        uint32_t b0 = buf_of(s, sz);
+        g_dyn_ring[idx].buf[0] = b0;
+        g_dyn_ring[idx].frame[0] = cur_f;
+        return b0 + offset;
+    }
+    if (idx < 0) {
+        if (rd32(s + O_GEN) > 0 && !(flags & 0x1000u)) d3dv_rt_sync();
+        return buf_of(s, sz) + offset;
+    }
+    /* D3DLOCK_NOOVERWRITE (0x1000): appends to unused tail of current slot */
+    if (flags & 0x1000u) {
+        uint32_t sl = g_dyn_ring[idx].slot;
+        g_dyn_ring[idx].frame[sl] = cur_f;
+        uint32_t b = g_dyn_ring[idx].buf[sl];
+        if (!b || g_dyn_ring[idx].sz < sz) {
+            b = sc2_alloc_de(sz, mo_de(s));
+            g_dyn_ring[idx].buf[sl] = b;
+            g_dyn_ring[idx].sz = sz;
+        }
+        wr32(s + O_BUF, b); wr32(s + O_SIZE, sz);
+        return b + offset;
+    }
+    /* D3DLOCK_DISCARD (0x2000) or full overwrite at offset 0: rotate slot */
+    if ((flags & 0x2000u) || offset == 0u) {
+        uint32_t sl = (g_dyn_ring[idx].slot + 1u) & 3u;
+        if (g_dyn_ring[idx].buf[sl] && g_dyn_ring[idx].frame[sl] + 1u >= cur_f) {
+            d3dv_rt_sync();
+        }
+        if (!g_dyn_ring[idx].buf[sl] || g_dyn_ring[idx].sz < sz) {
+            g_dyn_ring[idx].buf[sl] = sc2_alloc_de(sz, mo_de(s));
+            g_dyn_ring[idx].sz = sz;
+        }
+        g_dyn_ring[idx].slot = sl;
+        g_dyn_ring[idx].frame[sl] = cur_f;
+        uint32_t b = g_dyn_ring[idx].buf[sl];
+        wr32(s + O_BUF, b); wr32(s + O_SIZE, sz);
+        return b + offset;
+    }
+    /* Partial overwrite without NOOVERWRITE: drain Render Thread first */
+    d3dv_rt_sync();
+    uint32_t sl = g_dyn_ring[idx].slot;
+    g_dyn_ring[idx].frame[sl] = cur_f;
+    return g_dyn_ring[idx].buf[sl] + offset;
+}
+#endif
+
 static uint32_t b_Lock(CPU *c, uint32_t s, const uint32_t *a)
-{ (void)c; uint32_t b = buf_of(s, rd32(s + O_W)); wr32(A(2), b + A(0));
+{ (void)c;
+  uint32_t b;
+#ifdef __PS4__
+  if (rd32(s + O_USAGE) & 0x200u) {
+      b = dyn_ring_lock(s, A(0), A(3));
+      wr32(A(2), b);
+      wr32(s + O_GEN, rd32(s + O_GEN) + 1);
+      return 0;
+  }
+  if (rd32(s + O_GEN) > 0) d3dv_rt_sync();
+#endif
+  b = buf_of(s, rd32(s + O_W)); wr32(A(2), b + A(0));
   wr32(s + O_GEN, rd32(s + O_GEN) + 1); return 0; }
 static uint32_t b_GetDesc(CPU *c, uint32_t s, const uint32_t *a)
 {
@@ -728,6 +820,10 @@ static void zomb_mettre(uint32_t o)
 }
 static void liberable(uint32_t s)
 {
+#ifdef __PS4__
+    uint32_t k = rd32(s + O_KIND);
+    if (k == 6 || k == 7) dyn_ring_forget(s);
+#endif
     if (genre_rendable(s)) { zomb_mettre(s); return; }
     if (rd32(s + O_VTBL) == K_SURF.vtbl) {           /* surface de niveau : son conteneur à zéro l'attendait peut-être */
         uint32_t p = rd32(s + O_AUX);
