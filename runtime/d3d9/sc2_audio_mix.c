@@ -291,12 +291,16 @@ static void audio_onion_init(void)
     }
 }
 
+static pthread_mutex_t g_aonion_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_sound_mu  = PTHREAD_MUTEX_INITIALIZER;
+
 static void *audio_onion_alloc(size_t n)
 {
     if (!n) n = 16;
     n = (n + 15u) & ~(size_t)15u;
+    pthread_mutex_lock(&g_aonion_mu);
     audio_onion_init();
-    if (!g_aonion_head) return malloc(n);
+    if (!g_aonion_head) { pthread_mutex_unlock(&g_aonion_mu); return malloc(n); }
     for (AudioOnionBlk *b = g_aonion_head; b; b = b->next) {
         if (!b->used && b->size >= n) {
             if (b->size >= n + sizeof(AudioOnionBlk) + 64u) {
@@ -309,15 +313,18 @@ static void *audio_onion_alloc(size_t n)
             }
             b->used = 1;
             g_aonion_used += b->size;
+            pthread_mutex_unlock(&g_aonion_mu);
             return (void *)(b + 1);
         }
     }
+    pthread_mutex_unlock(&g_aonion_mu);
     return malloc(n);
 }
 
 static void audio_onion_free(void *p)
 {
     if (!p) return;
+    pthread_mutex_lock(&g_aonion_mu);
     if (g_aonion_base && (uint8_t *)p >= g_aonion_base &&
         (uint8_t *)p < g_aonion_base + AUDIO_ONION_BYTES) {
         AudioOnionBlk *b = ((AudioOnionBlk *)p) - 1;
@@ -338,8 +345,10 @@ static void audio_onion_free(void *p)
                 }
             }
         }
+        pthread_mutex_unlock(&g_aonion_mu);
         return;
     }
+    pthread_mutex_unlock(&g_aonion_mu);
     free(p);
 }
 
@@ -761,7 +770,11 @@ static uint32_t m_init(CPU *c, const uint32_t *a)                /* (maxcanaux, 
 }
 static uint32_t m_createSound(CPU *c, const uint32_t *a)        /* (nom|données, mode, exinfo*, Sound**) */
 {
+#ifdef __PS4__
+    pthread_mutex_lock(&g_sound_mu);
+#else
     pthread_mutex_lock(&X.mu);
+#endif
     uint32_t o = 0;
     const char *nom = (A(2) & (M_OPENMEMORY | M_OPENMEMORY_P)) ? "" : (const char *)GPTR(A(1));
     int r = A(1) ? son_creer(c, nom, A(1), A(2), A(3), &o) : ERR_INVALID_PARAM;
@@ -772,7 +785,11 @@ static uint32_t m_createSound(CPU *c, const uint32_t *a)        /* (nom|données
     }
     JOURNAL("createSound « %s » mode 0x%X → %d (Sound 0x%08X, System 0x%08X)", (A(2) & (M_OPENMEMORY | M_OPENMEMORY_P)) ? "<mémoire>" : nom,
             A(2), r, r ? 0 : o, A(0));
+#ifdef __PS4__
+    pthread_mutex_unlock(&g_sound_mu);
+#else
     pthread_mutex_unlock(&X.mu);
+#endif
     return (uint32_t)r;
 }
 static uint32_t jouer(CPU *c, uint32_t sys, uint32_t index, uint32_t son, int pause, uint32_t *objet)
@@ -945,6 +962,9 @@ static uint32_t m_update(CPU *c, const uint32_t *a)
 static uint32_t s_release(CPU *c, const uint32_t *a)
 {
     (void)c; pthread_mutex_lock(&X.mu);
+#ifdef __PS4__
+    pthread_mutex_lock(&g_sound_mu);
+#endif
     son_t *s = son_de(A(0));
     if (s) {
         int id = (int)(s - X.s);
@@ -955,6 +975,9 @@ static uint32_t s_release(CPU *c, const uint32_t *a)
         audio_onion_free(s->brut);
         memset(s, 0, sizeof *s);
     }
+#ifdef __PS4__
+    pthread_mutex_unlock(&g_sound_mu);
+#endif
     pthread_mutex_unlock(&X.mu);
     return s ? 0 : ERR_INVALID_HANDLE;
 }

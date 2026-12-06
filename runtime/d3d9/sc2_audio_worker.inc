@@ -113,6 +113,13 @@ int sc2_audio_enter(const char *method, CPU *c, const uint32_t *args, uint32_t *
             return 1;
         }
     }
+#ifdef __PS4__
+    if (audio.frames && !strcmp(method, "System::createSound")) {
+        pthread_mutex_unlock(&audio.mu);
+        *result = m_createSound(c, args);
+        return 1;
+    }
+#endif
     if (audio.frames && !audio.clock_mismatches && !strcmp(method, "System::getDSPClock")) {
         write_dsp_clock(args, audio.job_end_clock);
         *result = 0;

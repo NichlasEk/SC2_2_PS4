@@ -41,8 +41,36 @@ const char *volatile g_ps4_wd_phase = "boot";
 const char *volatile g_ps4_wd_flip_stage = "idle";
 volatile uint32_t g_ps4_wd_detail = 0;
 volatile uint32_t g_ps4_wd_ret = 0;
-static void ps4_wd_sigusr1(int sig) {
-    (void)sig;
+/* Flag-gated 500-sample SA_SIGINFO CPU PC profiler (only active if /data/sc2/profile.flag exists) */
+#define PS4_PROF_SAMPLES 500
+static volatile int g_ps4_prof_active = 0;
+static volatile int g_ps4_prof_count = 0;
+static uintptr_t g_ps4_prof_pcs[PS4_PROF_SAMPLES];
+
+static void ps4_wd_sigusr1(int sig, siginfo_t *si, void *uctx) {
+    (void)sig; (void)si;
+    uintptr_t ref = (uintptr_t)&ps4_wd_sigusr1;
+    uintptr_t base = ref & ~(uintptr_t)0xFFFFFu;
+    if (g_ps4_prof_active) {
+        int idx = g_ps4_prof_count;
+        if (idx < PS4_PROF_SAMPLES) {
+            uintptr_t hit = 0;
+            if (uctx) {
+                const uintptr_t *words = (const uintptr_t *)uctx;
+                /* Scan FreeBSD ucontext_t/mcontext_t for exact interrupted RIP in sc2_recomp.elf */
+                for (int w = 4; w < 48; ++w) {
+                    uintptr_t a = words[w];
+                    if (a >= base + 0x1000u && a < base + 0x8000000u && (a < ref || a > ref + 0x400u)) {
+                        hit = a - base;
+                        break;
+                    }
+                }
+            }
+            g_ps4_prof_pcs[idx] = hit;
+            g_ps4_prof_count = idx + 1;
+        }
+        return;
+    }
     void **fp = (void **)__builtin_frame_address(0);
     uintptr_t bt[10] = { 0 };
     for (int i = 0; i < 10 && fp && ((uintptr_t)fp & 7u) == 0 && (uintptr_t)fp > 0x10000u; ++i) {
@@ -60,12 +88,55 @@ static void ps4_wd_sigusr1(int sig) {
              (unsigned long)bt[9]);
     ps4_trace(m);
 }
+static void ps4_prof_dump(uint64_t f0, uint64_t f1) {
+    int n = g_ps4_prof_count;
+    char m[256];
+    snprintf(m, sizeof(m), "[CPU-PROF] done samples=%d frames=%llu..%llu ref=%p",
+             n, (unsigned long long)f0, (unsigned long long)f1, (void *)&ps4_wd_sigusr1);
+    ps4_trace(m);
+    static uintptr_t uniq[PS4_PROF_SAMPLES];
+    static int cnt[PS4_PROF_SAMPLES];
+    int nu = 0;
+    for (int i = 0; i < n; ++i) {
+        uintptr_t v = g_ps4_prof_pcs[i];
+        int found = -1;
+        for (int j = 0; j < nu; ++j) if (uniq[j] == v) { found = j; break; }
+        if (found >= 0) cnt[found]++;
+        else { uniq[nu] = v; cnt[nu] = 1; nu++; }
+    }
+    for (int rank = 0; rank < 25 && rank < nu; ++rank) {
+        int best = rank;
+        for (int j = rank + 1; j < nu; ++j) if (cnt[j] > cnt[best]) best = j;
+        uintptr_t tu = uniq[rank]; uniq[rank] = uniq[best]; uniq[best] = tu;
+        int tc = cnt[rank]; cnt[rank] = cnt[best]; cnt[best] = tc;
+        snprintf(m, sizeof(m), "[CPU-PROF-RIP] #%02d off=0x%lx hits=%d (%.1f%%)",
+                 rank + 1, (unsigned long)uniq[rank], cnt[rank], n ? (100.0 * cnt[rank] / n) : 0.0);
+        ps4_trace(m);
+    }
+}
 static void *ps4_hang_watchdog_thread(void *arg) {
     (void)arg;
     extern pthread_t g_recomp_main_thread;
     uint64_t last_frame = 0;
     int stalled_sec = 0;
+    FILE *pf = fopen("/data/sc2/profile.flag", "r");
+    int prof_done = (pf == NULL);
+    if (pf) fclose(pf);
     for (;;) {
+        if (!prof_done && g_ps4_wd_frame >= 1100) {
+            prof_done = 1;
+            uint64_t f0 = g_ps4_wd_frame;
+            g_ps4_prof_count = 0;
+            g_ps4_prof_active = 1;
+            for (int s = 0; s < PS4_PROF_SAMPLES; ++s) {
+                pthread_kill(g_recomp_main_thread, SIGUSR1);
+                usleep(10000);
+            }
+            g_ps4_prof_active = 0;
+            usleep(20000);
+            ps4_prof_dump(f0, g_ps4_wd_frame);
+            continue;
+        }
         sleep(2);
         uint64_t cur = g_ps4_wd_frame;
         if (cur <= 10) {
@@ -135,7 +206,11 @@ int main(int argc, char **argv) {
     signal(SIGBUS,  ps4_crash_sig);
     signal(SIGILL,  ps4_crash_sig);
     signal(SIGABRT, ps4_crash_sig);
-    signal(SIGUSR1, ps4_wd_sigusr1);
+    struct sigaction sa_usr1;
+    memset(&sa_usr1, 0, sizeof(sa_usr1));
+    sa_usr1.sa_handler = (void (*)(int))ps4_wd_sigusr1;
+    sa_usr1.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGUSR1, &sa_usr1, NULL);
     if (freopen("/data/sc2/stderr.log", "w", stderr)) {
         setvbuf(stderr, NULL, _IONBF, 0);
     }
