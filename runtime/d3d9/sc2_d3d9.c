@@ -485,6 +485,11 @@ static void zombies_traiter(uint32_t n);   /* V5.1, plus bas */
 static uint32_t m_Present(CPU *c, uint32_t s, const uint32_t *a)
 {
     (void)s; (void)a;
+#ifdef __PS4__
+    extern pthread_t g_recomp_main_thread;
+    static int s_present_thr_set = 0;
+    if (!s_present_thr_set) { g_recomp_main_thread = pthread_self(); s_present_thr_set = 1; }
+#endif
     uint32_t n = __atomic_add_fetch(&g_frames, 1, __ATOMIC_RELAXED);
     if (n <= 5 || (n & (n - 1)) == 0)
         sc2_trace("[D3D9] Present : FRAME n°%u présentée (%s, appelant 0x%08X)", n,

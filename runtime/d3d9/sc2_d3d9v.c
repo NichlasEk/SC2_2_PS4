@@ -135,6 +135,7 @@ static int bloc_consts_reutilisable(uint64_t epoque_bloc, uint32_t gen_bloc, uin
 #include <sys/stat.h>
 #ifdef __PS4__
 #include <orbis/libkernel.h>
+#include <smmintrin.h>
 #endif
 #include <time.h>                            /* passe 10r (v13) : cumul du temps d'attente des fences */
 #include <unistd.h>                          /* V5.1 : usleep (d3dv_oublis, verrou essayé) */
@@ -4271,6 +4272,8 @@ static int ps4_indices_fit(const d3dv_dessin *d, uint32_t first, uint32_t capaci
     const uint8_t *indices = (const uint8_t *)d->index;
     uint32_t count = d->nombre;
     int index32 = d->index32;
+    if (!index32 && first == 0 && capacity >= 65536u)
+        return 1;
     uint32_t low, high;
     ps4_ib_bounds_entry *slot = NULL;
     if (d->index_obj) {
@@ -4284,17 +4287,57 @@ static int ps4_indices_fit(const d3dv_dessin *d, uint32_t first, uint32_t capaci
         }
     }
     if (index32) {
-        low = UINT32_MAX;
-        high = 0;
-        for (uint32_t i = 0; i < count; ++i) {
+        __m128i vlo = _mm_set1_epi32((int)UINT32_MAX);
+        __m128i vhi = _mm_setzero_si128();
+        uint32_t i = 0;
+        for (; i + 4u <= count; i += 4u) {
+            __m128i v = _mm_loadu_si128((const __m128i *)(indices + (size_t)i * 4u));
+            vlo = _mm_min_epu32(vlo, v);
+            vhi = _mm_max_epu32(vhi, v);
+        }
+        uint32_t tmp_lo[4], tmp_hi[4];
+        _mm_storeu_si128((__m128i *)tmp_lo, vlo);
+        _mm_storeu_si128((__m128i *)tmp_hi, vhi);
+        low = tmp_lo[0]; high = tmp_hi[0];
+        for (int k = 1; k < 4; ++k) {
+            if (tmp_lo[k] < low) low = tmp_lo[k];
+            if (tmp_hi[k] > high) high = tmp_hi[k];
+        }
+        for (; i < count; ++i) {
             uint32_t v;
             memcpy(&v, indices + (size_t)i * sizeof v, sizeof v);
             if (v < low) low = v;
             if (v > high) high = v;
         }
     } else {
-        uint16_t lo = UINT16_MAX, hi = 0;
-        for (uint32_t i = 0; i < count; ++i) {
+        __m128i vlo0 = _mm_set1_epi16((short)UINT16_MAX), vlo1 = vlo0;
+        __m128i vhi0 = _mm_setzero_si128(), vhi1 = vhi0;
+        uint32_t i = 0;
+        for (; i + 16u <= count; i += 16u) {
+            __m128i a = _mm_loadu_si128((const __m128i *)(indices + (size_t)i * 2u));
+            __m128i b = _mm_loadu_si128((const __m128i *)(indices + (size_t)i * 2u + 16u));
+            vlo0 = _mm_min_epu16(vlo0, a);
+            vhi0 = _mm_max_epu16(vhi0, a);
+            vlo1 = _mm_min_epu16(vlo1, b);
+            vhi1 = _mm_max_epu16(vhi1, b);
+        }
+        vlo0 = _mm_min_epu16(vlo0, vlo1);
+        vhi0 = _mm_max_epu16(vhi0, vhi1);
+        for (; i + 8u <= count; i += 8u) {
+            __m128i a = _mm_loadu_si128((const __m128i *)(indices + (size_t)i * 2u));
+            vlo0 = _mm_min_epu16(vlo0, a);
+            vhi0 = _mm_max_epu16(vhi0, a);
+        }
+        /* Horizontal min/max across 8 lanes of uint16_t */
+        __m128i slo = _mm_min_epu16(vlo0, _mm_srli_si128(vlo0, 8));
+        slo = _mm_min_epu16(slo, _mm_srli_si128(slo, 4));
+        slo = _mm_min_epu16(slo, _mm_srli_si128(slo, 2));
+        uint16_t lo = (uint16_t)_mm_extract_epi16(slo, 0);
+        __m128i shi = _mm_max_epu16(vhi0, _mm_srli_si128(vhi0, 8));
+        shi = _mm_max_epu16(shi, _mm_srli_si128(shi, 4));
+        shi = _mm_max_epu16(shi, _mm_srli_si128(shi, 2));
+        uint16_t hi = (uint16_t)_mm_extract_epi16(shi, 0);
+        for (; i < count; ++i) {
             uint16_t v;
             memcpy(&v, indices + (size_t)i * sizeof v, sizeof v);
             if (v < lo) lo = v;

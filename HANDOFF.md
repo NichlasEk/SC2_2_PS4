@@ -1,5 +1,11 @@
 # StarCraft II på fysisk PS4 · Handoff (6 december 2026)
 
+**MediumSleepSIMD verifierat på fysisk PS4 — ny arbetsbas (8,1 fps / 123–128 ms vid ~1 015 draws, 2,17× snabbare än ClockReady)!** Installerad app.pkg matchade SHA-256 `fc0ee9d50a98aa655a21e0078984f965eeb29fbf7acac5e894aa171ed81fb400`. Körningen gick stabilt till `#1450` med **`soum=1`**, **`fallbacks=0`**, **`[SPV-MISS]`=0** (`[offline-gcn] hits=768 runtime_compiles=22`) och spelaren bekräftade att den kändes jättebra. Mätresultat (`build-ps4/diagnostics/mediumsleepsimd/recomp.log`):
+- **`#700–750` (1 009–1 017 draws):** **`wall` 123,28–127,83 ms (7,8–8,1 fps!)**, **`outside` 73,55–77,73 ms** (ned **−12 till −15 ms** från `MediumAllShadersHUD` 88,6–92,0 ms!), **`[guest-gap-top] rank=1` 14,44–17,14 ms** (ned **−14 till −17 ms** från ~31–33 ms sedan `Sleep(10)` nu träffar den riktiga presenterande tråden!), `com` **44,72–44,99 ms**, `present` **5,01–5,12 ms**.
+- **`#1350` (1 388 draws):** **`wall` 156,44 ms (6,4 fps!)**, `outside` **89,25 ms**, `[guest-gap-top] rank=1` **15,06 ms**.
+- **`#1375` (1 512 draws):** **`wall` 188,09 ms (5,3 fps!)**, `outside` **113,99 ms** (ned **−7,7 ms** från `MediumAllShadersHUD` 195,8 ms vid 1 513 draws).
+- **Observation för nästa steg:** `fetch_us` låg kvar på **6,2–9,4 ms** trots SSE4.1 i `ps4_indices_fit()` — alltså ligger huvuddelen av `fetch_us` i `maintenant_ms()` (`clock_gettime`-anrop på varje draw) eller `ps4_d = *d` mellan `stamp[0]` och `stamp[1]`, lätt att kapa i nästa vända!
+
 **MediumAllShadersHUD verifierat på fysisk PS4 — ny arbetsbas (0 saknade shaders, hela porträtt, ren multiselect-HUD och ~7,15 fps)!** Spelaren bekräftade på TV:n att spelet nu ser toppen ut (hela ansikten/kroppar på pratande 3D-porträtt och ingen svart fyrkant i multiselect-HUD). Loggen (`build-ps4/diagnostics/mediumallshadershud/recomp.log`) visar:
 - **Shaderpack:** `[shader-pack] storage=WB_ONION index_bytes=7276672 file_bytes=1581482360` — alla **75 798 shaders** öppnade med bara **7,2 MB** i WB_ONION (streamas on-demand via `pread()`). **`[SPV-MISS]` = 0**, **`fallbacks = 0`** på varenda bild (ned från `fallbacks=3..7`!), och `libpsbc` kompilerade bara **14** nya porträtt-/HUD-shaders vid körning (`[offline-gcn] hits=736 runtime_compiles=14`).
 - **Prestanda (`soum=1` genomgående):**

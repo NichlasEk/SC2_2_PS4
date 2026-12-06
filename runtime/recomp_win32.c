@@ -1423,6 +1423,11 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t idx) {
              * behind 60 Hz; yield instead of burning 10.5 ms wall time. Worker
              * threads keep full nanosleep to avoid busy-spin starvation. */
             if (ms <= 15u && pthread_equal(pthread_self(), g_recomp_main_thread)) {
+                static int s_sleep_yield_log = 0;
+                if (!s_sleep_yield_log++) {
+                    extern void sc2_log(const char *fmt, ...) __attribute__((weak));
+                    if (sc2_log) sc2_log("[PS4-PERF] Sleep(%u) yielded on presenting thread", ms);
+                }
                 sched_yield();
                 stdcall_ret(cpu, 1, 0);
                 return;
