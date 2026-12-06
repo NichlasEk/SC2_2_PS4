@@ -20,7 +20,7 @@ if(CMAKE_CROSSCOMPILING)
     option(SC2_LIFTED_O2 "Compile lifted x86 chunks with -O2 -fno-strict-aliasing" OFF)
     option(SC2_PS4_NONVOLATILE_MEM "Use non-volatile memcpy guest memory accessors on PS4" OFF)
     if(SC2_LIFTED_O2)
-        target_compile_options(sc2_lifted PRIVATE -O2 -fomit-frame-pointer -fno-strict-aliasing -fno-math-errno -fno-trapping-math -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
+        target_compile_options(sc2_lifted PRIVATE -O2 -fomit-frame-pointer -fno-strict-aliasing -fno-math-errno -fno-trapping-math -fvisibility=hidden -fno-asynchronous-unwind-tables -fno-stack-protector -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
     else()
         # Keep -O1 on lifted x86 chunks by default.
         target_compile_options(sc2_lifted PRIVATE -O1 -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
