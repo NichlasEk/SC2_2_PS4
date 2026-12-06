@@ -105,6 +105,10 @@ void     recomp_heap_free(RecompCpu *cpu, uint32_t addr);
 uint32_t recomp_heap_size(const RecompCpu *cpu, uint32_t addr);
 void recomp_win32_dispatch(RecompCpu *cpu, uint32_t import_index);
 void recomp_com_dispatch(RecompCpu *cpu, uint32_t com_index);
+void recomp_cs_enter(uint32_t cs_va);
+void recomp_cs_leave(uint32_t cs_va);
+uint32_t recomp_tls_get(uint32_t idx);
+uint32_t recomp_cur_tid(void);
 
 /* Generated table provided by the recompiled binary */
 extern const RecompDispatchEntry g_recomp_dispatch_table[];

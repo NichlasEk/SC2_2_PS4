@@ -1078,6 +1078,16 @@ def emit_inline_iat(sym: str, is_jmp: bool):
                     f"if (_n && (uint64_t)_d + _n <= cpu->mem_size) "
                     f"memset(_mem + _d, (uint8_t)_v, _n); "
                     f"cpu->eax = _d;{tail} }}")
+        if name == "memcmp":
+            return (f"{{ uint32_t _a = mem_r32(cpu, cpu->esp + {off}u), "
+                    f"_b = mem_r32(cpu, cpu->esp + {off+4}u), "
+                    f"_n = mem_r32(cpu, cpu->esp + {off+8}u); "
+                    f"int _r = (_n && (uint64_t)_a + _n <= cpu->mem_size && (uint64_t)_b + _n <= cpu->mem_size) "
+                    f"? memcmp(_mem + _a, _mem + _b, _n) : 0; "
+                    f"cpu->eax = (uint32_t)(int32_t)_r;{tail} }}")
+        if name == "strlen":
+            return (f"{{ uint32_t _s = mem_r32(cpu, cpu->esp + {off}u); "
+                    f"cpu->eax = (_s && _s < cpu->mem_size) ? (uint32_t)strlen((const char *)(_mem + _s)) : 0u;{tail} }}")
         if name in _CRT_UNARY_CI:
             fn = _CRT_UNARY_CI[name]
             return f"{{ double *_p = fpu_slot(cpu, 0); *_p = {fn}(*_p);{tail} }}"
@@ -1088,16 +1098,43 @@ def emit_inline_iat(sym: str, is_jmp: bool):
             fn = _CRT_UNARY_DBL[name]
             return f"{{ double _x = mem_rf64(cpu, cpu->esp + {off}u); fpu_push(cpu, {fn}(_x)); cpu->eax = 0u;{tail} }}"
     elif dl == "kernel32.dll":
-        st_pop = 8 if is_jmp else 4
+        st_pop1 = 8 if is_jmp else 4
+        st_pop2 = 12 if is_jmp else 8
+        st_pop3 = 16 if is_jmp else 12
+        st_pop0 = 4 if is_jmp else 0
         st_ret = " return;" if is_jmp else ""
         if name == "InterlockedIncrement":
             return (f"{{ uint32_t _p = mem_r32(cpu, cpu->esp + {off}u); "
                     f"cpu->eax = _p ? (uint32_t)__sync_add_and_fetch((int32_t *)(_mem + _p), 1) : 1u; "
-                    f"cpu->esp += {st_pop}u;{st_ret} }}")
+                    f"cpu->esp += {st_pop1}u;{st_ret} }}")
         if name == "InterlockedDecrement":
             return (f"{{ uint32_t _p = mem_r32(cpu, cpu->esp + {off}u); "
                     f"cpu->eax = _p ? (uint32_t)__sync_sub_and_fetch((int32_t *)(_mem + _p), 1) : 0u; "
-                    f"cpu->esp += {st_pop}u;{st_ret} }}")
+                    f"cpu->esp += {st_pop1}u;{st_ret} }}")
+        if name == "InterlockedExchange":
+            return (f"{{ uint32_t _p = mem_r32(cpu, cpu->esp + {off}u), _v = mem_r32(cpu, cpu->esp + {off+4}u); "
+                    f"cpu->eax = _p ? __atomic_exchange_n((uint32_t *)(_mem + _p), _v, __ATOMIC_SEQ_CST) : 0u; "
+                    f"cpu->esp += {st_pop2}u;{st_ret} }}")
+        if name == "InterlockedExchangeAdd":
+            return (f"{{ uint32_t _p = mem_r32(cpu, cpu->esp + {off}u), _v = mem_r32(cpu, cpu->esp + {off+4}u); "
+                    f"cpu->eax = _p ? (uint32_t)__sync_fetch_and_add((int32_t *)(_mem + _p), (int32_t)_v) : 0u; "
+                    f"cpu->esp += {st_pop2}u;{st_ret} }}")
+        if name == "InterlockedCompareExchange":
+            return (f"{{ uint32_t _p = mem_r32(cpu, cpu->esp + {off}u), "
+                    f"_xchg = mem_r32(cpu, cpu->esp + {off+4}u), _cmp = mem_r32(cpu, cpu->esp + {off+8}u); "
+                    f"cpu->eax = _p ? __sync_val_compare_and_swap((uint32_t *)(_mem + _p), _cmp, _xchg) : 0u; "
+                    f"cpu->esp += {st_pop3}u;{st_ret} }}")
+        if name == "EnterCriticalSection":
+            return (f"{{ recomp_cs_enter(mem_r32(cpu, cpu->esp + {off}u)); "
+                    f"cpu->eax = 0u; cpu->esp += {st_pop1}u;{st_ret} }}")
+        if name == "LeaveCriticalSection":
+            return (f"{{ recomp_cs_leave(mem_r32(cpu, cpu->esp + {off}u)); "
+                    f"cpu->eax = 0u; cpu->esp += {st_pop1}u;{st_ret} }}")
+        if name == "TlsGetValue":
+            return (f"{{ cpu->eax = recomp_tls_get(mem_r32(cpu, cpu->esp + {off}u)); "
+                    f"cpu->esp += {st_pop1}u;{st_ret} }}")
+        if name == "GetCurrentThreadId":
+            return f"{{ cpu->eax = recomp_cur_tid(); cpu->esp += {st_pop0}u;{st_ret} }}"
     return None
 
 

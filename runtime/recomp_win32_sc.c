@@ -229,19 +229,38 @@ uint32_t recomp_wait_for_single_object(uint32_t h, uint32_t ms) {
     return ret;
 }
 
-/* Real recursive CriticalSections backed by pthread_mutex (O(1) lock-free hash lookup) */
+/* User-space recursive CriticalSections (CAS fast-path, mutex+cond slow-path on contention) */
 #define MAX_WIN32_CS 32768u
 #define WIN32_CS_MASK (MAX_WIN32_CS - 1u)
-static pthread_mutex_t g_cs_pool[MAX_WIN32_CS];
+typedef struct {
+    uint32_t        owner;   /* 0 = unlocked, bits 0..30 = tid, bit 31 = contended/waiters */
+    uint32_t        depth;   /* recursion depth (owned by current owner) */
+    pthread_mutex_t mtx;
+    pthread_cond_t  cv;
+} FastCS;
+static FastCS          g_cs_pool[MAX_WIN32_CS];
 static uint32_t        g_cs_va[MAX_WIN32_CS];
 static int             g_cs_inited[MAX_WIN32_CS];
 static pthread_mutex_t g_cs_alloc_mtx = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t        g_next_cs_tid = 1u;
+static __thread uint32_t g_my_cs_tid = 0u;
+static __thread uint32_t g_my_win32_tid = 0u;
+
+static inline uint32_t sc_my_cs_tid(void) {
+    uint32_t t = g_my_cs_tid;
+    if (__builtin_expect(t == 0u, 0)) {
+        t = __atomic_fetch_add(&g_next_cs_tid, 1u, __ATOMIC_RELAXED) & 0x7FFFFFFFu;
+        if (t == 0u) t = __atomic_fetch_add(&g_next_cs_tid, 1u, __ATOMIC_RELAXED) & 0x7FFFFFFFu;
+        g_my_cs_tid = t;
+    }
+    return t;
+}
 
 static inline uint32_t sc_cs_hash(uint32_t va) {
     return ((va >> 2) * 2654435761u) & WIN32_CS_MASK;
 }
 
-static pthread_mutex_t *sc_get_cs(uint32_t cs_va) {
+static FastCS *sc_get_cs(uint32_t cs_va) {
     if (!cs_va) return NULL;
     /* Lock-free O(1) fast path */
     uint32_t h = sc_cs_hash(cs_va);
@@ -261,11 +280,10 @@ static pthread_mutex_t *sc_get_cs(uint32_t cs_va) {
         }
         if (g_cs_va[idx] == 0u) {
             if (!g_cs_inited[idx]) {
-                pthread_mutexattr_t attr;
-                pthread_mutexattr_init(&attr);
-                pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-                pthread_mutex_init(&g_cs_pool[idx], &attr);
-                pthread_mutexattr_destroy(&attr);
+                g_cs_pool[idx].owner = 0u;
+                g_cs_pool[idx].depth = 0u;
+                pthread_mutex_init(&g_cs_pool[idx].mtx, NULL);
+                pthread_cond_init(&g_cs_pool[idx].cv, NULL);
                 g_cs_inited[idx] = 1;
             }
             __atomic_store_n(&g_cs_va[idx], cs_va, __ATOMIC_RELEASE);
@@ -277,31 +295,106 @@ static pthread_mutex_t *sc_get_cs(uint32_t cs_va) {
     return NULL;
 }
 
-void recomp_enter_critical_section(RecompCpu *cpu) {
-    uint32_t cs_va = sc_arg32(cpu, 0);
-    pthread_mutex_t *m = sc_get_cs(cs_va);
-#ifdef __PS4__
-    extern pthread_t g_recomp_main_thread;
-    extern const char *volatile g_ps4_wd_phase;
-    extern volatile uint32_t g_ps4_wd_detail;
-    extern volatile uint32_t g_ps4_wd_ret;
-    int is_main = pthread_equal(pthread_self(), g_recomp_main_thread);
-    if (is_main) {
-        g_ps4_wd_detail = cs_va;
-        g_ps4_wd_ret = mem_r32(cpu, cpu->esp);
-        g_ps4_wd_phase = "EnterCriticalSection";
+static __attribute__((noinline)) void sc_cs_enter_slow(FastCS *cs, uint32_t tid) {
+    pthread_mutex_lock(&cs->mtx);
+    for (;;) {
+        uint32_t cur = __atomic_load_n(&cs->owner, __ATOMIC_RELAXED);
+        if (cur == 0u) {
+            if (__atomic_compare_exchange_n(&cs->owner, &cur, tid | 0x80000000u, 0,
+                                            __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+                cs->depth = 1u;
+                break;
+            }
+            continue;
+        }
+        if (!(cur & 0x80000000u)) {
+            if (!__atomic_compare_exchange_n(&cs->owner, &cur, cur | 0x80000000u, 0,
+                                             __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+                continue;
+        }
+        pthread_cond_wait(&cs->cv, &cs->mtx);
     }
-#endif
-    if (m) pthread_mutex_lock(m);
-#ifdef __PS4__
-    if (is_main) g_ps4_wd_phase = "guest";
-#endif
+    pthread_mutex_unlock(&cs->mtx);
+}
+
+static __attribute__((noinline)) void sc_cs_leave_slow(FastCS *cs) {
+    pthread_mutex_lock(&cs->mtx);
+    __atomic_store_n(&cs->owner, 0u, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&cs->cv);
+    pthread_mutex_unlock(&cs->mtx);
+}
+
+void recomp_cs_enter(uint32_t cs_va) {
+    FastCS *cs = sc_get_cs(cs_va);
+    if (__builtin_expect(!cs, 0)) return;
+    uint32_t tid = sc_my_cs_tid();
+    if ((__atomic_load_n(&cs->owner, __ATOMIC_RELAXED) & 0x7FFFFFFFu) == tid) {
+        cs->depth++;
+        return;
+    }
+    uint32_t expected = 0u;
+    if (__builtin_expect(__atomic_compare_exchange_n(&cs->owner, &expected, tid, 0,
+                                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED), 1)) {
+        cs->depth = 1u;
+        return;
+    }
+    sc_cs_enter_slow(cs, tid);
+}
+
+void recomp_cs_leave(uint32_t cs_va) {
+    FastCS *cs = sc_get_cs(cs_va);
+    if (__builtin_expect(!cs, 0)) return;
+    uint32_t tid = sc_my_cs_tid();
+    if (__builtin_expect((__atomic_load_n(&cs->owner, __ATOMIC_RELAXED) & 0x7FFFFFFFu) != tid, 0))
+        return;
+    if (cs->depth > 1u) {
+        cs->depth--;
+        return;
+    }
+    cs->depth = 0u;
+    uint32_t expected = tid;
+    if (__builtin_expect(__atomic_compare_exchange_n(&cs->owner, &expected, 0u, 0,
+                                                     __ATOMIC_RELEASE, __ATOMIC_RELAXED), 1))
+        return;
+    sc_cs_leave_slow(cs);
+}
+
+static uint32_t sc_cs_trylock(FastCS *cs) {
+    if (!cs) return 0u;
+    uint32_t tid = sc_my_cs_tid();
+    if ((__atomic_load_n(&cs->owner, __ATOMIC_RELAXED) & 0x7FFFFFFFu) == tid) {
+        cs->depth++;
+        return 1u;
+    }
+    uint32_t expected = 0u;
+    if (__atomic_compare_exchange_n(&cs->owner, &expected, tid, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        cs->depth = 1u;
+        return 1u;
+    }
+    return 0u;
+}
+
+uint32_t recomp_tls_get(uint32_t idx) {
+    return (idx < 64u) ? g_tls_slots[idx] : 0u;
+}
+
+uint32_t recomp_cur_tid(void) {
+    if (__builtin_expect(g_recomp_tid_override != 0u, 0)) return g_recomp_tid_override;
+    uint32_t t = g_my_win32_tid;
+    if (__builtin_expect(t == 0u, 0)) {
+        t = ((uint32_t)((uintptr_t)pthread_self() & 0x7FFFFFFFu) | 1u);
+        g_my_win32_tid = t;
+    }
+    return t;
+}
+
+void recomp_enter_critical_section(RecompCpu *cpu) {
+    recomp_cs_enter(sc_arg32(cpu, 0));
     sc_stdcall_ret(cpu, 1, 0);
 }
 
 void recomp_leave_critical_section(RecompCpu *cpu) {
-    pthread_mutex_t *m = sc_get_cs(sc_arg32(cpu, 0));
-    if (m) pthread_mutex_unlock(m);
+    recomp_cs_leave(sc_arg32(cpu, 0));
     sc_stdcall_ret(cpu, 1, 0);
 }
 
@@ -810,8 +903,8 @@ int recomp_win32_sc_dispatch(RecompCpu *cpu, uint32_t imp_idx, const char *dll, 
         return 1;
     }
     if (strcmp(name, "TryEnterCriticalSection") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc_lbl[imp_idx], &&L_sc_23, __ATOMIC_RELAXED); L_sc_23:;
-        pthread_mutex_t *m = sc_get_cs(sc_arg32(cpu, 0));
-        uint32_t ok = (m && pthread_mutex_trylock(m) == 0) ? 1u : 0u;
+        FastCS *cs = sc_get_cs(sc_arg32(cpu, 0));
+        uint32_t ok = sc_cs_trylock(cs);
         if (!ok) { struct timespec ts = {0, 200000L}; nanosleep(&ts, NULL); }
         sc_stdcall_ret(cpu, 1, ok);
         return 1;
