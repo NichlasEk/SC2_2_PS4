@@ -2665,7 +2665,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         if faddr in HOOKED_TARGETS or faddr in thunk_iat or not ordered_pcs or ordered_pcs[0] != faddr:
             continue
         noret = True
-        pushed_cnt = 0
+        ever_pushed = False
         stack_grown = False
         has_ebp_frame = False
         ext_jmps = []
@@ -2695,14 +2695,11 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 else:
                     noret = False; break
             elif m == "push":
-                pushed_cnt += 1
+                ever_pushed = True
                 stack_grown = True
             elif m == "pop":
-                if pushed_cnt == 0:
+                if not ever_pushed:
                     noret = False; break
-                pushed_cnt -= 1
-                if pushed_cnt == 0:
-                    stack_grown = False
             elif m == "leave":
                 if not has_ebp_frame:
                     noret = False; break
@@ -2716,8 +2713,13 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
             elif (m == "mov" and len(ops) == 2
                   and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_EBP
                   and ops[1].type == cx86.X86_OP_REG and ops[1].reg == cx86.X86_REG_ESP
-                  and pushed_cnt >= 1):
+                  and ever_pushed):
                 has_ebp_frame = True
+            elif (m == "mov" and len(ops) == 2
+                  and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_ESP
+                  and ops[1].type == cx86.X86_OP_REG and ops[1].reg == cx86.X86_REG_EBP
+                  and has_ebp_frame):
+                stack_grown = False
             else:
                 for op in ops:
                     if op.type == cx86.X86_OP_REG and op.reg in _LEAF_ESP_REGS and m not in ("add", "sub", "and", "cmp"):
@@ -2845,10 +2847,12 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                             sbb_stmt = build_alu_cc_stmt(ins, "b")
                             if sbb_stmt is not None:
                                 sbb_stmt = sbb_stmt + " uint32_t _cf = _fc ? 0xFFFFFFFFu : 0u;"
-                        elif ins.mnemonic == "neg" and ins.operands and ins.operands[0].size == 4 and ins.operands[0].type == cx86.X86_OP_REG:
-                            nr = REG32.get(ins.operands[0].reg)
-                            if nr is not None:
-                                sbb_stmt = f"uint32_t _cf = ({nr} != 0u) ? 0xFFFFFFFFu : 0u; {nr} = (uint32_t)(0u - {nr});"
+                        elif ins.mnemonic == "neg" and ins.operands and ins.operands[0].type == cx86.X86_OP_REG and ins.operands[0].size in (1, 2, 4):
+                            nsz = ins.operands[0].size
+                            rv = read_op(ins.operands[0], nsz)
+                            nty = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t"}[nsz]
+                            wr = write_op(ins.operands[0], f"({nty})(0u - _nv)", nsz)
+                            sbb_stmt = f"{nty} _nv = ({nty})({rv}); uint32_t _cf = (_nv != 0u) ? 0xFFFFFFFFu : 0u; {wr}"
                         if sbb_stmt is not None:
                             lines.append(f"    {{ {sbb_stmt}")
                             for mid_i in range(i + 1, sbb_k):
