@@ -370,6 +370,48 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
     if (exinfo && rd32(exinfo) >= 12) { longueur = rd32(exinfo + 4); offset = rd32(exinfo + 8); }
     uint8_t *brut = NULL; uint32_t n = 0;
     char nom[160] = "";
+#ifdef __PS4__
+    /* Filename-keyed PCM cache checked BEFORE lire_par_le_jeu() so repeated battle SFX
+     * skip MPQ open + ReadFile() + decompression + Vorbis decode completely! */
+    enum { VNCAP = 2048 };
+    static struct { uint64_t nh; char nom[160]; int16_t *pcm; uint32_t frames; int nch, rate; } vnc[VNCAP];
+    static uint32_t vn_hits = 0, vn_misses = 0;
+    int can_name_cache = !(mode & (M_OPENMEMORY | M_OPENMEMORY_P | M_CREATESTREAM | M_OPENRAW))
+                         && offset == 0 && longueur == 0 && nom_ou_donnees && nom_ou_donnees[0] != '\0'
+                         && strlen(nom_ou_donnees) < sizeof(nom);
+    uint64_t name_h = 0;
+    int vn_free = -1;
+    if (can_name_cache) {
+        name_h = 14695981039346656037ull;
+        for (const unsigned char *p = (const unsigned char *)nom_ou_donnees; *p; ++p) {
+            name_h ^= *p; name_h *= 1099511628211ull;
+        }
+        uint32_t nslot = (uint32_t)name_h & (VNCAP - 1u);
+        for (uint32_t p = 0; p < 16u; ++p) {
+            uint32_t idx = (nslot + p) & (VNCAP - 1u);
+            if (vnc[idx].pcm && vnc[idx].nh == name_h && strcmp(vnc[idx].nom, nom_ou_donnees) == 0) {
+                int id = -1;
+                for (int i = 0; i < X.ns; i++) if (!X.s[i].vivant) { id = i; break; }
+                if (id < 0) { if (X.ns >= MAX_SONS) return ERR_MEMORY; id = X.ns++; }
+                son_t *s = &X.s[id];
+                memset(s, 0, sizeof *s);
+                snprintf(s->nom, sizeof s->nom, "%s", nom_ou_donnees);
+                s->mode = mode; s->boucles = -1;
+                s->pcm = vnc[idx].pcm; s->frames = vnc[idx].frames;
+                s->nch = vnc[idx].nch; s->rate = vnc[idx].rate; s->pcm_cached = 1;
+                s->vivant = 1;
+                s->objet = sc2_fmod_objet(G_SOUND, id);
+                *objet = s->objet;
+                X.sons_crees++;
+                if ((++vn_hits & 127u) == 0u)
+                    sc2_log("[AUDIO-CACHE] name_hits=%u name_misses=%u", vn_hits, vn_misses);
+                return 0;
+            }
+            if (!vnc[idx].pcm && vn_free < 0) vn_free = (int)idx;
+        }
+        vn_misses++;
+    }
+#endif
     if (mode & (M_OPENMEMORY | M_OPENMEMORY_P)) {
         if (!longueur) return ERR_INVALID_PARAM;
         brut = audio_onion_alloc(longueur); n = longueur;
@@ -476,7 +518,7 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
                 memcpy(opcm, pcm, pcm_bytes);
                 free(pcm);
                 pcm = opcm;
-                if (free_s >= 0 && vc_bytes + pcm_bytes <= (128u * 1024u * 1024u)) {
+                if (free_s >= 0 && vc_bytes + pcm_bytes <= (192u * 1024u * 1024u)) {
                     vc[free_s].h = h; vc[free_s].n = n; vc[free_s].pcm = pcm;
                     vc[free_s].frames = (uint32_t)fr; vc[free_s].nch = nch; vc[free_s].rate = rate;
                     vc_bytes += pcm_bytes;
@@ -484,6 +526,14 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
                 }
             }
             s->pcm = pcm; s->frames = (uint32_t)fr; s->nch = nch; s->rate = rate;
+        }
+        if (can_name_cache && vn_free >= 0 && s->pcm_cached && s->pcm) {
+            vnc[vn_free].nh = name_h;
+            snprintf(vnc[vn_free].nom, sizeof vnc[vn_free].nom, "%s", nom_ou_donnees);
+            vnc[vn_free].pcm = s->pcm;
+            vnc[vn_free].frames = s->frames;
+            vnc[vn_free].nch = s->nch;
+            vnc[vn_free].rate = s->rate;
         }
 #else
         int nch = 0, rate = 0; short *pcm = NULL;

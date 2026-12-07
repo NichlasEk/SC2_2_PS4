@@ -165,13 +165,13 @@ void recomp_files_lock(void) { pthread_mutex_lock(&g_files_mtx); }
 void recomp_files_unlock(void) { pthread_mutex_unlock(&g_files_mtx); }
 
 #ifdef __PS4__
-/* 256 MiB WB_ONION 4-way set-associative 64 KiB block cache for ReadFile().
+/* 512 MiB WB_ONION 4-way set-associative 64 KiB block cache for ReadFile().
  * Runs under g_files_mtx using standard fseeko/fread on miss (zero ABI/race risk). */
 #define FCACHE_PAGE_SHIFT 16u
 #define FCACHE_PAGE_SIZE  (1u << FCACHE_PAGE_SHIFT) /* 64 KiB */
-#define FCACHE_SETS       1024u
+#define FCACHE_SETS       2048u
 #define FCACHE_WAYS       4u
-#define FCACHE_SLOTS      (FCACHE_SETS * FCACHE_WAYS) /* 4096 pages = 256 MiB */
+#define FCACHE_SLOTS      (FCACHE_SETS * FCACHE_WAYS) /* 8192 pages = 512 MiB */
 
 typedef struct {
     uint32_t gen;
@@ -199,7 +199,7 @@ static void fcache_init(void) {
             g_fcache_base = (uint8_t *)mem;
             memset(g_fcache_tags, 0, sizeof(g_fcache_tags));
             extern void ps4_trace(const char *);
-            ps4_trace("[fcache] 256 MiB WB_ONION block cache ready (4096 x 64 KiB)");
+            ps4_trace("[fcache] 512 MiB WB_ONION block cache ready (8192 x 64 KiB)");
         } else {
             sceKernelReleaseDirectMemory(off, total);
         }

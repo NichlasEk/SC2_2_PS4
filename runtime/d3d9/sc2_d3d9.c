@@ -3080,15 +3080,8 @@ static uint64_t thread_us(void)
 static void sample_present(CPU *cpu, uint64_t entered, int sampled, uint32_t ret)
 {
     uint32_t frame = sc2_frames_presentees();
-    if (sampled && frame >= 1250) {
-        for (unsigned i = 0; i < 3; ++i) {
-            const GuestGap *g = &gaps.longest[i];
-            if (g->previous_ret == SC2_GAP_START_RET && g->next_ret == SC2_GAP_END_RET &&
-                g->calls >= SC2_BUSY_GAP_CALLS) {
-                sc2_ps4_profile_guest(cpu);
-                break;
-            }
-        }
+    if (sampled && frame >= 1500 && getenv("SC2_PROFILE_GUEST")) {
+        sc2_ps4_profile_guest(cpu);
     }
     if (sampled) {
         uint64_t thread_end = sample_thread_clock ? thread_us() : 0;
@@ -3125,13 +3118,20 @@ static void sample_present(CPU *cpu, uint64_t entered, int sampled, uint32_t ret
                 (unsigned long long)draw_phase_us[DRAW_TEXTURES], (unsigned long long)draw_phase_us[DRAW_STATE],
                 (unsigned long long)draw_phase_us[DRAW_BACKEND], (unsigned long long)draw_phase_us[DRAW_TAIL],
                 (unsigned long long)draw_phase_us[DRAW_FALLBACK]);
-        uint64_t peak = 0;
-        const char *name = "-";
+        uint64_t top_us[5] = {0};
+        const char *top_nm[5] = {"-", "-", "-", "-", "-"};
         for (int n = 0; n < N_CLASSES; ++n) {
             for (int i = 0; i < g_classes[n]->nm; ++i) {
-                if (sample_method[n][i] > peak) {
-                    peak = sample_method[n][i];
-                    name = g_classes[n]->m[i].nom;
+                uint64_t v = sample_method[n][i];
+                if (v > top_us[4]) {
+                    int pos = 4;
+                    while (pos > 0 && v > top_us[pos - 1]) {
+                        top_us[pos] = top_us[pos - 1];
+                        top_nm[pos] = top_nm[pos - 1];
+                        --pos;
+                    }
+                    top_us[pos] = v;
+                    top_nm[pos] = g_classes[n]->m[i].nom;
                 }
             }
         }
@@ -3139,7 +3139,13 @@ static void sample_present(CPU *cpu, uint64_t entered, int sampled, uint32_t ret
                 frame, (unsigned long long)wall, (unsigned long long)sample_com,
                 (unsigned long long)present,
                 (unsigned long long)(wall > sample_com + present ? wall - sample_com - present : 0),
-                name, (unsigned long long)peak);
+                top_nm[0], (unsigned long long)top_us[0]);
+        sc2_log("[com-top5] #%u 1=%s:%llu 2=%s:%llu 3=%s:%llu 4=%s:%llu 5=%s:%llu",
+                frame, top_nm[0], (unsigned long long)top_us[0],
+                top_nm[1], (unsigned long long)top_us[1],
+                top_nm[2], (unsigned long long)top_us[2],
+                top_nm[3], (unsigned long long)top_us[3],
+                top_nm[4], (unsigned long long)top_us[4]);
         sc2_log("[guest-gap] #%u intervals=%u wall_us=%llu dispatches=%llu long_intervals=%u long_us=%llu",
                 frame, gaps.intervals, (unsigned long long)gaps.total_us, (unsigned long long)gaps.total_calls,
                 gaps.long_intervals, (unsigned long long)gaps.long_us);
