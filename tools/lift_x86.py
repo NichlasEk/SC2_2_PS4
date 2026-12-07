@@ -2633,9 +2633,9 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         if dead_ok:
             funcs_entry_flags_dead.add(faddr)
 
-    # Pre-scan small acyclic leaf functions (2..24 instructions, no calls/external jumps/loops)
-    # that are called directly, and emit them as `static inline inl_fn_xxxxxxxx` in leaf_inline.h
-    # so Clang -O2 can inline stack-arg getters, ebp-frame helpers, and null-check getters!
+    # Pre-scan small acyclic leaf functions (2..24 insns, 0 calls) AND tiny 1-level C++ wrappers
+    # (2..16 insns, 1..2 direct calls to non-wrapper functions) that are called directly, and emit
+    # them as `static inline inl_fn_xxxxxxxx` in leaf_inline.h.
     # Map faddr -> bool (True if return address on [esp+0] is provably never read -> skip push32 write).
     direct_called = set()
     for _, local_ins, _, ordered_pcs in func_decoded:
@@ -2644,49 +2644,81 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
             if ins.mnemonic == "call" and ins.operands and ins.operands[0].type == cx86.X86_OP_IMM:
                 direct_called.add(ins.operands[0].imm & 0xFFFFFFFF)
     static_inline_leaves = {}
+    wrapper_cands = []
     for faddr, local_ins, _, ordered_pcs in func_decoded:
         if faddr not in direct_called or faddr in HOOKED_TARGETS or faddr in inline_leaf or faddr in thunk_iat:
             continue
-        if not (2 <= len(ordered_pcs) <= 24) or ordered_pcs[0] != faddr:
+        n_ins = len(ordered_pcs)
+        if not (2 <= n_ins <= 24) or ordered_pcs[0] != faddr:
             continue
         ok = True
         noret = True
-        pushed_cnt = 0
+        ever_pushed = False
+        stack_grown = False
         has_ebp_frame = False
+        call_tgts = []
         for pc in ordered_pcs:
             ins = local_ins[pc]
             m = strip_mnem_prefix(ins.mnemonic)
-            if m in ("call", "int", "int3", "into", "hlt", "ud2", "retf", "iret", "iretd",
+            ops = ins.operands
+            if m in ("int", "int3", "into", "hlt", "ud2", "retf", "iret", "iretd",
                      "loop", "loope", "loopz", "loopne", "loopnz", "jecxz"):
                 ok = False; break
-            if m == "jmp" or (m.startswith("j") and m[1:] in CC_MAP):
-                if not ins.operands or ins.operands[0].type != cx86.X86_OP_IMM:
+            if m == "call":
+                if n_ins > 16 or len(call_tgts) >= 2 or not ops or ops[0].type != cx86.X86_OP_IMM:
                     ok = False; break
-                tgt = ins.operands[0].imm & 0xFFFFFFFF
+                ct = ops[0].imm & 0xFFFFFFFF
+                if ct == faddr or ct == pc + ins.size or ct not in funcs:
+                    ok = False; break
+                call_tgts.append(ct)
+                continue
+            if m == "jmp" or (m.startswith("j") and m[1:] in CC_MAP):
+                if not ops or ops[0].type != cx86.X86_OP_IMM:
+                    ok = False; break
+                tgt = ops[0].imm & 0xFFFFFFFF
                 if tgt not in local_ins or tgt <= pc:
                     ok = False; break
             if noret:
                 if m == "push":
-                    pushed_cnt += 1
+                    ever_pushed = True
+                    stack_grown = True
                 elif m == "pop":
-                    if pushed_cnt == 0:
+                    if not ever_pushed:
                         noret = False
-                    else:
-                        pushed_cnt -= 1
-                elif m == "mov" and len(ins.operands) == 2 and ins.operands[0].type == cx86.X86_OP_REG and ins.operands[0].reg == cx86.X86_REG_EBP and ins.operands[1].type == cx86.X86_OP_REG and ins.operands[1].reg == cx86.X86_REG_ESP and pushed_cnt >= 1:
+                elif m == "leave":
+                    if not has_ebp_frame:
+                        noret = False
+                    stack_grown = False
+                elif m == "sub" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_ESP:
+                    stack_grown = True
+                elif m == "add" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_ESP:
+                    stack_grown = False
+                elif m == "mov" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_EBP and ops[1].type == cx86.X86_OP_REG and ops[1].reg == cx86.X86_REG_ESP and ever_pushed:
                     has_ebp_frame = True
+                elif m == "mov" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_ESP and ops[1].type == cx86.X86_OP_REG and ops[1].reg == cx86.X86_REG_EBP and has_ebp_frame:
+                    stack_grown = False
                 else:
-                    for op in ins.operands:
-                        if op.type == cx86.X86_OP_REG and op.reg in _LEAF_ESP_REGS and m not in ("add", "sub", "and"):
+                    for op in ops:
+                        if op.type == cx86.X86_OP_REG and op.reg in _LEAF_ESP_REGS and m not in ("add", "sub", "and", "cmp"):
                             noret = False
                         elif op.type == cx86.X86_OP_MEM:
-                            if op.mem.base in _LEAF_ESP_REGS and op.mem.disp <= 0:
+                            if op.mem.base in _LEAF_ESP_REGS and not stack_grown and op.mem.disp <= 0:
                                 noret = False
                             if has_ebp_frame and op.mem.base == cx86.X86_REG_EBP and op.mem.disp == 4:
                                 noret = False
         if ok:
-            static_inline_leaves[faddr] = noret
-    print(f"[lift] Static-inline leaf functions (leaf_inline.h): {len(static_inline_leaves)} (zero-push32: {sum(1 for v in static_inline_leaves.values() if v)})")
+            if not call_tgts:
+                static_inline_leaves[faddr] = noret
+            else:
+                wrapper_cands.append((faddr, noret, call_tgts))
+    # Add 1-level wrappers that don't call other wrappers (guarantees acyclic DAG in leaf_inline.h)
+    wrapper_set = {fa for fa, _, _ in wrapper_cands}
+    n_wrappers = 0
+    for fa, noret, tgts in wrapper_cands:
+        if all(t not in wrapper_set for t in tgts):
+            static_inline_leaves[fa] = noret
+            n_wrappers += 1
+    print(f"[lift] Static-inline leaf/wrapper functions (leaf_inline.h): {len(static_inline_leaves)} ({n_wrappers} 1-level wrappers, zero-push32: {sum(1 for v in static_inline_leaves.values() if v)})")
 
     # Pre-scan ALL direct-called functions whose return address at [esp+0] is provably never read,
     # including across tail-calls (fixpoint). Allows replacing `push32(cpu, ret); fn_X()` with
@@ -3202,6 +3234,10 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
     # Write leaf_inline.h
     with open(out_dir / "leaf_inline.h", "w") as f:
         f.write("#ifndef RECOMP_LEAF_INLINE_H\n#define RECOMP_LEAF_INLINE_H\n#include \"recomp_cpu.h\"\n#include \"funcs.h\"\n\n")
+        for addr, _ in func_bodies:
+            if addr in static_inline_leaves:
+                f.write(f"static inline void inl_fn_{addr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem);\n")
+        f.write("\n")
         for addr, body in func_bodies:
             if addr in static_inline_leaves:
                 inl_body = body.replace(f"void fn_{addr:08x}(", f"static inline void inl_fn_{addr:08x}(", 1)
