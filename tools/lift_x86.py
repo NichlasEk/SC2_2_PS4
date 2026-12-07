@@ -2832,6 +2832,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 has_sync = False
                 has_call = False
                 has_write = False
+                has_step = False
                 for idx in range(i0, i1 + 1):
                     lins = local_ins[ordered_pcs[idx]]
                     lm = lins.mnemonic
@@ -2845,7 +2846,15 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         has_write = True
                     elif base not in ("cmp", "test") and lins.operands and lins.operands[0].type == cx86.X86_OP_MEM:
                         has_write = True
-                if has_sync or (not has_call and (not has_write or (i1 - i0 + 1) <= 6)):
+                    elif base in ("add", "sub", "inc", "dec", "lea", "imul", "mul", "div", "idiv",
+                                  "shl", "shr", "sar", "rol", "ror"):
+                        has_step = True
+                    elif (base == "mov" and len(lins.operands) == 2
+                          and lins.operands[0].type == cx86.X86_OP_REG
+                          and lins.operands[1].type == cx86.X86_OP_MEM
+                          and lins.operands[1].mem.base == lins.operands[0].reg):
+                        has_step = True  # linked-list pointer chase: mov reg, [reg + off]
+                if has_sync or (not has_call and not has_write and not has_step and (i1 - i0 + 1) <= 8):
                     loop_headers.add(t)
         if ordered_pcs and ordered_pcs[0] != faddr and faddr in local_labels:
             lines.append(f"    goto L_{faddr:08x};")
