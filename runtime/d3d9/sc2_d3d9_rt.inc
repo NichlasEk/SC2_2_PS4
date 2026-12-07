@@ -495,6 +495,21 @@ int d3dv_dessiner(const d3dv_dessin *d)
     dst->nflux = d->nflux;
     if (d->nflux) memcpy(dst->flux, d->flux, (size_t)(d->nflux < 16u ? d->nflux : 16u) * sizeof(d->flux[0]));
     memcpy(&dst->index, &d->index, offsetof(d3dv_dessin, tex) - offsetof(d3dv_dessin, index));
+#ifdef __PS4__
+    {
+        uint32_t sm = d->sampler_mask;
+        dst->sampler_mask = (uint16_t)sm;
+        for (uint32_t _m = sm; _m; _m &= _m - 1u) {
+            int k = __builtin_ctz(_m);
+            dst->tex[k] = d->tex[k];
+        }
+        uint32_t um = (~sm) & 0xFFFFu;
+        for (uint32_t _m = um; _m; _m &= _m - 1u) {
+            int k = __builtin_ctz(_m);
+            dst->tex[k].genre_shader = 0;
+        }
+    }
+#else
     for (int k = 0; k < 16; ++k) {
         if (d->tex[k].genre_shader) {
             dst->tex[k] = d->tex[k];
@@ -504,6 +519,7 @@ int d3dv_dessiner(const d3dv_dessin *d)
             dst->tex[k].id = 0;
         }
     }
+#endif
     memcpy(&dst->blend, &d->blend, sizeof(d3dv_dessin) - offsetof(d3dv_dessin, blend));
 
     /* Snapshot VS constants (16-entry per-half cache keyed by gen_vs) */

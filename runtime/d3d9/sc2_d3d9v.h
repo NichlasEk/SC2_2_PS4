@@ -105,6 +105,7 @@ typedef struct {
                                                    * 0 = bloc entier (registres i/b, adressage relatif, table sans le champ) */
 #ifdef __PS4__
     uint32_t guest_depth_samplers;
+    uint16_t sampler_mask;
 #endif
     struct { int genre_shader; int source; int id; uint32_t adresse[3], mag, min, mip;
              uint32_t biais, maxmip, aniso, bordure; } tex[16];   /* D3DSAMP_* (passe 7l : biais = bits d'un float) */

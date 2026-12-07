@@ -1905,9 +1905,24 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
     d.nconst_vs = tv->nconst; d.nconst_ps = tp->nconst;   /* passe 10t : seuls ces registres c sont recopiés */
 #endif
     DRAW_MARK(DRAW_TEXTURES);
+#ifdef __PS4__
+    static uint32_t g_ps_smask[SC2_MAX_SHADERS];
+    uint32_t smask = g_ps_smask[sp];
+    if (__builtin_expect(!(smask & 0x10000u), 0)) {
+        uint32_t b = 0x10000u;
+        for (int k = 0; k < 16; k++) if (tp->samplers[k]) b |= 1u << k;
+        g_ps_smask[sp] = smask = b;
+    }
+    smask &= 0xFFFFu;
+    d.sampler_mask = (uint16_t)smask;
+    for (uint32_t _sm = smask; _sm; _sm &= _sm - 1u) {
+        int k = __builtin_ctz(_sm);
+        d.tex[k].genre_shader = tp->samplers[k];
+#else
     for (int k = 0; k < 16; k++) {
         d.tex[k].genre_shader = tp->samplers[k];
         if (!tp->samplers[k]) continue;
+#endif
         d.tex[k].source = D3DV_TEX_AUCUNE;
         d.tex[k].id = 0;
         uint32_t t = D.tex[k];
@@ -3250,7 +3265,18 @@ int sc2_com_call(CPU *c, uint32_t va)
     uint64_t cnt = ++m->n;
     if (__builtin_expect(__atomic_load_n(&sample_cpu, __ATOMIC_RELAXED) != c &&
                          cnt > 3u && m->fn != NULL && m->fn != m_Present, 1)) {
-        c->eax = m->fn(c, self, a);
+        uint32_t (*fn)(CPU *, uint32_t, const uint32_t *) = m->fn;
+        uint32_t r;
+        if (fn == v_SetVertexShaderConstantF)      r = v_SetVertexShaderConstantF(c, self, a);
+        else if (fn == v_SetRenderState)           r = v_SetRenderState(c, self, a);
+        else if (fn == v_SetVertexDeclaration)     r = v_SetVertexDeclaration(c, self, a);
+        else if (fn == v_SetIndices)               r = v_SetIndices(c, self, a);
+        else if (fn == v_SetTexture)               r = v_SetTexture(c, self, a);
+        else if (fn == v_SetStreamSource)          r = v_SetStreamSource(c, self, a);
+        else if (fn == v_SetPixelShaderConstantF)  r = v_SetPixelShaderConstantF(c, self, a);
+        else if (fn == v_SetSamplerState)          r = v_SetSamplerState(c, self, a);
+        else                                       r = fn(c, self, a);
+        c->eax = r;
         c->esp = esp + (k->thiscall ? 4u : 8u) + 4u * (uint32_t)m->argc;
         return 1;
     }
