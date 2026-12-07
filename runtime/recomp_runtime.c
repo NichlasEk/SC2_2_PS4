@@ -998,7 +998,7 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
 #ifdef __PS4__
 static void dispatch_call(RecompCpu *cpu, uint32_t addr)
 #else
-void recomp_call(RecompCpu *cpu, uint32_t addr)
+__attribute__((noinline)) void recomp_call(RecompCpu *cpu, uint32_t addr)
 #endif
 {
     if (cpu->halted) return;
@@ -1185,7 +1185,7 @@ static __attribute__((noinline)) void recomp_call_slow(RecompCpu *cpu, uint32_t 
     dispatch_call(cpu, addr);
 }
 
-void recomp_call(RecompCpu *cpu, uint32_t addr)
+__attribute__((noinline)) void recomp_call(RecompCpu *cpu, uint32_t addr)
 {
     /* Zero-frame tail-call fast path for cached indirect guest calls (+ dlmalloc wrappers). */
     if (__builtin_expect(__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) != cpu &&

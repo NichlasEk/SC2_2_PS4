@@ -136,7 +136,7 @@ if(CMAKE_CROSSCOMPILING)
         "${PS4_STACK}/Vulkan-Headers/include"
     )
 
-    target_compile_options(sc2_recomp PRIVATE -O3 -ffunction-sections -fdata-sections -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
+    target_compile_options(sc2_recomp PRIVATE -O3 -flto=thin -ffunction-sections -fdata-sections -fomit-frame-pointer -fno-asynchronous-unwind-tables -fno-stack-protector -fno-math-errno -fno-trapping-math -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
 
     target_link_options(sc2_recomp PRIVATE
         -fuse-ld=lld
