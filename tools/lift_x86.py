@@ -423,7 +423,7 @@ def ins_kills_flags(ins) -> bool:
     return False
 
 
-def compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=False):
+def compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=False, entry_flags_dead=None):
     """Intra-function backward dataflow liveness for arithmetic EFLAGS.
     Returns dict pc -> bool (True if flags may be read after pc)."""
     succs = {}
@@ -448,7 +448,7 @@ def compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=Fals
                 t = ops[0].imm & 0xFFFFFFFF
                 if t in local_ins:
                     s.append(t)
-                else:
+                elif not (entry_flags_dead and t in entry_flags_dead):
                     el = True
             elif pc in switch_targets:
                 for t in switch_targets[pc]:
@@ -467,7 +467,7 @@ def compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=Fals
                 t = ops[0].imm & 0xFFFFFFFF
                 if t in local_ins:
                     s.append(t)
-                else:
+                elif not (entry_flags_dead and t in entry_flags_dead):
                     el = True
             else:
                 el = True
@@ -542,6 +542,8 @@ def build_cmp_test_cc_cond(ins, cc):
         cond_map = {
             "e": f"(({ty})(({a}) & ({b})) == 0)", "z": f"(({ty})(({a}) & ({b})) == 0)",
             "ne": f"(({ty})(({a}) & ({b})) != 0)", "nz": f"(({ty})(({a}) & ({b})) != 0)",
+            "be": f"(({ty})(({a}) & ({b})) == 0)", "na": f"(({ty})(({a}) & ({b})) == 0)",
+            "a": f"(({ty})(({a}) & ({b})) != 0)", "nbe": f"(({ty})(({a}) & ({b})) != 0)",
             "s": f"(({sty})(({a}) & ({b})) < 0)", "l": f"(({sty})(({a}) & ({b})) < 0)", "nge": f"(({sty})(({a}) & ({b})) < 0)",
             "ns": f"(({sty})(({a}) & ({b})) >= 0)", "ge": f"(({sty})(({a}) & ({b})) >= 0)", "nl": f"(({sty})(({a}) & ({b})) >= 0)",
             "le": f"(({sty})(({a}) & ({b})) <= 0)", "ng": f"(({sty})(({a}) & ({b})) <= 0)",
@@ -567,6 +569,8 @@ def build_alu_cc_stmt(ins, cc):
         cond_map = {
             "e": "(_r == 0)", "z": "(_r == 0)",
             "ne": "(_r != 0)", "nz": "(_r != 0)",
+            "be": "(_r == 0)", "na": "(_r == 0)",
+            "a": "(_r != 0)", "nbe": "(_r != 0)",
             "s": f"(({sty})_r < 0)", "l": f"(({sty})_r < 0)", "nge": f"(({sty})_r < 0)",
             "ns": f"(({sty})_r >= 0)", "ge": f"(({sty})_r >= 0)", "nl": f"(({sty})_r >= 0)",
             "le": f"(({sty})_r <= 0)", "ng": f"(({sty})_r <= 0)",
@@ -1338,6 +1342,8 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
             if inline_leaf and flags_dead and t in inline_leaf:
                 return inline_leaf[t]
             if static_inline_leaves and t in static_inline_leaves:
+                if static_inline_leaves[t]:
+                    return f"cpu->esp -= 4u; inl_fn_{t:08x}(cpu, _mem);"
                 return f"push32(cpu, 0x{next_pc:08x}u); inl_fn_{t:08x}(cpu, _mem);"
             if t in func_addrs and t not in HOOKED_TARGETS:
                 return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu, _mem);"
@@ -2570,22 +2576,49 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         inline_leaf[faddr] = "/* inline ret */" if not stmts else ("{ " + " ".join(stmts) + " }")
     print(f"[lift] Inlineable tiny leaf functions: {len(inline_leaf)}")
 
-    # Pre-scan small acyclic leaf functions (2..14 instructions, no calls/external jumps/loops)
+    # Pre-scan functions whose entry is provably flags-dead (kills flags or calls/rets before any flag read)
+    funcs_entry_flags_dead = set()
+    for faddr, local_ins, _, ordered_pcs in func_decoded:
+        if not ordered_pcs or ordered_pcs[0] != faddr:
+            continue
+        pc_cur = faddr
+        dead_ok = False
+        for _ in range(16):
+            ins = local_ins.get(pc_cur)
+            if ins is None:
+                break
+            if ins_reads_flags(ins):
+                break
+            m = strip_mnem_prefix(ins.mnemonic)
+            if ins_kills_flags(ins) or m in ("call", "ret", "retn"):
+                dead_ok = True
+                break
+            if m == "jmp" or (m.startswith("j") and m[1:] in CC_MAP):
+                break
+            pc_cur += ins.size
+        if dead_ok:
+            funcs_entry_flags_dead.add(faddr)
+
+    # Pre-scan small acyclic leaf functions (2..24 instructions, no calls/external jumps/loops)
     # that are called directly, and emit them as `static inline inl_fn_xxxxxxxx` in leaf_inline.h
     # so Clang -O2 can inline stack-arg getters, ebp-frame helpers, and null-check getters!
+    # Map faddr -> bool (True if return address on [esp+0] is provably never read -> skip push32 write).
     direct_called = set()
     for _, local_ins, _, ordered_pcs in func_decoded:
         for pc in ordered_pcs:
             ins = local_ins[pc]
             if ins.mnemonic == "call" and ins.operands and ins.operands[0].type == cx86.X86_OP_IMM:
                 direct_called.add(ins.operands[0].imm & 0xFFFFFFFF)
-    static_inline_leaves = set()
+    static_inline_leaves = {}
     for faddr, local_ins, _, ordered_pcs in func_decoded:
         if faddr not in direct_called or faddr in HOOKED_TARGETS or faddr in inline_leaf or faddr in thunk_iat:
             continue
-        if not (2 <= len(ordered_pcs) <= 14) or ordered_pcs[0] != faddr:
+        if not (2 <= len(ordered_pcs) <= 24) or ordered_pcs[0] != faddr:
             continue
         ok = True
+        noret = True
+        pushed_cnt = 0
+        has_ebp_frame = False
         for pc in ordered_pcs:
             ins = local_ins[pc]
             m = strip_mnem_prefix(ins.mnemonic)
@@ -2598,15 +2631,34 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 tgt = ins.operands[0].imm & 0xFFFFFFFF
                 if tgt not in local_ins or tgt <= pc:
                     ok = False; break
+            if noret:
+                if m == "push":
+                    pushed_cnt += 1
+                elif m == "pop":
+                    if pushed_cnt == 0:
+                        noret = False
+                    else:
+                        pushed_cnt -= 1
+                elif m == "mov" and len(ins.operands) == 2 and ins.operands[0].type == cx86.X86_OP_REG and ins.operands[0].reg == cx86.X86_REG_EBP and ins.operands[1].type == cx86.X86_OP_REG and ins.operands[1].reg == cx86.X86_REG_ESP and pushed_cnt >= 1:
+                    has_ebp_frame = True
+                else:
+                    for op in ins.operands:
+                        if op.type == cx86.X86_OP_REG and op.reg in _LEAF_ESP_REGS and m not in ("add", "sub", "and"):
+                            noret = False
+                        elif op.type == cx86.X86_OP_MEM:
+                            if op.mem.base in _LEAF_ESP_REGS and op.mem.disp <= 0:
+                                noret = False
+                            if has_ebp_frame and op.mem.base == cx86.X86_REG_EBP and op.mem.disp == 4:
+                                noret = False
         if ok:
-            static_inline_leaves.add(faddr)
-    print(f"[lift] Static-inline leaf functions (leaf_inline.h): {len(static_inline_leaves)}")
+            static_inline_leaves[faddr] = noret
+    print(f"[lift] Static-inline leaf functions (leaf_inline.h): {len(static_inline_leaves)} (zero-push32: {sum(1 for v in static_inline_leaves.values() if v)})")
 
     func_bodies = []  # (addr, code_str)
     for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
         # Emit C function
         lines = [f"void fn_{faddr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem) {{ (void)_mem;"]
-        flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=(faddr in flags_live_on_ret))
+        flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=(faddr in flags_live_on_ret), entry_flags_dead=funcs_entry_flags_dead)
         # Identify potential cross-thread spinloop headers only, so tight compute
         # loops (e.g. fog-of-war / skinning / rendering) keep cpu->regs in registers!
         # A backward branch (t <= pc) gets a compiler memory barrier if the loop body:
