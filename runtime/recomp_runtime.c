@@ -620,7 +620,10 @@ static void __attribute__((constructor)) recomp_install_sigusr1(void) {
 /* Lock-free 64-bit packed direct-mapped cache: low 32 bits = guest addr,
  * high 32 bits = signed offset from g_dispatch_fn_base. Single atomic load on x86-64,
  * zero second pointer chase into g_recomp_dispatch_table! */
-static uint64_t dispatch_cache[65536];
+static uint64_t dispatch_cache[16384];
+static inline uint32_t dispatch_hash(uint32_t addr) {
+    return ((addr >> 4) ^ (addr >> 14)) & 0x3FFFu;
+}
 static uintptr_t g_dispatch_fn_base = 0;
 
 static inline void dispatch_cache_store(uint64_t *slot, uint32_t addr, RecompLiftedFn fn)
@@ -1027,7 +1030,7 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
 
     uint64_t *slot = NULL;
     if (addr < RECOMP_IAT_TRAMPOLINE_BASE) {
-        slot = &dispatch_cache[(addr ^ (addr >> 16)) & 0xFFFFu];
+        slot = &dispatch_cache[dispatch_hash(addr)];
         uint64_t packed = __atomic_load_n(slot, __ATOMIC_RELAXED);
         if ((uint32_t)packed == addr && packed) {
             RecompLiftedFn fn = (RecompLiftedFn)(g_dispatch_fn_base + (intptr_t)(int32_t)(packed >> 32));
@@ -1188,7 +1191,7 @@ void recomp_call(RecompCpu *cpu, uint32_t addr)
     if (__builtin_expect(__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) != cpu &&
                          addr < RECOMP_IAT_TRAMPOLINE_BASE && addr != 0u, 1)) {
         uint64_t packed = __atomic_load_n(
-            &dispatch_cache[(addr ^ (addr >> 16)) & 0xFFFFu], __ATOMIC_RELAXED);
+            &dispatch_cache[dispatch_hash(addr)], __ATOMIC_RELAXED);
         if (__builtin_expect((uint32_t)packed == addr, 1)) {
             RecompLiftedFn fn = (RecompLiftedFn)(g_dispatch_fn_base + (intptr_t)(int32_t)(packed >> 32));
             fn(cpu, cpu->mem);

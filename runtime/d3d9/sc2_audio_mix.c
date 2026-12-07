@@ -374,22 +374,29 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
     /* Filename-keyed PCM cache checked BEFORE lire_par_le_jeu() so repeated battle SFX
      * skip MPQ open + ReadFile() + decompression + Vorbis decode completely! */
     enum { VNCAP = 2048 };
-    static struct { uint64_t nh; char nom[160]; int16_t *pcm; uint32_t frames; int nch, rate; } vnc[VNCAP];
-    static uint32_t vn_hits = 0, vn_misses = 0;
-    int can_name_cache = !(mode & (M_OPENMEMORY | M_OPENMEMORY_P | M_CREATESTREAM | M_OPENRAW))
-                         && offset == 0 && longueur == 0 && nom_ou_donnees && nom_ou_donnees[0] != '\0'
+    static struct { uint64_t nh; uint32_t off, len; char nom[160]; int16_t *pcm; uint32_t frames; int nch, rate; } vnc[VNCAP];
+    static uint32_t vn_hits = 0, vn_misses = 0, vn_seen = 0;
+    if (vn_seen < 5u) {
+        vn_seen++;
+        sc2_log("[AUDIO-DBG] createSound #%u mode=0x%X off=%u len=%u nom=%.80s",
+                vn_seen, mode, offset, longueur,
+                (mode & (M_OPENMEMORY | M_OPENMEMORY_P)) ? "<mem>" : (nom_ou_donnees ? nom_ou_donnees : "<null>"));
+    }
+    int can_name_cache = !(mode & (M_OPENMEMORY | M_OPENMEMORY_P | M_OPENRAW))
+                         && nom_ou_donnees && nom_ou_donnees[0] != '\0'
                          && strlen(nom_ou_donnees) < sizeof(nom);
     uint64_t name_h = 0;
     int vn_free = -1;
     if (can_name_cache) {
-        name_h = 14695981039346656037ull;
+        name_h = 14695981039346656037ull ^ ((uint64_t)offset << 32) ^ (uint64_t)longueur;
         for (const unsigned char *p = (const unsigned char *)nom_ou_donnees; *p; ++p) {
             name_h ^= *p; name_h *= 1099511628211ull;
         }
         uint32_t nslot = (uint32_t)name_h & (VNCAP - 1u);
         for (uint32_t p = 0; p < 16u; ++p) {
             uint32_t idx = (nslot + p) & (VNCAP - 1u);
-            if (vnc[idx].pcm && vnc[idx].nh == name_h && strcmp(vnc[idx].nom, nom_ou_donnees) == 0) {
+            if (vnc[idx].pcm && vnc[idx].nh == name_h && vnc[idx].off == offset &&
+                vnc[idx].len == longueur && strcmp(vnc[idx].nom, nom_ou_donnees) == 0) {
                 int id = -1;
                 for (int i = 0; i < X.ns; i++) if (!X.s[i].vivant) { id = i; break; }
                 if (id < 0) { if (X.ns >= MAX_SONS) return ERR_MEMORY; id = X.ns++; }
@@ -403,7 +410,7 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
                 s->objet = sc2_fmod_objet(G_SOUND, id);
                 *objet = s->objet;
                 X.sons_crees++;
-                if ((++vn_hits & 127u) == 0u)
+                if ((++vn_hits & 63u) == 0u)
                     sc2_log("[AUDIO-CACHE] name_hits=%u name_misses=%u", vn_hits, vn_misses);
                 return 0;
             }
@@ -480,7 +487,16 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
         }
         audio_onion_free(brut);
         s->pcm = pcm; s->frames = fr; s->nch = nch; s->rate = (int)rate;
-    } else if (mode & M_CREATESTREAM) {
+#ifdef __PS4__
+        if (can_name_cache && vn_free >= 0 && fr > 0 && (size_t)fr * nch * 2u <= (512u * 1024u)) {
+            vnc[vn_free].nh = name_h; vnc[vn_free].off = offset; vnc[vn_free].len = longueur;
+            snprintf(vnc[vn_free].nom, sizeof vnc[vn_free].nom, "%s", nom_ou_donnees);
+            vnc[vn_free].pcm = pcm; vnc[vn_free].frames = fr;
+            vnc[vn_free].nch = nch; vnc[vn_free].rate = (int)rate;
+            s->pcm_cached = 1;
+        }
+#endif
+    } else if ((mode & M_CREATESTREAM) && n > (256u * 1024u)) {
         int err = 0;
         s->v = stb_vorbis_open_memory(brut, (int)n, &err, NULL);
         if (!s->v) { audio_onion_free(brut); X.sons_ko++; return ERR_FORMAT; }
@@ -529,6 +545,8 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
         }
         if (can_name_cache && vn_free >= 0 && s->pcm_cached && s->pcm) {
             vnc[vn_free].nh = name_h;
+            vnc[vn_free].off = offset;
+            vnc[vn_free].len = longueur;
             snprintf(vnc[vn_free].nom, sizeof vnc[vn_free].nom, "%s", nom_ou_donnees);
             vnc[vn_free].pcm = s->pcm;
             vnc[vn_free].frames = s->frames;

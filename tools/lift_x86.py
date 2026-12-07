@@ -2561,6 +2561,57 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 lines.append(f"L_{pc:08x}:;")
                 if pc in loop_headers:
                     lines.append('    __asm__ volatile("" ::: "memory");')
+            # Try fusing (cmp|neg|sub) + [0..2 flag-preserving ops] + `sbb reg, reg` (MSVC branchless bool idiom)
+            if ins.mnemonic in ("cmp", "neg", "sub") and i + 1 < n_pcs:
+                sbb_k = None
+                prev_pc, prev_sz = pc, ins.size
+                for k in range(i + 1, min(i + 4, n_pcs)):
+                    kpc = ordered_pcs[k]
+                    if kpc != prev_pc + prev_sz or kpc in local_labels:
+                        break
+                    kins = local_ins[kpc]
+                    if (kins.mnemonic == "sbb" and len(kins.operands) == 2
+                            and kins.operands[0].type == cx86.X86_OP_REG
+                            and kins.operands[1].type == cx86.X86_OP_REG
+                            and kins.operands[0].reg == kins.operands[1].reg
+                            and kins.operands[0].size == 4
+                            and not flags_live_out[kpc]):
+                        sbb_k = k
+                        break
+                    if kins.mnemonic not in FLAG_PRESERVING_SAFE:
+                        break
+                    prev_pc, prev_sz = kpc, kins.size
+                if sbb_k is not None:
+                    sins = local_ins[ordered_pcs[sbb_k]]
+                    dst_r = REG32.get(sins.operands[0].reg)
+                    if dst_r is not None:
+                        sbb_stmt = None
+                        if ins.mnemonic == "cmp":
+                            cond = build_cmp_test_cc_cond(ins, "b")
+                            if cond is not None:
+                                sbb_stmt = f"uint32_t _cf = ({cond}) ? 0xFFFFFFFFu : 0u;"
+                        elif ins.mnemonic == "sub":
+                            sbb_stmt = build_alu_cc_stmt(ins, "b")
+                            if sbb_stmt is not None:
+                                sbb_stmt = sbb_stmt + " uint32_t _cf = _fc ? 0xFFFFFFFFu : 0u;"
+                        elif ins.mnemonic == "neg" and ins.operands and ins.operands[0].size == 4 and ins.operands[0].type == cx86.X86_OP_REG:
+                            nr = REG32.get(ins.operands[0].reg)
+                            if nr is not None:
+                                sbb_stmt = f"uint32_t _cf = ({nr} != 0u) ? 0xFFFFFFFFu : 0u; {nr} = (uint32_t)(0u - {nr});"
+                        if sbb_stmt is not None:
+                            lines.append(f"    {{ {sbb_stmt}")
+                            for mid_i in range(i + 1, sbb_k):
+                                mins = local_ins[ordered_pcs[mid_i]]
+                                try:
+                                    ms = lift_instruction(mins, funcs, local_labels, switch_targets, iat, unimpl_counts,
+                                                          flags_dead=True, thunk_iat=thunk_iat, inline_leaf=inline_leaf,
+                                                          static_inline_leaves=static_inline_leaves)
+                                except Exception as e:
+                                    ms = f"/* LIFT ERR 0x{mins.address:08x}: {e} */"
+                                lines.append(f"    {ms}")
+                            lines.append(f"    {dst_r} = _cf; }}")
+                            i = sbb_k + 1
+                            continue
             # Try fusing (cmp|test|sub|dec|add|inc|and|or|xor|comiss|ucomiss|comisd|ucomisd|fcomi*)
             # + [0..5 flag-preserving ops] + (jcc|setcc|cmovcc) when flags are dead after the consumer.
             if ins.mnemonic in ("cmp", "test", "sub", "dec", "add", "inc", "and", "or", "xor",
