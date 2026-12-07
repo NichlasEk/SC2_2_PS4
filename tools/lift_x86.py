@@ -859,7 +859,10 @@ _X87_BIN_INFO = {
 _X87_MID_INT = {
     "mov", "movzx", "movsx", "lea", "nop", "push", "pop",
     "add", "sub", "inc", "dec", "and", "or", "xor", "shl", "shr", "sar", "imul",
-    "cdq", "cwde", "cbw", "cwd", "not", "bswap",
+    "cdq", "cwde", "cbw", "cwd", "not", "neg", "bswap",
+    "cmp", "test", "fnstcw", "fstcw", "fldcw",
+    "sete", "setz", "setne", "setnz", "setl", "setle", "setg", "setge",
+    "setb", "setbe", "seta", "setae", "sets", "setns",
     "movss", "movsd", "movaps", "movups", "movapd", "movupd", "movdqa", "movdqu",
     "movd", "movq", "movlps", "movhps", "movlhps", "movhlps",
     "xorps", "xorpd", "andps", "andnps", "orps", "pxor", "pand", "por",
@@ -913,7 +916,7 @@ def _x87_chain_start(ins):
     return None
 
 
-def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=None, thunk_iat=None, flags_live_out=None):
+def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=None, thunk_iat=None, flags_live_out=None, label_in_count=None):
     """Try to promote a closed multi-depth x87 chain (entry depth 0 -> exit depth 0,
     max depth 8, up to 96 instructions) into local `double _f0.._f7` registers.
     Returns (end_k, max_depth, steps) where steps is a list of (kind, payload) or None."""
@@ -927,10 +930,14 @@ def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=No
     steps = [("raw", f"_f0 = {init0};")]
     prev_pc = ordered_pcs[start_i]
     prev_sz = ins0.size
-    for k in range(start_i + 1, min(start_i + 96, n_pcs)):
+    k = start_i + 1
+    end_lim = min(start_i + 96, n_pcs)
+    skip_label_ok = None
+    while k < end_lim:
         kpc = ordered_pcs[k]
-        if kpc != prev_pc + prev_sz or kpc in local_labels:
+        if kpc != prev_pc + prev_sz or (kpc in local_labels and kpc != skip_label_ok):
             return None
+        skip_label_ok = None
         ins = local_ins[kpc]
         m = ins.mnemonic
         ops = ins.operands
@@ -1053,12 +1060,14 @@ def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=No
                         steps.append(("raw", f"_f{top} = {_CRT_UNARY_CI[cname]}(_f{top});"))
                         prev_pc = kpc
                         prev_sz = ins.size
+                        k += 1
                         continue
                     if cname in _CRT_BINARY_CI and depth >= 2:
                         steps.append(("raw", f"_f{top - 1} = {_CRT_BINARY_CI[cname]}(_f{top - 1}, _f{top});"))
                         depth -= 1
                         prev_pc = kpc
                         prev_sz = ins.size
+                        k += 1
                         continue
             return None
         # Terminal x87 compare (fcom*/fucom*/ftst/fcomi*) fused with fnstsw/lahf/jcc
@@ -1154,6 +1163,28 @@ def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=No
                 steps.append(("consumer", (fcom_kind, fcom_jins)))
                 return (fcom_end_k, max_depth, steps)
             return None
+        # 1-instruction x87 diamond (MSVC uint32->double: `jge/jns L_skip; fadd [mem]; L_skip:`)
+        elif (m in ("jge", "jns") and ops and ops[0].type == cx86.X86_OP_IMM
+              and k + 2 < end_lim and label_in_count is not None):
+            tgt = ops[0].imm & 0xFFFFFFFF
+            add_pc = ordered_pcs[k + 1]
+            after_pc = ordered_pcs[k + 2]
+            add_ins = local_ins[add_pc]
+            if (add_pc == kpc + ins.size and add_pc not in local_labels
+                    and after_pc == tgt and after_pc == add_pc + add_ins.size
+                    and label_in_count.get(after_pc, 0) == 1
+                    and add_ins.mnemonic == "fadd" and len(add_ins.operands) == 1
+                    and add_ins.operands[0].type == cx86.X86_OP_MEM):
+                rv = _x87_read_mem(add_ins.operands[0], False)
+                if rv is not None:
+                    cc_fn = CC_MAP[m[1:]]
+                    steps.append(("raw", f"if (!{cc_fn}) {{ _f{top} = (_f{top}) + ({rv}); }}"))
+                    prev_pc = add_pc
+                    prev_sz = add_ins.size
+                    skip_label_ok = after_pc
+                    k += 2
+                    continue
+            return None
         # Safe intervening integer/SSE op
         elif m in _X87_MID_INT:
             steps.append(("int", kpc))
@@ -1161,6 +1192,7 @@ def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=No
             return None
         prev_pc = kpc
         prev_sz = ins.size
+        k += 1
     return None
 
 
@@ -2752,6 +2784,18 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         # Emit C function
         lines = [f"void fn_{faddr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem) {{ (void)_mem;"]
         flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=(faddr in flags_live_on_ret), entry_flags_dead=funcs_entry_flags_dead)
+        label_in_count = collections.Counter()
+        for pc in ordered_pcs:
+            ins = local_ins[pc]
+            m = strip_mnem_prefix(ins.mnemonic)
+            if (m == "jmp" or (m.startswith("j") and m[1:] in CC_MAP)) and ins.operands and ins.operands[0].type == cx86.X86_OP_IMM:
+                t = ins.operands[0].imm & 0xFFFFFFFF
+                if t in local_labels:
+                    label_in_count[t] += 1
+            elif pc in switch_targets:
+                for t in switch_targets[pc]:
+                    if t in local_labels:
+                        label_in_count[t] += 1
         # Identify potential cross-thread spinloop headers only, so tight compute
         # loops (e.g. fog-of-war / skinning / rendering) keep cpu->regs in registers!
         # A backward branch (t <= pc) gets a compiler memory barrier if the loop body:
@@ -2955,7 +2999,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     continue
             # Try promoting closed multi-depth x87 chains (depth 0 -> 1..6 -> 0) into local
             # `double _f0.._f5` registers so Clang keeps full 3D expressions in XMM registers.
-            x87_res = _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, i, iat=iat, thunk_iat=thunk_iat, flags_live_out=flags_live_out)
+            x87_res = _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, i, iat=iat, thunk_iat=thunk_iat, flags_live_out=flags_live_out, label_in_count=label_in_count)
             if x87_res is not None:
                 x87_end_k, x87_max_d, x87_steps = x87_res
                 end_ins = local_ins[ordered_pcs[x87_end_k]]
