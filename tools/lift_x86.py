@@ -653,7 +653,17 @@ def build_fp_cc_stmt(ins, cc):
     return f"double _fa = *fpu_slot(cpu, 0), _fb = *fpu_slot(cpu, {idx});{pop_s} int _fc = {cond};"
 
 
-_FCOM_OPS = ("fcom", "fcomp", "fucom", "fucomp", "fcompp", "ftst")
+_FCOM_OPS = ("fcom", "fcomp", "fucom", "fucomp", "fcompp", "fucompp", "ftst")
+_FCOMI_CC_MAP = {
+    "b": "(!(_fa >= _fb))", "nae": "(!(_fa >= _fb))", "c": "(!(_fa >= _fb))",
+    "ae": "(_fa >= _fb)",   "nb": "(_fa >= _fb)",     "nc": "(_fa >= _fb)",
+    "a": "(_fa > _fb)",     "nbe": "(_fa > _fb)",
+    "be": "(!(_fa > _fb))", "na": "(!(_fa > _fb))",
+    "e": "(!(_fa < _fb) && !(_fa > _fb))", "z": "(!(_fa < _fb) && !(_fa > _fb))",
+    "ne": "((_fa < _fb) || (_fa > _fb))",  "nz": "((_fa < _fb) || (_fa > _fb))",
+    "p": "(_fa != _fa || _fb != _fb)",     "pe": "(_fa != _fa || _fb != _fb)",
+    "np": "(_fa == _fa && _fb == _fb)",    "po": "(_fa == _fa && _fb == _fb)",
+}
 _FCOM_MASK_CC = {
     (0x41, "e"):  "(_fa > _fb)",               (0x41, "z"):  "(_fa > _fb)",
     (0x41, "ne"): "(!(_fa > _fb))",            (0x41, "nz"): "(!(_fa > _fb))",
@@ -691,7 +701,7 @@ def _ins_touches_eax(ins) -> bool:
     return False
 
 
-def _try_fuse_fcom_fnstsw(ordered_pcs, local_ins, local_labels, flags_live_out, start_idx):
+def _try_fuse_fcom_fnstsw(ordered_pcs, local_ins, local_labels, flags_live_out, start_idx, promoted_ab=None):
     """Try fusing:
       (1) fcom/fcomp/fucom/fucomp/fcompp/ftst + fnstsw/fstsw ax
       (2) comiss/ucomiss/comisd/ucomisd/fcomi/fucomi/fcomip/fucomip + [0..2 flag-preserving ops] + lahf
@@ -725,28 +735,31 @@ def _try_fuse_fcom_fnstsw(ordered_pcs, local_ins, local_labels, flags_live_out, 
         sw_idx = start_idx + 1
         sw_pc, sw_sz = pc1, ins1.size
         # Build _fa, _fb, pop_s
-        ops0 = ins0.operands
-        if m0 == "ftst":
-            cmp_decl = "double _fa = *fpu_slot(cpu, 0), _fb = 0.0;"
-        elif m0 == "fcompp":
-            cmp_decl = "double _fa = *fpu_slot(cpu, 0), _fb = *fpu_slot(cpu, 1); fpu_pop(cpu); fpu_pop(cpu);"
+        if promoted_ab is not None:
+            cmp_decl = f"double _fa = {promoted_ab[0]}, _fb = {promoted_ab[1]};"
         else:
-            if len(ops0) == 0:
-                fb_expr = "*fpu_slot(cpu, 1)"
-            elif ops0[0].type == cx86.X86_OP_REG:
-                fb_expr = f"*fpu_slot(cpu, {ST_REGS[ops0[0].reg]})"
-            elif ops0[0].type == cx86.X86_OP_MEM:
-                ea = mem_addr_fast(ops0[0])
-                if ops0[0].size == 4:
-                    fb_expr = f"(double)mem_rf32(cpu, {ea})"
-                elif ops0[0].size == 8:
-                    fb_expr = f"mem_rf64(cpu, {ea})"
+            ops0 = ins0.operands
+            if m0 == "ftst":
+                cmp_decl = "double _fa = *fpu_slot(cpu, 0), _fb = 0.0;"
+            elif m0 in ("fcompp", "fucompp"):
+                cmp_decl = "double _fa = *fpu_slot(cpu, 0), _fb = *fpu_slot(cpu, 1); fpu_pop(cpu); fpu_pop(cpu);"
+            else:
+                if len(ops0) == 0:
+                    fb_expr = "*fpu_slot(cpu, 1)"
+                elif ops0[0].type == cx86.X86_OP_REG:
+                    fb_expr = f"*fpu_slot(cpu, {ST_REGS[ops0[0].reg]})"
+                elif ops0[0].type == cx86.X86_OP_MEM:
+                    ea = mem_addr_fast(ops0[0])
+                    if ops0[0].size == 4:
+                        fb_expr = f"(double)mem_rf32(cpu, {ea})"
+                    elif ops0[0].size == 8:
+                        fb_expr = f"mem_rf64(cpu, {ea})"
+                    else:
+                        return None
                 else:
                     return None
-            else:
-                return None
-            pop_s = " fpu_pop(cpu);" if m0.endswith("p") else ""
-            cmp_decl = f"double _fa = *fpu_slot(cpu, 0), _fb = {fb_expr};{pop_s}"
+                pop_s = " fpu_pop(cpu);" if m0.endswith("p") else ""
+                cmp_decl = f"double _fa = *fpu_slot(cpu, 0), _fb = {fb_expr};{pop_s}"
     else:
         # FP compare (comiss/ucomiss/comisd/ucomisd/fcomi*) + [0..2 FLAG_PRESERVING_SAFE ops] + lahf
         prev_pc, prev_sz = pc0, ins0.size
@@ -775,6 +788,8 @@ def _try_fuse_fcom_fnstsw(ordered_pcs, local_ins, local_labels, flags_live_out, 
             a = f"cpu->xmm[{XMM_REGS[ops0[0].reg]}].d[0]"
             b = f"cpu->xmm[{XMM_REGS[ops0[1].reg]}].d[0]" if ops0[1].type == cx86.X86_OP_REG else f"mem_rf64(cpu, {mem_addr_fast(ops0[1])})"
             cmp_decl = f"double _fa = {a}, _fb = {b};"
+        elif promoted_ab is not None:
+            cmp_decl = f"double _fa = {promoted_ab[0]}, _fb = {promoted_ab[1]};"
         else:
             idx = ST_REGS[ops0[1].reg] if len(ops0) >= 2 else ST_REGS[ops0[0].reg]
             pop_s = " fpu_pop(cpu);" if m0.endswith("p") else ""
@@ -894,7 +909,7 @@ def _x87_chain_start(ins):
     return None
 
 
-def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=None, thunk_iat=None):
+def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=None, thunk_iat=None, flags_live_out=None):
     """Try to promote a closed multi-depth x87 chain (entry depth 0 -> exit depth 0,
     max depth 8, up to 96 instructions) into local `double _f0.._f7` registers.
     Returns (end_k, max_depth, steps) where steps is a list of (kind, payload) or None."""
@@ -1041,6 +1056,99 @@ def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=No
                         prev_pc = kpc
                         prev_sz = ins.size
                         continue
+            return None
+        # Terminal x87 compare (fcom*/fucom*/ftst/fcomi*) fused with fnstsw/lahf/jcc
+        elif flags_live_out is not None and (m in _FCOM_OPS or m in ("fcomi", "fcomip", "fucomi", "fucomip")):
+            fa_s = f"_f{top}"
+            if m == "ftst":
+                fb_s, pop_n = "0.0", 0
+            elif m in ("fcompp", "fucompp"):
+                if depth < 2:
+                    return None
+                fb_s, pop_n = f"_f{top - 1}", 2
+            elif m in ("fcomi", "fcomip", "fucomi", "fucomip"):
+                idx = ST_REGS.get(ops[1].reg) if len(ops) >= 2 else (ST_REGS.get(ops[0].reg) if ops else None)
+                if idx is None or idx >= depth:
+                    return None
+                fb_s = f"_f{top - idx}"
+                pop_n = 1 if m.endswith("p") else 0
+            else:
+                pop_n = 1 if m.endswith("p") else 0
+                if len(ops) == 0:
+                    if depth < 2:
+                        return None
+                    fb_s = f"_f{top - 1}"
+                elif ops[0].type == cx86.X86_OP_REG:
+                    idx = ST_REGS.get(ops[0].reg)
+                    if idx is None or idx >= depth:
+                        return None
+                    fb_s = f"_f{top - idx}"
+                elif ops[0].type == cx86.X86_OP_MEM:
+                    fb_s = _x87_read_mem(ops[0], False)
+                    if fb_s is None:
+                        return None
+                else:
+                    return None
+            if depth < pop_n:
+                return None
+            fcom_res = _try_fuse_fcom_fnstsw(ordered_pcs, local_ins, local_labels, flags_live_out, k, promoted_ab=(fa_s, fb_s))
+            if fcom_res is None and m in ("fcomi", "fcomip", "fucomi", "fucomip"):
+                # Direct fcomi*/fucomi* + [0..2 safe ops] + jcc/setcc/cmovcc
+                mids_d = []
+                p_pc, p_sz = kpc, ins.size
+                for j in range(k + 1, min(k + 4, n_pcs)):
+                    jpc = ordered_pcs[j]
+                    if jpc != p_pc + p_sz or jpc in local_labels:
+                        break
+                    jins = local_ins[jpc]
+                    jkind, jcc = extract_flag_consumer_cc(jins)
+                    if jkind is not None:
+                        if not flags_live_out[jpc] and jcc in _FCOMI_CC_MAP:
+                            c_stmt = f"double _fa = {fa_s}, _fb = {fb_s}; int _fc = {_FCOMI_CC_MAP[jcc]};"
+                            fcom_res = (j, c_stmt, mids_d, jkind, jins)
+                        break
+                    if jins.mnemonic not in FLAG_PRESERVING_SAFE and jins.mnemonic not in ("fstp", "fst", "fist", "fistp"):
+                        break
+                    mids_d.append(j)
+                    p_pc, p_sz = jpc, jins.size
+            if fcom_res is None:
+                return None
+            fcom_end_k, fcom_stmt, fcom_mids, fcom_kind, fcom_jins = fcom_res
+            new_depth = depth - pop_n
+            mid_steps = []
+            for mid_i in fcom_mids:
+                mpc = ordered_pcs[mid_i]
+                mins = local_ins[mpc]
+                mm = mins.mnemonic
+                mops = mins.operands
+                if mm in ("fst", "fstp", "fist", "fistp"):
+                    if new_depth <= 0:
+                        return None
+                    mtop = new_depth - 1
+                    if mops and mops[0].type == cx86.X86_OP_REG:
+                        midx = ST_REGS.get(mops[0].reg)
+                        if midx is None or midx >= new_depth:
+                            return None
+                        if midx != 0:
+                            mid_steps.append(("raw", f"_f{mtop - midx} = _f{mtop};"))
+                    elif mops and mops[0].type == cx86.X86_OP_MEM:
+                        ms = _x87_store_mem(mm, mops[0], f"_f{mtop}")
+                        if ms is None:
+                            return None
+                        mid_steps.append(("raw", ms))
+                    else:
+                        return None
+                    if mm.endswith("p"):
+                        new_depth -= 1
+                elif mm.startswith("f"):
+                    return None
+                else:
+                    mid_steps.append(("int_dead", mpc))
+            if new_depth == 0:
+                steps.append(("raw", f"{{ {fcom_stmt}"))
+                steps.extend(mid_steps)
+                steps.append(("consumer", (fcom_kind, fcom_jins)))
+                return (fcom_end_k, max_depth, steps)
             return None
         # Safe intervening integer/SSE op
         elif m in _X87_MID_INT:
@@ -2700,7 +2808,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     continue
             # Try promoting closed multi-depth x87 chains (depth 0 -> 1..6 -> 0) into local
             # `double _f0.._f5` registers so Clang keeps full 3D expressions in XMM registers.
-            x87_res = _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, i, iat=iat, thunk_iat=thunk_iat)
+            x87_res = _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, i, iat=iat, thunk_iat=thunk_iat, flags_live_out=flags_live_out)
             if x87_res is not None:
                 x87_end_k, x87_max_d, x87_steps = x87_res
                 end_ins = local_ins[ordered_pcs[x87_end_k]]
@@ -2720,11 +2828,15 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     for skind, spayload in x87_steps:
                         if skind == "raw":
                             lines.append(f"    {spayload}")
+                        elif skind == "consumer":
+                            ckind, cjins = spayload
+                            lines.append(f"    {emit_fused_consumer(ckind, cjins, '_fc', funcs, local_labels)} }}")
                         else:
                             mins = local_ins[spayload]
+                            fdead = True if skind == "int_dead" else (not flags_live_out[spayload])
                             try:
                                 ms = lift_instruction(mins, funcs, local_labels, switch_targets, iat, unimpl_counts,
-                                                      flags_dead=not flags_live_out[spayload], thunk_iat=thunk_iat)
+                                                      flags_dead=fdead, thunk_iat=thunk_iat)
                             except Exception as e:
                                 ms = f"/* LIFT ERR 0x{spayload:08x}: {e} */"
                             lines.append(f"    {ms}")

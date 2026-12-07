@@ -375,13 +375,7 @@ static int son_creer(CPU *c, const char *nom_ou_donnees, uint32_t nom_va, uint32
      * skip MPQ open + ReadFile() + decompression + Vorbis decode completely! */
     enum { VNCAP = 2048 };
     static struct { uint64_t nh; uint32_t off, len; char nom[160]; int16_t *pcm; uint32_t frames; int nch, rate; } vnc[VNCAP];
-    static uint32_t vn_hits = 0, vn_misses = 0, vn_seen = 0;
-    if (vn_seen < 5u) {
-        vn_seen++;
-        sc2_log("[AUDIO-DBG] createSound #%u mode=0x%X off=%u len=%u nom=%.80s",
-                vn_seen, mode, offset, longueur,
-                (mode & (M_OPENMEMORY | M_OPENMEMORY_P)) ? "<mem>" : (nom_ou_donnees ? nom_ou_donnees : "<null>"));
-    }
+    static uint32_t vn_hits = 0, vn_misses = 0;
     int can_name_cache = !(mode & (M_OPENMEMORY | M_OPENMEMORY_P | M_OPENRAW))
                          && nom_ou_donnees && nom_ou_donnees[0] != '\0'
                          && strlen(nom_ou_donnees) < sizeof(nom);
