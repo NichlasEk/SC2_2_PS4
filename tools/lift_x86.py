@@ -1287,7 +1287,7 @@ def emit_inline_iat(sym: str, is_jmp: bool):
     return None
 
 
-def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False, thunk_iat=None, inline_leaf=None, static_inline_leaves=None):
+def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_counts, flags_dead=False, thunk_iat=None, inline_leaf=None, static_inline_leaves=None, direct_noret_funcs=None):
     mnem = ins.mnemonic
     ops = ins.operands
     pc = ins.address
@@ -1346,6 +1346,8 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
                     return f"cpu->esp -= 4u; inl_fn_{t:08x}(cpu, _mem);"
                 return f"push32(cpu, 0x{next_pc:08x}u); inl_fn_{t:08x}(cpu, _mem);"
             if t in func_addrs and t not in HOOKED_TARGETS:
+                if direct_noret_funcs and t in direct_noret_funcs:
+                    return f"cpu->esp -= 4u; fn_{t:08x}(cpu, _mem);"
                 return f"push32(cpu, 0x{next_pc:08x}u); fn_{t:08x}(cpu, _mem);"
             return f"push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, 0x{t:08x}u);"
         if (
@@ -2654,6 +2656,95 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
             static_inline_leaves[faddr] = noret
     print(f"[lift] Static-inline leaf functions (leaf_inline.h): {len(static_inline_leaves)} (zero-push32: {sum(1 for v in static_inline_leaves.values() if v)})")
 
+    # Pre-scan ALL direct-called functions whose return address at [esp+0] is provably never read,
+    # including across tail-calls (fixpoint). Allows replacing `push32(cpu, ret); fn_X()` with
+    # `cpu->esp -= 4u; fn_X()` (~300k fewer 9-byte RAM writes & L1I bloat!).
+    direct_noret_cand = set()
+    tail_deps = {}
+    for faddr, local_ins, _, ordered_pcs in func_decoded:
+        if faddr in HOOKED_TARGETS or faddr in thunk_iat or not ordered_pcs or ordered_pcs[0] != faddr:
+            continue
+        noret = True
+        pushed_cnt = 0
+        stack_grown = False
+        has_ebp_frame = False
+        ext_jmps = []
+        for pc in ordered_pcs:
+            ins = local_ins[pc]
+            m = strip_mnem_prefix(ins.mnemonic)
+            ops = ins.operands
+            if m in ("int", "int3", "into", "hlt", "ud2", "retf", "iret", "iretd"):
+                noret = False; break
+            if m == "jmp":
+                if ops and ops[0].type == cx86.X86_OP_IMM:
+                    tgt = ops[0].imm & 0xFFFFFFFF
+                    if tgt not in local_ins:
+                        if tgt in funcs and tgt not in HOOKED_TARGETS and tgt not in thunk_iat:
+                            ext_jmps.append(tgt)
+                        else:
+                            noret = False; break
+                elif pc in switch_targets:
+                    for tgt in switch_targets[pc]:
+                        if tgt not in local_ins:
+                            if tgt in funcs and tgt not in HOOKED_TARGETS and tgt not in thunk_iat:
+                                ext_jmps.append(tgt)
+                            else:
+                                noret = False; break
+                    if not noret:
+                        break
+                else:
+                    noret = False; break
+            elif m == "push":
+                pushed_cnt += 1
+                stack_grown = True
+            elif m == "pop":
+                if pushed_cnt == 0:
+                    noret = False; break
+                pushed_cnt -= 1
+                if pushed_cnt == 0:
+                    stack_grown = False
+            elif m == "leave":
+                if not has_ebp_frame:
+                    noret = False; break
+                stack_grown = False
+            elif (m == "add" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG
+                  and ops[0].reg == cx86.X86_REG_ESP):
+                stack_grown = False
+            elif (m == "sub" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG
+                  and ops[0].reg == cx86.X86_REG_ESP):
+                stack_grown = True
+            elif (m == "mov" and len(ops) == 2
+                  and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_EBP
+                  and ops[1].type == cx86.X86_OP_REG and ops[1].reg == cx86.X86_REG_ESP
+                  and pushed_cnt >= 1):
+                has_ebp_frame = True
+            else:
+                for op in ops:
+                    if op.type == cx86.X86_OP_REG and op.reg in _LEAF_ESP_REGS and m not in ("add", "sub", "and", "cmp"):
+                        noret = False; break
+                    elif op.type == cx86.X86_OP_MEM:
+                        if op.mem.base in _LEAF_ESP_REGS and not stack_grown and op.mem.disp <= 0:
+                            noret = False; break
+                        if has_ebp_frame and op.mem.base == cx86.X86_REG_EBP and op.mem.disp == 4:
+                            noret = False; break
+                if not noret:
+                    break
+        if noret:
+            direct_noret_cand.add(faddr)
+            if ext_jmps:
+                tail_deps[faddr] = ext_jmps
+    # Fixpoint prune: remove any function that tail-calls a function not in direct_noret_cand
+    changed = True
+    while changed:
+        changed = False
+        for fa in list(tail_deps.keys()):
+            if fa in direct_noret_cand:
+                if any(t not in direct_noret_cand for t in tail_deps[fa]):
+                    direct_noret_cand.discard(fa)
+                    changed = True
+    direct_noret_funcs = direct_noret_cand
+    print(f"[lift] Direct zero-push32 functions: {len(direct_noret_funcs)}/{len(sorted_funcs)}")
+
     func_bodies = []  # (addr, code_str)
     for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
         # Emit C function
@@ -2904,7 +2995,8 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
             try:
                 stmt = lift_instruction(ins, funcs, local_labels, switch_targets, iat, unimpl_counts,
                                         flags_dead=not flags_live_out[pc], thunk_iat=thunk_iat,
-                                        inline_leaf=inline_leaf, static_inline_leaves=static_inline_leaves)
+                                        inline_leaf=inline_leaf, static_inline_leaves=static_inline_leaves,
+                                        direct_noret_funcs=direct_noret_funcs)
             except Exception as ex:
                 unimpl_counts[f"ERR:{ins.mnemonic}({ex})"] += 1
                 esc = f"{ins.mnemonic} {ins.op_str}".replace('"', '\\"')
