@@ -1861,12 +1861,7 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
             d.flux[fi].obj = 0;
         }
     }
-    for (uint32_t ai = 0; ai < dc->nattr; ai++) {
-        d.attr[ai].loc = dc->attr[ai].loc;
-        d.attr[ai].flux = dc->attr[ai].flux;
-        d.attr[ai].vkfmt = dc->attr[ai].vkfmt;
-        d.attr[ai].offset = dc->attr[ai].offset;
-    }
+    if (dc->nattr) memcpy(d.attr, dc->attr, (size_t)dc->nattr * sizeof(d.attr[0]));
     if (indexe) {
         uint32_t ni = nb_elements(type, nprim);
         if (up_i) { d.index = up_i; d.index32 = up_i32; }

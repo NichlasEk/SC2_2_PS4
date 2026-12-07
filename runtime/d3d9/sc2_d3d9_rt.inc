@@ -201,8 +201,33 @@ static RtCmd *rt_reserve_slot(void)
     return &g_rt.ring[h & RT_RING_MASK];
 }
 
+#include <emmintrin.h>
+
+static inline void rt_memcpy_nt(void *dst, const void *src, uint32_t sz)
+{
+    if (__builtin_expect((((uintptr_t)dst & 15u) == 0u) && sz >= 256u, 1)) {
+        uint8_t *d = (uint8_t *)dst;
+        const uint8_t *s = (const uint8_t *)src;
+        uint32_t n = sz & ~63u;
+        for (uint32_t i = 0; i < n; i += 64u) {
+            __m128i v0 = _mm_loadu_si128((const __m128i *)(s + i));
+            __m128i v1 = _mm_loadu_si128((const __m128i *)(s + i + 16u));
+            __m128i v2 = _mm_loadu_si128((const __m128i *)(s + i + 32u));
+            __m128i v3 = _mm_loadu_si128((const __m128i *)(s + i + 48u));
+            _mm_stream_si128((__m128i *)(d + i), v0);
+            _mm_stream_si128((__m128i *)(d + i + 16u), v1);
+            _mm_stream_si128((__m128i *)(d + i + 32u), v2);
+            _mm_stream_si128((__m128i *)(d + i + 48u), v3);
+        }
+        if (sz > n) memcpy(d + n, s + n, sz - n);
+        return;
+    }
+    memcpy(dst, src, sz);
+}
+
 static void rt_commit_slot(int wake_now)
 {
+    _mm_sfence();
     uint64_t h = __atomic_load_n(&g_rt.head, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rt.head, h + 1u, __ATOMIC_RELEASE);
     if (wake_now || ((h & 15u) == 0u)) rt_wake_worker();
@@ -533,7 +558,7 @@ int d3dv_dessiner(const d3dv_dessin *d)
         } else {
             void *p = rt_stage_alloc(sz);
             if (!p) { d3dv_rt_sync(); return d3dv_dessiner_impl(d); }
-            memcpy(p, dst->cvs, sz);
+            rt_memcpy_nt(p, dst->cvs, sz);
             dst->cvs = p;
             g_rt.cvs_cache[slot].gen = dst->gen_vs;
             g_rt.cvs_cache[slot].sz = sz;
@@ -552,7 +577,7 @@ int d3dv_dessiner(const d3dv_dessin *d)
         } else {
             void *p = rt_stage_alloc(sz);
             if (!p) { d3dv_rt_sync(); return d3dv_dessiner_impl(d); }
-            memcpy(p, dst->cps, sz);
+            rt_memcpy_nt(p, dst->cps, sz);
             dst->cps = p;
             g_rt.cps_cache[slot].gen = dst->gen_ps;
             g_rt.cps_cache[slot].sz = sz;
