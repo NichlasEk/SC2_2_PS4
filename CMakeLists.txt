@@ -21,15 +21,15 @@ if(CMAKE_CROSSCOMPILING)
     option(SC2_PS4_NONVOLATILE_MEM "Use non-volatile memcpy guest memory accessors on PS4" OFF)
     if(SC2_LIFTED_O2)
         target_compile_options(sc2_lifted PRIVATE -O2 -flto=thin -ffunction-sections -fomit-frame-pointer -fno-strict-aliasing -fno-math-errno -fno-trapping-math -fvisibility=hidden -fno-asynchronous-unwind-tables -fno-stack-protector -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
-        # Apply -O3 to the 7 hottest gameplay/render chunks from live PS4 ProfileSnap (~70% of guest CPU)
+        # Apply -O3 to the 21 hottest gameplay/engine/render chunks (chunk_08..chunk_28)
         set_property(SOURCE
-            generated/chunk_11.c
-            generated/chunk_12.c
-            generated/chunk_13.c
-            generated/chunk_18.c
-            generated/chunk_25.c
-            generated/chunk_26.c
-            generated/chunk_27.c
+            generated/chunk_08.c generated/chunk_09.c generated/chunk_10.c
+            generated/chunk_11.c generated/chunk_12.c generated/chunk_13.c
+            generated/chunk_14.c generated/chunk_15.c generated/chunk_16.c
+            generated/chunk_17.c generated/chunk_18.c generated/chunk_19.c
+            generated/chunk_20.c generated/chunk_21.c generated/chunk_22.c
+            generated/chunk_23.c generated/chunk_24.c generated/chunk_25.c
+            generated/chunk_26.c generated/chunk_27.c generated/chunk_28.c
             APPEND PROPERTY COMPILE_OPTIONS -O3)
     else()
         # Keep -O1 on lifted x86 chunks by default.
