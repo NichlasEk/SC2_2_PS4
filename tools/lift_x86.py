@@ -354,6 +354,196 @@ def rmw_op(op, fn_builder, size_override=None) -> str:
 # Instruction lifter
 # ---------------------------------------------------------------------------
 # Guest function addresses intercepted by runtime/recomp_runtime.c (must stay via recomp_call)
+
+# Global function pointers whose target is a known pure-math routine (devirtualized to direct inl_fn_ call)
+DEVIRT_MEM_CALLS = {
+    0x015702E8: 0x009CE7F0,  # g_pfnMat4Mul -> SSE2 Mat4::Mul (77 call sites across engine)
+}
+
+# Verified native C / SSE2 implementations of SC2's hottest 3D math functions.
+# Each entry maps guest VA -> body of `void fn_<va>(RecompCpu *restrict cpu, uint8_t *restrict _mem)`.
+_NATIVE_MAT4_MUL_BODY = """{
+    uint32_t _b_va = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    const uint8_t *_ap = _mem + (uintptr_t)cpu->edx;
+    const uint8_t *_bp = _mem + (uintptr_t)_b_va;
+    uint8_t *_op = _mem + (uintptr_t)cpu->ecx;
+#ifdef __SSE2__
+    __m128 _b0 = _mm_loadu_ps((const float *)(_bp + 0));
+    __m128 _b1 = _mm_loadu_ps((const float *)(_bp + 16));
+    __m128 _b2 = _mm_loadu_ps((const float *)(_bp + 32));
+    __m128 _b3 = _mm_loadu_ps((const float *)(_bp + 48));
+    __m128 _r0, _r1, _r2, _r3;
+    {
+        float _a0, _a1, _a2, _a3;
+        memcpy(&_a0, _ap + 0, 4); memcpy(&_a1, _ap + 4, 4); memcpy(&_a2, _ap + 8, 4); memcpy(&_a3, _ap + 12, 4);
+        _r0 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(_a0), _b0), _mm_mul_ps(_mm_set1_ps(_a1), _b1)),
+                         _mm_add_ps(_mm_mul_ps(_mm_set1_ps(_a2), _b2), _mm_mul_ps(_mm_set1_ps(_a3), _b3)));
+        memcpy(&_a0, _ap + 16, 4); memcpy(&_a1, _ap + 20, 4); memcpy(&_a2, _ap + 24, 4); memcpy(&_a3, _ap + 28, 4);
+        _r1 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(_a0), _b0), _mm_mul_ps(_mm_set1_ps(_a1), _b1)),
+                         _mm_add_ps(_mm_mul_ps(_mm_set1_ps(_a2), _b2), _mm_mul_ps(_mm_set1_ps(_a3), _b3)));
+        memcpy(&_a0, _ap + 32, 4); memcpy(&_a1, _ap + 36, 4); memcpy(&_a2, _ap + 40, 4); memcpy(&_a3, _ap + 44, 4);
+        _r2 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(_a0), _b0), _mm_mul_ps(_mm_set1_ps(_a1), _b1)),
+                         _mm_add_ps(_mm_mul_ps(_mm_set1_ps(_a2), _b2), _mm_mul_ps(_mm_set1_ps(_a3), _b3)));
+        memcpy(&_a0, _ap + 48, 4); memcpy(&_a1, _ap + 52, 4); memcpy(&_a2, _ap + 56, 4); memcpy(&_a3, _ap + 60, 4);
+        _r3 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(_a0), _b0), _mm_mul_ps(_mm_set1_ps(_a1), _b1)),
+                         _mm_add_ps(_mm_mul_ps(_mm_set1_ps(_a2), _b2), _mm_mul_ps(_mm_set1_ps(_a3), _b3)));
+    }
+    _mm_storeu_ps((float *)(_op + 0), _r0);
+    _mm_storeu_ps((float *)(_op + 16), _r1);
+    _mm_storeu_ps((float *)(_op + 32), _r2);
+    _mm_storeu_ps((float *)(_op + 48), _r3);
+#else
+    float _a[16], _b[16], _o[16];
+    memcpy(_a, _ap, 64); memcpy(_b, _bp, 64);
+    for (int _i = 0; _i < 4; _i++) {
+        float _x = _a[_i*4+0], _y = _a[_i*4+1], _z = _a[_i*4+2], _w = _a[_i*4+3];
+        for (int _j = 0; _j < 4; _j++)
+            _o[_i*4+_j] = _x*_b[_j] + _y*_b[4+_j] + _z*_b[8+_j] + _w*_b[12+_j];
+    }
+    memcpy(_op, _o, 64);
+#endif
+    cpu->eax = _b_va;
+    cpu->esp += 8u;
+}"""
+
+NATIVE_MATH_OVERRIDES = {
+    0x009CE7F0: _NATIVE_MAT4_MUL_BODY,  # Mat4::Mul (SSE)
+    0x009CE7D0: _NATIVE_MAT4_MUL_BODY,  # Mat4::Mul (x87 fallback)
+    0x009C9A10: _NATIVE_MAT4_MUL_BODY,  # Mat4::Mul (lazy-init thunk)
+    0x009923C0: """{
+    uint32_t _va = cpu->ecx;
+    float _x = mem_rf32(cpu, _va), _y = mem_rf32(cpu, (uintptr_t)_va + 4), _z = mem_rf32(cpu, (uintptr_t)_va + 8);
+    float _inv = 1.0f / sqrtf(_x*_x + _y*_y + _z*_z);
+    mem_wf32(cpu, _va, _x * _inv);
+    mem_wf32(cpu, (uintptr_t)_va + 4, _y * _inv);
+    mem_wf32(cpu, (uintptr_t)_va + 8, _z * _inv);
+    cpu->esp += 4u;
+}""",  # Vec3::Normalize (146 call sites, 15x in Model::Draw)
+    0x009C1430: """{
+    uint32_t _out = cpu->ecx, _a = cpu->edx, _b = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _ax = mem_rf32(cpu, _a), _ay = mem_rf32(cpu, (uintptr_t)_a + 4), _az = mem_rf32(cpu, (uintptr_t)_a + 8);
+    float _bx = mem_rf32(cpu, _b), _by = mem_rf32(cpu, (uintptr_t)_b + 4), _bz = mem_rf32(cpu, (uintptr_t)_b + 8);
+    mem_wf32(cpu, _out, _ay*_bz - _az*_by);
+    mem_wf32(cpu, (uintptr_t)_out + 4, _az*_bx - _ax*_bz);
+    mem_wf32(cpu, (uintptr_t)_out + 8, _ax*_by - _ay*_bx);
+    cpu->eax = _out;
+    cpu->ecx = _b;
+    cpu->esp += 8u;
+}""",  # Vec3::Cross (127 call sites, 8x in Model::Draw)
+    0x009C1D80: """{
+    uint32_t _out = cpu->ecx, _v = cpu->edx, _m = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _vx = mem_rf32(cpu, _v), _vy = mem_rf32(cpu, (uintptr_t)_v + 4), _vz = mem_rf32(cpu, (uintptr_t)_v + 8);
+    float _ox = _vx*mem_rf32(cpu, _m) + _vy*mem_rf32(cpu, (uintptr_t)_m + 16) + _vz*mem_rf32(cpu, (uintptr_t)_m + 32) + mem_rf32(cpu, (uintptr_t)_m + 48);
+    float _oy = _vx*mem_rf32(cpu, (uintptr_t)_m + 4) + _vy*mem_rf32(cpu, (uintptr_t)_m + 20) + _vz*mem_rf32(cpu, (uintptr_t)_m + 36) + mem_rf32(cpu, (uintptr_t)_m + 52);
+    float _oz = _vx*mem_rf32(cpu, (uintptr_t)_m + 8) + _vy*mem_rf32(cpu, (uintptr_t)_m + 24) + _vz*mem_rf32(cpu, (uintptr_t)_m + 40) + mem_rf32(cpu, (uintptr_t)_m + 56);
+    mem_wf32(cpu, _out, _ox);
+    mem_wf32(cpu, (uintptr_t)_out + 4, _oy);
+    mem_wf32(cpu, (uintptr_t)_out + 8, _oz);
+    cpu->eax = _out;
+    cpu->edx = _m;
+    cpu->esp += 8u;
+}""",  # Vec3::TransformPoint (69 call sites)
+    0x009C13C0: """{
+    uint32_t _va = cpu->ecx;
+    float _x = mem_rf32(cpu, _va), _y = mem_rf32(cpu, (uintptr_t)_va + 4), _z = mem_rf32(cpu, (uintptr_t)_va + 8);
+    fpu_push(cpu, (double)sqrtf(_x*_x + _y*_y + _z*_z));
+    cpu->esp += 4u;
+}""",  # Vec3::Length (32 call sites)
+    0x009C1400: """{
+    uint32_t _a = cpu->ecx, _b = cpu->edx;
+    float _d = mem_rf32(cpu, _a)*mem_rf32(cpu, _b)
+             + mem_rf32(cpu, (uintptr_t)_a + 4)*mem_rf32(cpu, (uintptr_t)_b + 4)
+             + mem_rf32(cpu, (uintptr_t)_a + 8)*mem_rf32(cpu, (uintptr_t)_b + 8);
+    fpu_push(cpu, (double)_d);
+    cpu->esp += 4u;
+}""",  # Vec3::Dot
+    0x009C14B0: """{
+    uint32_t _out = cpu->ecx, _a = cpu->edx, _b = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _ax = mem_rf32(cpu, _a), _ay = mem_rf32(cpu, (uintptr_t)_a + 4), _az = mem_rf32(cpu, (uintptr_t)_a + 8), _aw = mem_rf32(cpu, (uintptr_t)_a + 12);
+    float _bx = mem_rf32(cpu, _b), _by = mem_rf32(cpu, (uintptr_t)_b + 4), _bz = mem_rf32(cpu, (uintptr_t)_b + 8), _bw = mem_rf32(cpu, (uintptr_t)_b + 12);
+    mem_wf32(cpu, _out, _aw*_bx + _ax*_bw + _ay*_bz - _az*_by);
+    mem_wf32(cpu, (uintptr_t)_out + 4, _aw*_by + _ay*_bw + _az*_bx - _ax*_bz);
+    mem_wf32(cpu, (uintptr_t)_out + 8, _aw*_bz + _az*_bw + _ax*_by - _ay*_bx);
+    mem_wf32(cpu, (uintptr_t)_out + 12, _aw*_bw - _ax*_bx - _ay*_by - _az*_bz);
+    cpu->eax = _out;
+    cpu->ecx = _b;
+    cpu->esp += 8u;
+}""",  # Quat::Mul (14 call sites in render/sim, 3x in Model::Draw)
+    0x009C1970: """{
+    uint32_t _out = cpu->ecx, _a = cpu->edx;
+    float _t = mem_rf32(cpu, (uintptr_t)cpu->esp + 4);
+    uint32_t _b = mem_r32(cpu, (uintptr_t)cpu->esp + 8);
+    float _ax = mem_rf32(cpu, _a), _ay = mem_rf32(cpu, (uintptr_t)_a + 4), _az = mem_rf32(cpu, (uintptr_t)_a + 8), _aw = mem_rf32(cpu, (uintptr_t)_a + 12);
+    float _bx = mem_rf32(cpu, _b), _by = mem_rf32(cpu, (uintptr_t)_b + 4), _bz = mem_rf32(cpu, (uintptr_t)_b + 8), _bw = mem_rf32(cpu, (uintptr_t)_b + 12);
+    float _dot = _ax*_bx + _ay*_by + _az*_bz + _aw*_bw;
+    float _s = (_dot < 0.0f) ? -1.0f : 1.0f;
+    float _x = _ax + (_bx*_s - _ax)*_t;
+    float _y = _ay + (_by*_s - _ay)*_t;
+    float _z = _az + (_bz*_s - _az)*_t;
+    float _w = _aw + (_bw*_s - _aw)*_t;
+    float _inv = 1.0f / sqrtf(_x*_x + _y*_y + _z*_z + _w*_w);
+    mem_wf32(cpu, _out, _x * _inv);
+    mem_wf32(cpu, (uintptr_t)_out + 4, _y * _inv);
+    mem_wf32(cpu, (uintptr_t)_out + 8, _z * _inv);
+    mem_wf32(cpu, (uintptr_t)_out + 12, _w * _inv);
+    cpu->eax = _out;
+    cpu->ecx = _b;
+    cpu->esp += 12u;
+}""",  # Quat::Nlerp (16 call sites)
+    0x009C4CE0: """{
+    uint32_t _va = cpu->ecx;
+    float _x = mem_rf32(cpu, _va), _y = mem_rf32(cpu, (uintptr_t)_va + 4), _z = mem_rf32(cpu, (uintptr_t)_va + 8), _w = mem_rf32(cpu, (uintptr_t)_va + 12);
+    float _inv = 1.0f / sqrtf(_x*_x + _y*_y + _z*_z + _w*_w);
+    mem_wf32(cpu, _va, _x * _inv);
+    mem_wf32(cpu, (uintptr_t)_va + 4, _y * _inv);
+    mem_wf32(cpu, (uintptr_t)_va + 8, _z * _inv);
+    mem_wf32(cpu, (uintptr_t)_va + 12, _w * _inv);
+    cpu->esp += 4u;
+}""",  # Vec4::Normalize
+    0x009C1E00: """{
+    uint32_t _va = cpu->ecx;
+    float _x = mem_rf32(cpu, _va), _y = mem_rf32(cpu, (uintptr_t)_va + 4), _z = mem_rf32(cpu, (uintptr_t)_va + 8), _w = mem_rf32(cpu, (uintptr_t)_va + 12);
+    float _inv = 1.0f / sqrtf(_x*_x + _y*_y + _z*_z);
+    mem_wf32(cpu, _va, _x * _inv);
+    mem_wf32(cpu, (uintptr_t)_va + 4, _y * _inv);
+    mem_wf32(cpu, (uintptr_t)_va + 8, _z * _inv);
+    mem_wf32(cpu, (uintptr_t)_va + 12, _w * _inv);
+    cpu->esp += 4u;
+}""",  # Plane::Normalize
+    0x009C1E80: """{
+    uint32_t _va = cpu->ecx;
+    float _x = mem_rf32(cpu, _va), _y = mem_rf32(cpu, (uintptr_t)_va + 4), _z = mem_rf32(cpu, (uintptr_t)_va + 8);
+    float _len2 = _x*_x + _y*_y + _z*_z;
+    if (_len2 == 0.0f) {
+        fpu_push(cpu, 0.0);
+    } else {
+        float _len = sqrtf(_len2);
+        float _inv = 1.0f / _len;
+        mem_wf32(cpu, _va, _x * _inv);
+        mem_wf32(cpu, (uintptr_t)_va + 4, _y * _inv);
+        mem_wf32(cpu, (uintptr_t)_va + 8, _z * _inv);
+        fpu_push(cpu, (double)_len);
+    }
+    cpu->esp += 4u;
+}""",  # Vec3::NormalizeReturnLen
+    0x009C4E10: """{
+    uint32_t _out = cpu->ecx;
+    uint32_t _p0 = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    uint32_t _p1 = mem_r32(cpu, (uintptr_t)cpu->esp + 8);
+    uint32_t _p2 = mem_r32(cpu, (uintptr_t)cpu->esp + 12);
+    float _x0 = mem_rf32(cpu, _p0), _y0 = mem_rf32(cpu, (uintptr_t)_p0 + 4), _z0 = mem_rf32(cpu, (uintptr_t)_p0 + 8);
+    float _ax = mem_rf32(cpu, _p1) - _x0, _ay = mem_rf32(cpu, (uintptr_t)_p1 + 4) - _y0, _az = mem_rf32(cpu, (uintptr_t)_p1 + 8) - _z0;
+    float _bx = mem_rf32(cpu, _p2) - _x0, _by = mem_rf32(cpu, (uintptr_t)_p2 + 4) - _y0, _bz = mem_rf32(cpu, (uintptr_t)_p2 + 8) - _z0;
+    float _nx = _ay*_bz - _az*_by, _ny = _az*_bx - _ax*_bz, _nz = _ax*_by - _ay*_bx;
+    float _inv = 1.0f / sqrtf(_nx*_nx + _ny*_ny + _nz*_nz);
+    _nx *= _inv; _ny *= _inv; _nz *= _inv;
+    mem_wf32(cpu, _out, _nx);
+    mem_wf32(cpu, (uintptr_t)_out + 4, _ny);
+    mem_wf32(cpu, (uintptr_t)_out + 8, _nz);
+    mem_wf32(cpu, (uintptr_t)_out + 12, -(_nx*_x0 + _ny*_y0 + _nz*_z0));
+    cpu->esp += 16u;
+}""",  # Plane::From3Points
+}
 HOOKED_TARGETS = frozenset({
     0x010412d1,  # pre_c_init CLR check
     0x00803040,  # Offline Battle.net bypass
@@ -1386,12 +1576,15 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
             ops[0].type == cx86.X86_OP_MEM
             and ops[0].mem.base == 0
             and ops[0].mem.index == 0
-            and (ops[0].mem.disp & 0xFFFFFFFF) in iat
         ):
             ea = ops[0].mem.disp & 0xFFFFFFFF
-            inl = emit_inline_iat(iat[ea], is_jmp=False)
-            if inl is not None:
-                return inl
+            if ea in iat:
+                inl = emit_inline_iat(iat[ea], is_jmp=False)
+                if inl is not None:
+                    return inl
+            if ea in DEVIRT_MEM_CALLS:
+                dt = DEVIRT_MEM_CALLS[ea]
+                return f"cpu->esp -= 4u; inl_fn_{dt:08x}(cpu, _mem);"
         target_expr = read_op(ops[0], 4)
         return f"{{ uint32_t _t = {target_expr}; push32(cpu, 0x{next_pc:08x}u); recomp_call(cpu, _t); }}"
 
@@ -2797,13 +2990,20 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     direct_noret_cand.discard(fa)
                     changed = True
     direct_noret_funcs = direct_noret_cand
+    for _mva in NATIVE_MATH_OVERRIDES:
+        direct_noret_funcs.add(_mva)
+        static_inline_leaves[_mva] = True
     for fa in list(static_inline_leaves.keys()):
         static_inline_leaves[fa] = (fa in direct_noret_funcs)
-    print(f"[lift] Static-inline leaf/wrapper functions (leaf_inline.h): {len(static_inline_leaves)} ({n_wrappers} 1-level/tail wrappers, zero-push32: {sum(1 for v in static_inline_leaves.values() if v)})")
+    print(f"[lift] Static-inline leaf/wrapper functions (leaf_inline.h): {len(static_inline_leaves)} ({n_wrappers} 1-level/tail wrappers, {len(NATIVE_MATH_OVERRIDES)} native math overrides, zero-push32: {sum(1 for v in static_inline_leaves.values() if v)})")
     print(f"[lift] Direct zero-push32 functions: {len(direct_noret_funcs)}/{len(sorted_funcs)}")
 
     func_bodies = []  # (addr, code_str)
     for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
+        if faddr in NATIVE_MATH_OVERRIDES:
+            _nb = NATIVE_MATH_OVERRIDES[faddr]
+            func_bodies.append((faddr, f"void fn_{faddr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem) {{ (void)_mem;\n{_nb[1:]}"))
+            continue
         # Emit C function
         lines = [f"void fn_{faddr:08x}(RecompCpu *restrict cpu, uint8_t *restrict _mem) {{ (void)_mem;"]
         flags_live_out = compute_flags_live_out(local_ins, ordered_pcs, switch_targets, ret_live=(faddr in flags_live_on_ret), entry_flags_dead=funcs_entry_flags_dead)
@@ -3187,9 +3387,14 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                                 co = cins.operands[0]
                                 is_iat_mem = (co.type == cx86.X86_OP_MEM and co.mem.base == 0
                                               and co.mem.index == 0 and (co.mem.disp & 0xFFFFFFFF) in iat)
+                                is_devirt_mem = (co.type == cx86.X86_OP_MEM and co.mem.base == 0
+                                                 and co.mem.index == 0 and (co.mem.disp & 0xFFFFFFFF) in DEVIRT_MEM_CALLS)
                                 esp_in_co = ((co.type == cx86.X86_OP_REG and co.reg in _LEAF_ESP_REGS)
                                              or (co.type == cx86.X86_OP_MEM and (co.mem.base in _LEAF_ESP_REGS or co.mem.index in _LEAF_ESP_REGS)))
-                                if not is_iat_mem and not esp_in_co:
+                                if is_devirt_mem:
+                                    dt = DEVIRT_MEM_CALLS[co.mem.disp & 0xFFFFFFFF]
+                                    trail_call = (scan_k, f"inl_fn_{dt:08x}(cpu, _mem);")
+                                elif not is_iat_mem and not esp_in_co:
                                     texpr = read_op(co, 4)
                                     trail_rcall_ret = cpc + cins.size
                                     trail_call = (scan_k, f"{{ uint32_t _t = {texpr}; recomp_call(cpu, _t); }}")
