@@ -3081,7 +3081,67 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         lines.append(f"    {branch_target_call(fall, funcs)}")
                 i = x87_end_k + 1
                 continue
-            # Batch consecutive 32-bit pushes (and optional trailing zero-push32 direct call)
+            # Batch standard MSVC function prolog: `push ebp; mov ebp, esp; [sub esp, imm]; [push reg...]`
+            if (ins.mnemonic == "push" and len(ins.operands) == 1
+                    and ins.operands[0].type == cx86.X86_OP_REG
+                    and ins.operands[0].reg == cx86.X86_REG_EBP
+                    and i + 1 < n_pcs):
+                p1 = ordered_pcs[i + 1]
+                if p1 == pc + ins.size and p1 not in local_labels:
+                    ins1 = local_ins[p1]
+                    if (ins1.mnemonic == "mov" and len(ins1.operands) == 2
+                            and ins1.operands[0].type == cx86.X86_OP_REG and ins1.operands[0].reg == cx86.X86_REG_EBP
+                            and ins1.operands[1].type == cx86.X86_OP_REG and ins1.operands[1].reg == cx86.X86_REG_ESP):
+                        pk = i + 2
+                        pp_pc, pp_sz = p1, ins1.size
+                        sub_imm = 0
+                        if pk < n_pcs:
+                            p2 = ordered_pcs[pk]
+                            if p2 == pp_pc + pp_sz and p2 not in local_labels and not flags_live_out[p2]:
+                                ins2 = local_ins[p2]
+                                if (ins2.mnemonic == "sub" and len(ins2.operands) == 2
+                                        and ins2.operands[0].type == cx86.X86_OP_REG and ins2.operands[0].reg == cx86.X86_REG_ESP
+                                        and ins2.operands[1].type == cx86.X86_OP_IMM):
+                                    sub_imm = ins2.operands[1].imm & 0xFFFFFFFF
+                                    pp_pc, pp_sz = p2, ins2.size
+                                    pk += 1
+                        reg_pushes = []
+                        while pk < n_pcs and len(reg_pushes) < 6:
+                            kpc = ordered_pcs[pk]
+                            if kpc != pp_pc + pp_sz or kpc in local_labels:
+                                break
+                            kins = local_ins[kpc]
+                            if (kins.mnemonic == "push" and len(kins.operands) == 1
+                                    and kins.operands[0].type == cx86.X86_OP_REG
+                                    and kins.operands[0].size == 4
+                                    and kins.operands[0].reg not in _LEAF_ESP_REGS
+                                    and kins.operands[0].reg in REG32):
+                                reg_pushes.append(REG32[kins.operands[0].reg])
+                                pp_pc, pp_sz = kpc, kins.size
+                                pk += 1
+                            else:
+                                break
+                        parts = ["{ uint32_t _sp = cpu->esp - 4u; uint8_t *_s = _mem + (uintptr_t)_sp; uint32_t _pv = cpu->ebp; memcpy(_s, &_pv, 4); cpu->ebp = _sp;"]
+                        if sub_imm:
+                            parts.append(f"_sp -= 0x{sub_imm:x}u; _s -= 0x{sub_imm:x}u;")
+                        for bi, rname in enumerate(reg_pushes):
+                            parts.append(f"_pv = {rname}; memcpy(_s - {(bi + 1) * 4}, &_pv, 4);")
+                        if reg_pushes:
+                            parts.append(f"cpu->esp = _sp - {len(reg_pushes) * 4}u; }}")
+                        else:
+                            parts.append("cpu->esp = _sp; }")
+                        lines.append("    " + " ".join(parts))
+                        end_idx = pk - 1
+                        end_ins = local_ins[ordered_pcs[end_idx]]
+                        fall = ordered_pcs[end_idx] + end_ins.size
+                        if end_idx + 1 >= n_pcs or ordered_pcs[end_idx + 1] != fall:
+                            if fall in local_labels:
+                                lines.append(f"    goto L_{fall:08x};")
+                            elif fall in funcs:
+                                lines.append(f"    {branch_target_call(fall, funcs)}")
+                        i = end_idx + 1
+                        continue
+            # Batch consecutive 32-bit pushes (and optional trailing zero-push32 direct call or recomp_call)
             # into a single base pointer `_mem + cpu->esp` with constant offsets (eliminates
             # serial `addq $-4` + `movl %eax, %eax` zero-extend chains on x86-64!).
             if ins.mnemonic == "push" and len(ins.operands) == 1:
@@ -3111,8 +3171,9 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         pp_pc, pp_sz = kpc, kins.size
                         pk += 1
                     # Check if followed by 0..2 safe non-ESP mov/lea ops (e.g. MSVC thiscall `mov ecx, this`)
-                    # and a zero-push32 direct call.
+                    # and a zero-push32 direct call OR an indirect recomp_call.
                     trail_call = None
+                    trail_rcall_ret = None
                     mid_setup_pcs = []
                     scan_k = pk
                     scan_pc, scan_sz = pp_pc, pp_sz
@@ -3123,13 +3184,24 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         if cpc != scan_pc + scan_sz or cpc in local_labels:
                             break
                         cins = local_ins[cpc]
-                        if cins.mnemonic == "call" and cins.operands and cins.operands[0].type == cx86.X86_OP_IMM:
-                            ct = cins.operands[0].imm & 0xFFFFFFFF
-                            if ct != cpc + cins.size and ct not in thunk_iat and not (ct in inline_leaf and not flags_live_out[cpc]):
-                                if ct in static_inline_leaves and static_inline_leaves[ct]:
-                                    trail_call = (scan_k, f"inl_fn_{ct:08x}(cpu, _mem);")
-                                elif ct in direct_noret_funcs and ct in funcs and ct not in HOOKED_TARGETS:
-                                    trail_call = (scan_k, f"fn_{ct:08x}(cpu, _mem);")
+                        if cins.mnemonic == "call" and cins.operands:
+                            if cins.operands[0].type == cx86.X86_OP_IMM:
+                                ct = cins.operands[0].imm & 0xFFFFFFFF
+                                if ct != cpc + cins.size and ct not in thunk_iat and not (ct in inline_leaf and not flags_live_out[cpc]):
+                                    if ct in static_inline_leaves and static_inline_leaves[ct]:
+                                        trail_call = (scan_k, f"inl_fn_{ct:08x}(cpu, _mem);")
+                                    elif ct in direct_noret_funcs and ct in funcs and ct not in HOOKED_TARGETS:
+                                        trail_call = (scan_k, f"fn_{ct:08x}(cpu, _mem);")
+                            else:
+                                co = cins.operands[0]
+                                is_iat_mem = (co.type == cx86.X86_OP_MEM and co.mem.base == 0
+                                              and co.mem.index == 0 and (co.mem.disp & 0xFFFFFFFF) in iat)
+                                esp_in_co = ((co.type == cx86.X86_OP_REG and co.reg in _LEAF_ESP_REGS)
+                                             or (co.type == cx86.X86_OP_MEM and (co.mem.base in _LEAF_ESP_REGS or co.mem.index in _LEAF_ESP_REGS)))
+                                if not is_iat_mem and not esp_in_co:
+                                    texpr = read_op(co, 4)
+                                    trail_rcall_ret = cpc + cins.size
+                                    trail_call = (scan_k, f"{{ uint32_t _t = {texpr}; recomp_call(cpu, _t); }}")
                             break
                         if _step < 2 and cins.mnemonic in ("mov", "lea", "movzx", "movsx"):
                             esp_used = False
@@ -3153,6 +3225,8 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                             bo = local_ins[ordered_pcs[i + bi]].operands[0]
                             val_expr = read_op(bo, 4)
                             parts.append(f"_pv = (uint32_t)({val_expr}); memcpy(_s - {(bi + 1) * 4}, &_pv, 4);")
+                        if trail_rcall_ret is not None:
+                            parts.append(f"_pv = 0x{trail_rcall_ret:08x}u; memcpy(_s - {(n_pushes + 1) * 4}, &_pv, 4);")
                         total_sub = (n_pushes + (1 if trail_call is not None else 0)) * 4
                         parts.append(f"cpu->esp -= {total_sub}u; }}")
                         for mpc in mid_setup_pcs:
