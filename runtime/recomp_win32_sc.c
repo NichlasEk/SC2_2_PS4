@@ -637,9 +637,9 @@ static uint32_t sc_vformat(RecompCpu *cpu, uint32_t dst_va, uint32_t fmt_va, uin
 }
 
 /* Minimal qsort trampoline using guest comparison callback */
-static RecompCpu *g_qsort_cpu = NULL;
-static uint32_t   g_qsort_cmp_va = 0;
-static uint32_t   g_qsort_base_va = 0;
+static __thread RecompCpu *g_qsort_cpu = NULL;
+static __thread uint32_t   g_qsort_cmp_va = 0;
+static __thread uint32_t   g_qsort_base_va = 0;
 
 static int sc_qsort_cmp(const void *a, const void *b) {
     uint32_t va_a = g_qsort_base_va + (uint32_t)((const uint8_t *)a - (g_qsort_cpu->mem + g_qsort_base_va));

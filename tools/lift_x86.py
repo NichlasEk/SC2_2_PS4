@@ -1893,7 +1893,7 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
     if mnem == "rdtsc":
         return "{ uint64_t _t = cpu->call_count * 100ull; cpu->eax = (uint32_t)_t; cpu->edx = (uint32_t)(_t >> 32); }"
     if mnem == "cpuid":
-        return "{ cpu->eax = 0u; cpu->ebx = 0u; cpu->ecx = 0u; cpu->edx = 0u; }"
+        return "recomp_cpuid(cpu);"
     if mnem == "xadd":
         sz = ops[0].size
         add_fn = {1: "op_add8", 2: "op_add16", 4: "op_add32"}[sz]

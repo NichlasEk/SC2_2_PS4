@@ -466,9 +466,9 @@ static void *sc2_beginthreadex_entry(void *arg) {
     return NULL;
 }
 
-/* qsort bridge for MSVCR80 */
-static RecompCpu *g_qsort_cpu = NULL;
-static uint32_t g_qsort_cmp_va = 0;
+/* qsort bridge for MSVCR80 (per-thread TLS for multi-threaded render/IO workers) */
+static __thread RecompCpu *g_qsort_cpu = NULL;
+static __thread uint32_t g_qsort_cmp_va = 0;
 static int msvc_qsort_tramp(const void *a, const void *b) {
     uint32_t va = (uint32_t)((const uint8_t *)a - g_qsort_cpu->mem);
     uint32_t vb = (uint32_t)((const uint8_t *)b - g_qsort_cpu->mem);

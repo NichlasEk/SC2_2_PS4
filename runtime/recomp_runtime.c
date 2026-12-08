@@ -1187,14 +1187,21 @@ static __attribute__((noinline)) void recomp_call_slow(RecompCpu *cpu, uint32_t 
 
 __attribute__((noinline)) void recomp_call(RecompCpu *cpu, uint32_t addr)
 {
-    /* Zero-frame tail-call fast path for cached indirect guest calls (+ dlmalloc wrappers). */
-    if (__builtin_expect(__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) != cpu &&
-                         addr < RECOMP_IAT_TRAMPOLINE_BASE && addr != 0u, 1)) {
-        uint64_t packed = __atomic_load_n(
-            &dispatch_cache[dispatch_hash(addr)], __ATOMIC_RELAXED);
-        if (__builtin_expect((uint32_t)packed == addr, 1)) {
-            RecompLiftedFn fn = (RecompLiftedFn)(g_dispatch_fn_base + (intptr_t)(int32_t)(packed >> 32));
-            fn(cpu, cpu->mem);
+    /* Zero-frame tail-call fast path for cached indirect guest calls, COM, and Win32/CRT IAT. */
+    if (__builtin_expect(__atomic_load_n(&profile_cpu, __ATOMIC_RELAXED) != cpu, 1)) {
+        if (__builtin_expect(addr < RECOMP_IAT_TRAMPOLINE_BASE && addr != 0u, 1)) {
+            uint64_t packed = __atomic_load_n(
+                &dispatch_cache[dispatch_hash(addr)], __ATOMIC_RELAXED);
+            if (__builtin_expect((uint32_t)packed == addr, 1)) {
+                RecompLiftedFn fn = (RecompLiftedFn)(g_dispatch_fn_base + (intptr_t)(int32_t)(packed >> 32));
+                fn(cpu, cpu->mem);
+                return;
+            }
+        } else if (addr >= RECOMP_COM_TRAMPOLINE_BASE && addr < 0xF20F0000u) {
+            extern int sc2_com_call(RecompCpu *cpu, uint32_t va);
+            if (__builtin_expect(sc2_com_call(cpu, addr), 1)) return;
+        } else if (addr >= RECOMP_IAT_TRAMPOLINE_BASE && addr < RECOMP_COM_TRAMPOLINE_BASE) {
+            recomp_win32_dispatch(cpu, (addr - RECOMP_IAT_TRAMPOLINE_BASE) >> 2);
             return;
         }
     }
@@ -1372,3 +1379,53 @@ void sc2_ps4_profile_guest(RecompCpu *cpu)
     }
 }
 #endif
+
+/* Deterministic 1-core AuthenticAMD CPUID with SSE/SSE2:
+ * Enables MSVC CRT SSE2 math paths without spawning SC2's unsafe MT render pool. */
+void recomp_cpuid(RecompCpu *cpu) {
+    uint32_t leaf = cpu->eax;
+    switch (leaf) {
+    case 0x00000000u:
+        cpu->eax = 0x00000004u;
+        cpu->ebx = 0x68747541u; /* "Auth" */
+        cpu->edx = 0x69746e65u; /* "enti" */
+        cpu->ecx = 0x444d4163u; /* "cAMD" */
+        break;
+    case 0x00000001u:
+        cpu->eax = 0x00700f01u; /* Family 16h (Jaguar) */
+        cpu->ebx = (1u << 16);  /* 1 logical processor */
+        cpu->ecx = 0x00000001u; /* SSE3 */
+        cpu->edx = (1u << 4) | (1u << 15) | (1u << 23) | (1u << 25) | (1u << 26); /* TSC|CMOV|MMX|SSE|SSE2 */
+        break;
+    case 0x00000004u:
+        cpu->eax = 1u; /* 1 core */
+        cpu->ebx = 0u;
+        cpu->ecx = 0u;
+        cpu->edx = 0u;
+        break;
+    case 0x80000000u:
+        cpu->eax = 0x80000008u;
+        cpu->ebx = 0u;
+        cpu->ecx = 0u;
+        cpu->edx = 0u;
+        break;
+    case 0x80000001u:
+        cpu->eax = 0u;
+        cpu->ebx = 0u;
+        cpu->ecx = 0u;
+        cpu->edx = (1u << 29); /* LM */
+        break;
+    case 0x80000008u:
+        cpu->eax = 0x00003028u;
+        cpu->ebx = 0u;
+        cpu->ecx = 0u; /* NC = 0 -> 1 core */
+        cpu->edx = 0u;
+        break;
+    default:
+        cpu->eax = 0u;
+        cpu->ebx = 0u;
+        cpu->ecx = 0u;
+        cpu->edx = 0u;
+        break;
+    }
+}

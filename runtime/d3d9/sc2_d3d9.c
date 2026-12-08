@@ -586,6 +586,17 @@ static uint32_t m_Present(CPU *c, uint32_t s, const uint32_t *a)
     if (n <= 5 || (n & (n - 1)) == 0)
         sc2_trace("[D3D9] Present : FRAME n°%u présentée (%s, appelant 0x%08X)", n,
                 d3dv_actif() ? "back buffer Vulkan" : "device factice", rd32(c->esp));
+#ifdef __PS4__
+    if (n == 5u || n == 200u) {
+        extern void ps4_trace(const char *msg);
+        char mtbuf[192];
+        snprintf(mtbuf, sizeof(mtbuf),
+                 "[mt-pool] frame=%u render_threads=%u cpu_cores=%u cpu_caps=0x%x multithread=%u cull_flags=0x%x",
+                 n, rd32(0x034c3f44u), rd32(0x02f793a4u), rd32(0x02f793a0u),
+                 rd32(0x01b9ac60u), (unsigned)c->mem[0x01ba01c4u]);
+        ps4_trace(mtbuf);
+    }
+#endif
     present_vk(n);
     zombies_traiter(n);                              /* V5.1 : après la soumission de la frame */
     ui2d_fenetre(n);
@@ -1720,13 +1731,13 @@ typedef struct {
     int8_t   stream_s[17];
     struct { uint32_t loc, flux, vkfmt, offset; } attr[16];
 } DeclLayoutCache;
-static DeclLayoutCache g_decl_cache[256];
+static DeclLayoutCache g_decl_cache[512];
 
 typedef struct {
     uint32_t t, gen, buf;
     int      id;
 } FastTexCache;
-static FastTexCache g_fast_tex_cache[256];
+static FastTexCache g_fast_tex_cache[1024];
 
 static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, uint32_t minidx, uint32_t nverts,
                        uint32_t start, const uint8_t *up, uint32_t up_stride, const uint8_t *up_i, int up_i32)
@@ -1772,7 +1783,7 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
     uint32_t nsommets = indexe ? nverts : nb_elements(type, nprim);
     static const float zero_w1[4] = { 0, 0, 0, 1 };
 
-    uint32_t dc_slot = ((D.decl >> 4) ^ ((uint32_t)sv * 2654435761u >> 24)) & 255u;
+    uint32_t dc_slot = ((D.decl >> 4) ^ ((uint32_t)sv * 2654435761u >> 23)) & 511u;
     DeclLayoutCache *dc = &g_decl_cache[dc_slot];
     if (__builtin_expect(!dc->valid || dc->decl != D.decl || dc->sv != sv, 0)) {
         uint32_t el = rd32(D.decl + O_BUF), nel = rd32(D.decl + O_W);
@@ -1935,7 +1946,7 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
         if (kind == 3 && (tusage & 1u)) {         /* texture RENDERTARGET : sa cible Vulkan */
             d.tex[k].source = D3DV_TEX_CIBLE;
             uint32_t rt_key = (w & 0xFFFFu) | ((h & 0xFFFFu) << 16);
-            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 255u];
+            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 1023u];
             if (__builtin_expect(ftc->t == t && ftc->gen == rt_key && ftc->buf == 0x80000001u && ftc->id >= 0, 1)) {
                 d.tex[k].id = ftc->id;
             } else {
@@ -1947,7 +1958,7 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
         } else if (kind == 3 && (tusage & 2u) && d3dv_ombres()) {
             d.tex[k].source = D3DV_TEX_CIBLE;
             uint32_t rt_key = (w & 0xFFFFu) | ((h & 0xFFFFu) << 16);
-            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 255u];
+            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 1023u];
             if (__builtin_expect(ftc->t == t && ftc->gen == rt_key && ftc->buf == 0x80000002u && ftc->id >= 0, 1)) {
                 d.tex[k].id = ftc->id;
             } else {
@@ -1965,7 +1976,7 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
             uint32_t buf = rd32(t + O_BUF);
             uint32_t tgen = rd32(t + O_GEN);
             d.tex[k].source = D3DV_TEX_TEXTURE;
-            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 255u];
+            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 1023u];
             if (__builtin_expect(buf && ftc->t == t && ftc->gen == tgen && ftc->buf == buf && ftc->id >= 0, 1)) {
                 d.tex[k].id = ftc->id;
                 g_samplers_servis++;
@@ -1994,7 +2005,7 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
             uint32_t buf = rd32(t + O_BUF);
             uint32_t tgen = rd32(t + O_GEN);
             d.tex[k].source = D3DV_TEX_TEXTURE;
-            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 255u];
+            FastTexCache *ftc = &g_fast_tex_cache[((t >> 4) ^ (t >> 12)) & 1023u];
             if (__builtin_expect(buf && ftc->t == t && ftc->gen == tgen && ftc->buf == buf && ftc->id >= 0, 1)) {
                 d.tex[k].id = ftc->id;
                 g_samplers_servis++;

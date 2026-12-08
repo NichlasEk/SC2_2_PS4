@@ -931,4 +931,7 @@ static inline uint16_t  _pop16 (RecompCpu *restrict cpu, uint8_t *restrict m) {
 #define pop16(cpu)          _pop16((cpu), _mem)
 #endif
 
+/* Deterministic AuthenticAMD CPUID (implemented in recomp_runtime.c). */
+void recomp_cpuid(RecompCpu *cpu);
+
 #endif /* RECOMP_CPU_H */
