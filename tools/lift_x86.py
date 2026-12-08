@@ -2649,13 +2649,10 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
         if faddr not in direct_called or faddr in HOOKED_TARGETS or faddr in inline_leaf or faddr in thunk_iat:
             continue
         n_ins = len(ordered_pcs)
-        if not (2 <= n_ins <= 24) or ordered_pcs[0] != faddr:
+        if not (2 <= n_ins <= 32) or ordered_pcs[0] != faddr:
             continue
         ok = True
-        noret = True
-        ever_pushed = False
-        stack_grown = False
-        has_ebp_frame = False
+        has_back_edge = False
         call_tgts = []
         for pc in ordered_pcs:
             ins = local_ins[pc]
@@ -2665,7 +2662,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                      "loop", "loope", "loopz", "loopne", "loopnz", "jecxz"):
                 ok = False; break
             if m == "call":
-                if n_ins > 16 or len(call_tgts) >= 2 or not ops or ops[0].type != cx86.X86_OP_IMM:
+                if n_ins > 18 or len(call_tgts) >= 2 or not ops or ops[0].type != cx86.X86_OP_IMM:
                     ok = False; break
                 ct = ops[0].imm & 0xFFFFFFFF
                 if ct == faddr or ct == pc + ins.size or ct not in funcs:
@@ -2676,49 +2673,28 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                 if not ops or ops[0].type != cx86.X86_OP_IMM:
                     ok = False; break
                 tgt = ops[0].imm & 0xFFFFFFFF
-                if tgt not in local_ins or tgt <= pc:
+                if tgt not in local_ins:
+                    # Allow direct tail-call jmp to another function in tiny wrappers (<= 18 insns)
+                    if m == "jmp" and n_ins <= 18 and len(call_tgts) < 2 and tgt in funcs and tgt != faddr:
+                        call_tgts.append(tgt)
+                        continue
                     ok = False; break
-            if noret:
-                if m == "push":
-                    ever_pushed = True
-                    stack_grown = True
-                elif m == "pop":
-                    if not ever_pushed:
-                        noret = False
-                elif m == "leave":
-                    if not has_ebp_frame:
-                        noret = False
-                    stack_grown = False
-                elif m == "sub" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_ESP:
-                    stack_grown = True
-                elif m == "add" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_ESP:
-                    stack_grown = False
-                elif m == "mov" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_EBP and ops[1].type == cx86.X86_OP_REG and ops[1].reg == cx86.X86_REG_ESP and ever_pushed:
-                    has_ebp_frame = True
-                elif m == "mov" and len(ops) == 2 and ops[0].type == cx86.X86_OP_REG and ops[0].reg == cx86.X86_REG_ESP and ops[1].type == cx86.X86_OP_REG and ops[1].reg == cx86.X86_REG_EBP and has_ebp_frame:
-                    stack_grown = False
-                else:
-                    for op in ops:
-                        if op.type == cx86.X86_OP_REG and op.reg in _LEAF_ESP_REGS and m not in ("add", "sub", "and", "cmp"):
-                            noret = False
-                        elif op.type == cx86.X86_OP_MEM:
-                            if op.mem.base in _LEAF_ESP_REGS and not stack_grown and op.mem.disp <= 0:
-                                noret = False
-                            if has_ebp_frame and op.mem.base == cx86.X86_REG_EBP and op.mem.disp == 4:
-                                noret = False
+                if tgt <= pc:
+                    has_back_edge = True
         if ok:
             if not call_tgts:
-                static_inline_leaves[faddr] = noret
+                if (not has_back_edge) or n_ins <= 16:
+                    static_inline_leaves[faddr] = False
             else:
-                wrapper_cands.append((faddr, noret, call_tgts))
-    # Add 1-level wrappers that don't call other wrappers (guarantees acyclic DAG in leaf_inline.h)
-    wrapper_set = {fa for fa, _, _ in wrapper_cands}
+                if not has_back_edge:
+                    wrapper_cands.append((faddr, call_tgts))
+    # Add 1-level wrappers / tail-call thunks that don't call other wrappers (guarantees acyclic DAG in leaf_inline.h)
+    wrapper_set = {fa for fa, _ in wrapper_cands}
     n_wrappers = 0
-    for fa, noret, tgts in wrapper_cands:
+    for fa, tgts in wrapper_cands:
         if all(t not in wrapper_set for t in tgts):
-            static_inline_leaves[fa] = noret
+            static_inline_leaves[fa] = False
             n_wrappers += 1
-    print(f"[lift] Static-inline leaf/wrapper functions (leaf_inline.h): {len(static_inline_leaves)} ({n_wrappers} 1-level wrappers, zero-push32: {sum(1 for v in static_inline_leaves.values() if v)})")
 
     # Pre-scan ALL direct-called functions whose return address at [esp+0] is provably never read,
     # including across tail-calls (fixpoint). Allows replacing `push32(cpu, ret); fn_X()` with
@@ -2809,6 +2785,9 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     direct_noret_cand.discard(fa)
                     changed = True
     direct_noret_funcs = direct_noret_cand
+    for fa in list(static_inline_leaves.keys()):
+        static_inline_leaves[fa] = (fa in direct_noret_funcs)
+    print(f"[lift] Static-inline leaf/wrapper functions (leaf_inline.h): {len(static_inline_leaves)} ({n_wrappers} 1-level/tail wrappers, zero-push32: {sum(1 for v in static_inline_leaves.values() if v)})")
     print(f"[lift] Direct zero-push32 functions: {len(direct_noret_funcs)}/{len(sorted_funcs)}")
 
     func_bodies = []  # (addr, code_str)
