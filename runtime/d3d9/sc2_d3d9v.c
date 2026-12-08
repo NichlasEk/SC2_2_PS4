@@ -2559,8 +2559,20 @@ static struct {
     VkSampler samp;
     VkPipeline pipe;
     VkPipeline cursor_pipe;
+    VkPipeline ovl_pipe;
+    VkSampler  ovl_samp;
+    VkImage    ovl_img;
+    VkDeviceMemory ovl_mem;
+    VkImageView ovl_view;
+    VkBuffer   ovl_buf;
+    VkDeviceMemory ovl_buf_mem;
+    void      *ovl_map;
+    VkDescriptorSet ovl_ds;
     uint32_t ds_cur;
 } P4;
+
+#define PS4_OVL_W 640u
+#define PS4_OVL_H 360u
 
 static int ps4_swapchain_init(void) {
     if (P4.inited) return P4.inited > 0;
@@ -2606,12 +2618,15 @@ static int ps4_swapchain_init(void) {
     if ((r = vkCreateDescriptorSetLayout(V.dev, &dci, NULL, &P4.dsl))) { LOG("[PS4-SC] dsl failed (%d)", (int)r); return 0; }
     VkPipelineLayoutCreateInfo pci = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &P4.dsl };
     if ((r = vkCreatePipelineLayout(V.dev, &pci, NULL, &P4.pl))) { LOG("[PS4-SC] pl failed (%d)", (int)r); return 0; }
-    VkDescriptorPoolSize psz = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 };
-    VkDescriptorPoolCreateInfo dpci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 4, .poolSizeCount = 1, .pPoolSizes = &psz };
+    VkDescriptorPoolSize psz = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5 };
+    VkDescriptorPoolCreateInfo dpci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 5, .poolSizeCount = 1, .pPoolSizes = &psz };
     if ((r = vkCreateDescriptorPool(V.dev, &dpci, NULL, &P4.dp))) { LOG("[PS4-SC] dp failed (%d)", (int)r); return 0; }
-    VkDescriptorSetLayout dsls[4] = { P4.dsl, P4.dsl, P4.dsl, P4.dsl };
-    VkDescriptorSetAllocateInfo dsai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = P4.dp, .descriptorSetCount = 4, .pSetLayouts = dsls };
-    if ((r = vkAllocateDescriptorSets(V.dev, &dsai, P4.ds))) { LOG("[PS4-SC] ds failed (%d)", (int)r); return 0; }
+    VkDescriptorSetLayout dsls[5] = { P4.dsl, P4.dsl, P4.dsl, P4.dsl, P4.dsl };
+    VkDescriptorSet all_ds[5] = {0};
+    VkDescriptorSetAllocateInfo dsai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = P4.dp, .descriptorSetCount = 5, .pSetLayouts = dsls };
+    if ((r = vkAllocateDescriptorSets(V.dev, &dsai, all_ds))) { LOG("[PS4-SC] ds failed (%d)", (int)r); return 0; }
+    for (int i = 0; i < 4; ++i) P4.ds[i] = all_ds[i];
+    P4.ovl_ds = all_ds[4];
     VkSamplerCreateInfo smi = {
         .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
         .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
@@ -2647,6 +2662,75 @@ static int ps4_swapchain_init(void) {
     };
     if ((r = vkCreateGraphicsPipelines(V.dev, VK_NULL_HANDLE, 1, &gpi, NULL, &P4.pipe))) {
         LOG("[PS4-SC] blit pipeline failed (%d)", (int)r); return 0;
+    }
+    /* Alpha-blended overlay pipeline (reuses blit VS+FS for crisp 640x360 L3+R3 menu & FPS HUD) */
+    {
+        VkPipelineColorBlendAttachmentState cba_ovl = {
+            .blendEnable = VK_TRUE,
+            .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+            .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .colorBlendOp = VK_BLEND_OP_ADD,
+            .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+            .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .alphaBlendOp = VK_BLEND_OP_ADD,
+            .colorWriteMask = 0xF
+        };
+        VkPipelineColorBlendStateCreateInfo cb_ovl = cb;
+        cb_ovl.pAttachments = &cba_ovl;
+        VkGraphicsPipelineCreateInfo gpi_ovl = gpi;
+        gpi_ovl.pColorBlendState = &cb_ovl;
+        VkResult or1 = vkCreateGraphicsPipelines(V.dev, VK_NULL_HANDLE, 1, &gpi_ovl, NULL, &P4.ovl_pipe);
+        VkSamplerCreateInfo osmi = smi;
+        osmi.magFilter = VK_FILTER_NEAREST;
+        osmi.minFilter = VK_FILTER_NEAREST;
+        VkResult or2 = vkCreateSampler(V.dev, &osmi, NULL, &P4.ovl_samp);
+        VkImageCreateInfo oii = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+            .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { PS4_OVL_W, PS4_OVL_H, 1 },
+            .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED
+        };
+        VkBufferCreateInfo obi = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = (VkDeviceSize)PS4_OVL_W * PS4_OVL_H * 4u,
+            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+        };
+        if (!or1 && !or2 && !vkCreateImage(V.dev, &oii, NULL, &P4.ovl_img) &&
+            !vkCreateBuffer(V.dev, &obi, NULL, &P4.ovl_buf)) {
+            VkMemoryRequirements imr, bmr;
+            vkGetImageMemoryRequirements(V.dev, P4.ovl_img, &imr);
+            vkGetBufferMemoryRequirements(V.dev, P4.ovl_buf, &bmr);
+            int32_t it = type_memoire(imr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            if (it < 0) it = type_memoire(imr.memoryTypeBits, 0);
+            int32_t bt = type_memoire(bmr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            if (bt < 0) bt = type_memoire(bmr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+            VkMemoryAllocateInfo iai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = imr.size, .memoryTypeIndex = (uint32_t)it };
+            VkMemoryAllocateInfo bai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = bmr.size, .memoryTypeIndex = (uint32_t)bt };
+            if (it >= 0 && bt >= 0 &&
+                !vkAllocateMemory(V.dev, &iai, NULL, &P4.ovl_mem) &&
+                !vkBindImageMemory(V.dev, P4.ovl_img, P4.ovl_mem, 0) &&
+                !vkAllocateMemory(V.dev, &bai, NULL, &P4.ovl_buf_mem) &&
+                !vkBindBufferMemory(V.dev, P4.ovl_buf, P4.ovl_buf_mem, 0) &&
+                !vkMapMemory(V.dev, P4.ovl_buf_mem, 0, VK_WHOLE_SIZE, 0, &P4.ovl_map)) {
+                VkImageViewCreateInfo ovi = {
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = P4.ovl_img,
+                    .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
+                    .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }
+                };
+                if (!vkCreateImageView(V.dev, &ovi, NULL, &P4.ovl_view)) {
+                    VkDescriptorImageInfo odi = { P4.ovl_samp, P4.ovl_view, VK_IMAGE_LAYOUT_GENERAL };
+                    VkWriteDescriptorSet ow = {
+                        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = P4.ovl_ds, .dstBinding = 0,
+                        .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &odi
+                    };
+                    vkUpdateDescriptorSets(V.dev, 1, &ow, 0, NULL);
+                    memset(P4.ovl_map, 0, (size_t)PS4_OVL_W * PS4_OVL_H * 4u);
+                    LOG("[PS4-OVL] 640x360 alpha overlay + FPS HUD ready");
+                }
+            }
+        }
     }
     VkShaderModule cursor_fs = VK_NULL_HANDLE;
     fci.pCode = ps4_cursor_spv;
@@ -2864,6 +2948,25 @@ static void ps4_flip_submit(uint32_t img_idx, VkFence fence) {
 static int ps4_swapchain_present(int id) {
     if (!ps4_swapchain_init() || id < 0 || id >= V.nc) return soumettre();
     extern void hal_sc2_get_cursor(int *x, int *y) __attribute__((weak));
+    extern int  hal_sc2_overlay_render(uint32_t *rgba, int w, int h, float fps, float ms) __attribute__((weak));
+    static uint64_t s_hud_t0 = 0;
+    static uint32_t s_hud_frames = 0;
+    static float    s_hud_fps = 0.0f, s_hud_ms = 0.0f;
+    {
+        uint64_t now_us = sceKernelGetProcessTime();
+        if (!s_hud_t0) s_hud_t0 = now_us;
+        s_hud_frames++;
+        uint64_t dt_us = now_us - s_hud_t0;
+        if (dt_us >= 400000ull) {
+            s_hud_ms  = (float)dt_us / ((float)s_hud_frames * 1000.0f);
+            s_hud_fps = s_hud_ms > 0.01f ? (1000.0f / s_hud_ms) : 0.0f;
+            s_hud_t0 = now_us;
+            s_hud_frames = 0;
+        }
+    }
+    int ovl_state = (P4.ovl_pipe && P4.ovl_map && P4.ovl_view && hal_sc2_overlay_render)
+                  ? hal_sc2_overlay_render((uint32_t *)P4.ovl_map, (int)PS4_OVL_W, (int)PS4_OVL_H, s_hud_fps, s_hud_ms)
+                  : 0;
     ps4_flip_wait_idle();
     g_ps4_wd_phase = "vkAcquireNextImageKHR";
     uint32_t img_idx = 0;
@@ -2881,6 +2984,14 @@ static int ps4_swapchain_present(int id) {
     vkUpdateDescriptorSets(V.dev, 1, &w, 0, NULL);
     cb_ouvrir();
     rendu_fermer();
+    if (ovl_state == 2) {
+        VkBufferImageCopy oreg = {
+            .bufferOffset = 0, .bufferRowLength = 0, .bufferImageHeight = 0,
+            .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .imageOffset = { 0, 0, 0 }, .imageExtent = { PS4_OVL_W, PS4_OVL_H, 1 }
+        };
+        vkCmdCopyBufferToImage(CB, P4.ovl_buf, P4.ovl_img, VK_IMAGE_LAYOUT_GENERAL, 1, &oreg);
+    }
     barriere();
     VkRenderPassBeginInfo rpbi = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -2895,6 +3006,13 @@ static int ps4_swapchain_present(int id) {
     vkCmdSetViewport(CB, 0, 1, &vp);
     vkCmdSetScissor(CB, 0, 1, &sc);
     vkCmdDraw(CB, 3, 1, 0, 0);
+    if (ovl_state > 0) {
+        vkCmdBindPipeline(CB, VK_PIPELINE_BIND_POINT_GRAPHICS, P4.ovl_pipe);
+        vkCmdBindDescriptorSets(CB, VK_PIPELINE_BIND_POINT_GRAPHICS, P4.pl, 0, 1, &P4.ovl_ds, 0, NULL);
+        vkCmdSetViewport(CB, 0, 1, &vp);
+        vkCmdSetScissor(CB, 0, 1, &sc);
+        vkCmdDraw(CB, 3, 1, 0, 0);
+    }
     if (P4.cursor_pipe && hal_sc2_get_cursor) {
         int mx, my;
         hal_sc2_get_cursor(&mx, &my);

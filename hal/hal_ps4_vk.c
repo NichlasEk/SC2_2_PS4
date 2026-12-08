@@ -1019,6 +1019,11 @@ void hal_sc2_get_cursor(int *x, int *y) {
     if (y) *y = g_mouse_y;
 }
 
+int hal_sc2_overlay_render(uint32_t *rgba, int w, int h, float fps, float ms) {
+    if (!rgba || w <= 0 || h <= 0) return 0;
+    return ovl_render_rgba(rgba, w, h, fps, ms);
+}
+
 uint16_t hal_sc2_get_key_state(int vk) {
     if (vk < 0 || vk >= 256) return 0u;
     return g_vk_down[vk] ? 0x8001u : 0u;

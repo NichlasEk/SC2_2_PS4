@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EutherPort · StarCraft II: Wings of Liberty PS4</title>
+<style>
+  :root {
+    --bg: #050911;
+    --panel: rgba(10, 18, 32, 0.92);
+    --border: #1b4d6e;
+    --cyan: #38d9ff;
+    --amber: #ffbe3b;
+    --green: #42f58d;
+    --red: #ff5566;
+    --text: #dceaf7;
+    --muted: #7f9db8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background:
+      linear-gradient(180deg, rgba(4, 8, 16, 0.72) 0%, rgba(5, 9, 17, 0.84) 60%, rgba(3, 6, 11, 0.94) 100%),
+      url("../assets/bg.jpg") center / cover fixed no-repeat,
+      url("/build/bg.jpg") center / cover fixed no-repeat,
+      radial-gradient(circle at 18% 12%, #0e243e 0%, var(--bg) 52%, #03060b 100%);
+    color: var(--text);
+    font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+  }
+  body::after {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 99;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,0.08) 0px, rgba(0,0,0,0.08) 1px, transparent 1px, transparent 3px);
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    padding: 14px 22px;
+    background: rgba(7, 13, 24, 0.96);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 4px 24px rgba(0, 180, 255, 0.08);
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .badge {
+    width: 48px; height: 48px; border-radius: 10px;
+    background: #0b2438;
+    border: 1px solid var(--cyan);
+    overflow: hidden;
+    display: grid; place-items: center;
+    box-shadow: 0 0 18px rgba(56, 217, 255, 0.45);
+  }
+  .badge img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hero-strip {
+    display: flex; align-items: center; gap: 14px;
+    background: linear-gradient(135deg, rgba(11, 30, 52, 0.86), rgba(7, 16, 30, 0.92));
+    border: 1px solid rgba(56, 217, 255, 0.35);
+    border-radius: 10px; padding: 10px 12px; margin-bottom: 12px;
+  }
+  .hero-art {
+    width: 76px; height: 76px; border-radius: 10px; flex-shrink: 0;
+    border: 1px solid var(--cyan);
+    box-shadow: 0 0 18px rgba(56, 217, 255, 0.32);
+    object-fit: cover;
+  }
+  .hero-meta { font-size: 12px; line-height: 1.45; color: #c7e4f8; }
+  .hero-meta strong { color: #fff; font-size: 13px; letter-spacing: 0.6px; display: block; margin-bottom: 2px; }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: 1.4px; color: #fff; }
+  .brand small { display: block; color: var(--cyan); font-size: 11px; letter-spacing: 1.8px; text-transform: uppercase; }
+
+  .top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .jukebox {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: rgba(13, 25, 42, 0.92); border: 1px solid var(--border);
+    border-radius: 10px; padding: 7px 12px;
+  }
+  .jb-btn {
+    background: #10263d; color: var(--cyan); border: 1px solid #265d80;
+    border-radius: 6px; padding: 6px 10px; cursor: pointer; font-weight: 700; font-size: 12px;
+  }
+  .jb-btn:hover { background: #1a3f63; border-color: var(--cyan); color: #fff; }
+  .jb-btn.active { background: var(--cyan); color: #04101b; border-color: var(--cyan); }
+  .jb-track { min-width: 162px; }
+  .jb-track .t-label { font-size: 9px; color: var(--muted); letter-spacing: 1.2px; text-transform: uppercase; }
+  .jb-track .t-name { font-size: 12px; font-weight: 800; color: var(--amber); }
+  #fftCanvas { width: 88px; height: 26px; display: block; border-radius: 4px; background: #060d18; border: 1px solid #193852; }
+  .vol { width: 64px; accent-color: var(--cyan); }
+
+  .lang-switch { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .lang-switch button {
+    background: #0b1829; color: var(--muted); border: none; padding: 7px 11px;
+    font-weight: 800; font-size: 12px; cursor: pointer;
+  }
+  .lang-switch button.active { background: var(--cyan); color: #04101b; }
+
+  main {
+    display: grid; grid-template-columns: minmax(360px, 490px) 1fr;
+    gap: 18px; padding: 18px 22px 28px; max-width: 1540px; margin: 0 auto;
+  }
+  @media (max-width: 1020px) { main { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 18px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  }
+  .card h2 {
+    margin: 0 0 12px; font-size: 13px; letter-spacing: 1.6px; text-transform: uppercase;
+    color: var(--cyan); border-bottom: 1px solid rgba(56, 217, 255, 0.2); padding-bottom: 8px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .zero-banner {
+    background: rgba(66, 245, 141, 0.08); border: 1px solid rgba(66, 245, 141, 0.35);
+    border-radius: 8px; padding: 9px 12px; font-size: 12px; color: #b7ffd3;
+    margin-bottom: 12px; line-height: 1.45;
+  }
+  .dropzone {
+    border: 2px dashed #26648b; border-radius: 10px; padding: 18px 14px;
+    text-align: center; background: rgba(7, 15, 28, 0.78);
+    transition: all 0.15s; margin-bottom: 12px; cursor: pointer;
+  }
+  .dropzone.drag { border-color: var(--amber); background: rgba(255, 190, 59, 0.08); }
+  .dropzone h3 { margin: 0 0 6px; font-size: 14px; color: #fff; }
+  .dropzone p { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .btn {
+    border: none; border-radius: 8px; padding: 10px 14px; font-weight: 800; font-size: 12px;
+    letter-spacing: 0.8px; cursor: pointer; text-transform: uppercase; transition: all 0.14s;
+  }
+  .btn-primary { background: linear-gradient(135deg, #1698d4, #38d9ff); color: #04111c; flex: 1; }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.12); transform: translateY(-1px); }
+  .btn-amber { background: linear-gradient(135deg, #c97f10, #ffbe3b); color: #170e02; }
+  .btn-ghost { background: #102136; color: var(--text); border: 1px solid #2b5675; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 12px 0; }
+  .step {
+    background: #081220; border: 1px solid #1a374e; border-radius: 7px; padding: 7px 6px;
+    text-align: center; font-size: 10px; color: var(--muted); font-weight: 700;
+  }
+  .step.active { border-color: var(--cyan); color: #fff; background: rgba(56, 217, 255, 0.12); }
+  .step.done { border-color: var(--green); color: var(--green); background: rgba(66, 245, 141, 0.08); }
+
+  .prog-bar {
+    height: 18px; background: #07101d; border: 1px solid var(--border);
+    border-radius: 9px; overflow: hidden;
+  }
+  .prog-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #0d8ac4, #38d9ff, #42f58d);
+    transition: width 0.2s ease; box-shadow: 0 0 12px rgba(56, 217, 255, 0.45);
+  }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .stat { background: #081220; border: 1px solid #1a374e; border-radius: 8px; padding: 7px; text-align: center; }
+  .stat .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 14px; font-weight: 800; color: #fff; margin-top: 2px; }
+
+  .logbox {
+    margin-top: 12px; height: 155px; overflow-y: auto;
+    background: #040911; border: 1px solid #183247; border-radius: 8px;
+    padding: 8px 10px; font-family: ui-monospace, "Cascadia Code", monospace;
+    font-size: 11px; color: #9ad8f5; line-height: 1.45; white-space: pre-wrap;
+  }
+
+  /* Arcade game */
+  .game-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .hud-chips { display: flex; gap: 7px; flex-wrap: wrap; }
+  .chip { background: #081322; border: 1px solid #224c6b; border-radius: 6px; padding: 5px 9px; font-size: 12px; font-weight: 700; }
+  .chip span { color: var(--amber); }
+  .chip.hp span { color: var(--green); }
+  .chip.wave span { color: var(--cyan); }
+  #gameCanvas { width: 100%; height: 455px; display: block; background: #050a12; border: 1px solid #245a7c; border-radius: 10px; cursor: crosshair; }
+  .upgrades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  @media (max-width: 640px) { .upgrades { grid-template-columns: repeat(2, 1fr); } }
+  .upg { background: #0c1a2c; border: 1px solid #234c6b; border-radius: 8px; padding: 8px 10px; color: var(--text); cursor: pointer; text-align: left; }
+  .upg:hover:not(:disabled) { border-color: var(--amber); background: #132842; }
+  .upg:disabled { opacity: 0.45; cursor: not-allowed; }
+  .upg .u-title { font-size: 12px; font-weight: 800; color: #fff; }
+  .upg .u-cost { font-size: 11px; color: var(--amber); margin-top: 2px; }
+  .controls-hint { margin-top: 8px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="badge"><img src="../assets/art.png" onerror="this.onerror=null;this.src='/build/art.png'" alt="SC2 PS4"></div>
+    <div>
+      <h1>EUTHERPORT · STARCRAFT II PS4</h1>
+      <small id="subTitle">EPRT00007 &bull; Zero-Copyright WASM Builder &amp; PS4 Provisioner</small>
+    </div>
+  </div>
+
+  <div class="top-right">
+    <div class="jukebox">
+      <button class="jb-btn" id="btnPrev" title="Previous">&#9664;&#9664;</button>
+      <button class="jb-btn" id="btnPlay">&#9654; MUSIC</button>
+      <button class="jb-btn" id="btnNext" title="Next">&#9654;&#9654;</button>
+      <div class="jb-track">
+        <div class="t-label" data-i18n="jukeboxLabel">SYNTH JUKEBOX (4 TRACKS)</div>
+        <div class="t-name" id="trackName">01 MAR SARA BLUES</div>
+      </div>
+      <canvas id="fftCanvas" width="88" height="26"></canvas>
+      <input class="vol" id="volSlider" type="range" min="0" max="1" step="0.02" value="0.35">
+    </div>
+    <div class="lang-switch">
+      <button id="langSv" class="active">SV</button>
+      <button id="langEn">EN</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- LEFT: EUTHERPORT ZERO-COPYRIGHT PROVISIONER -->
+  <section class="card">
+    <h2>
+      <span data-i18n="panelTitle">PS4-Installationskonsol</span>
+      <span id="ps4Link" style="color:var(--amber);font-size:11px;">PS4: ...</span>
+    </h2>
+
+    <div class="hero-strip">
+      <img class="hero-art" src="../assets/art.png" onerror="this.onerror=null;this.src='/build/art.png'" alt="EutherPort Cover">
+      <div class="hero-meta">
+        <strong>StarCraft II: Wings of Liberty · PS4</strong>
+        <span data-i18n="zeroBanner"><strong>100% Zero-Copyright:</strong> Din webbläsare lyfter &amp; kompilerar din egen lagliga <code>SC2.exe</code> i WASM (med IndexedDB-cache) och strömmar speldata direkt till din PS4 via LAN.</span>
+      </div>
+    </div>
+
+    <div class="dropzone" id="dropzone">
+      <h3 data-i18n="dropTitle">Välj din StarCraft II: Wings of Liberty-mapp</h3>
+      <p data-i18n="dropSub">Behöver Versions/Base15405/SC2.exe + Campaigns/, Mods/, Maps/</p>
+      <div class="row" style="justify-content:center;">
+        <button class="btn btn-primary" id="btnPickFolder" style="flex:0 1 auto;" data-i18n="pickFolder">Välj spelmapp</button>
+        <input type="file" id="folderInput" webkitdirectory directory multiple style="display:none;">
+      </div>
+      <div id="pickedInfo" style="margin-top:8px;font-size:11px;color:var(--green);"></div>
+    </div>
+
+    <div class="steps">
+      <div class="step active" id="st1" data-i18n="step1">1. Spelfiler</div>
+      <div class="step" id="st2" data-i18n="step2">2. WASM-bygge</div>
+      <div class="step" id="st3" data-i18n="step3">3. LAN-data</div>
+      <div class="step" id="st4" data-i18n="step4">4. fPKG PS4</div>
+    </div>
+
+    <div class="row" style="margin-bottom:10px;">
+      <button class="btn btn-primary" id="btnDeploy" disabled data-i18n="btnDeploy">Starta installation till PS4</button>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:5px;">
+      <span id="curFile" style="color:var(--cyan);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:78%;" data-i18n="waiting">Väntar på spelmapp...</span>
+      <span id="pctText" style="font-weight:800;">0%</span>
+    </div>
+    <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
+
+    <div class="stats">
+      <div class="stat"><div class="k" data-i18n="kSpeed">Hastighet</div><div class="v" id="stSpeed">0.0 MB/s</div></div>
+      <div class="stat"><div class="k" data-i18n="kFiles">Filer</div><div class="v" id="stFiles">0 / 0</div></div>
+      <div class="stat"><div class="k" data-i18n="kSkipped">Hoppade över</div><div class="v" id="stSkip">0</div></div>
+    </div>
+
+    <div class="logbox" id="logbox"></div>
+  </section>
+
+  <!-- RIGHT: HOLD ZERO HOUR MINI-GAME -->
+  <section class="card">
+    <div class="game-head">
+      <h2 style="margin:0;border:0;padding:0;" data-i18n="gameTitle">Hold Zero Hour &mdash; Bunker Defense</h2>
+      <div class="hud-chips">
+        <div class="chip wave"><span data-i18n="hudWave">VÅG</span> <span id="gWave">1</span></div>
+        <div class="chip hp">BUNKER <span id="gHp">100</span>%</div>
+        <div class="chip"><span data-i18n="hudMin">MINERALER</span> <span id="gMin">60</span></div>
+        <div class="chip"><span data-i18n="hudScore">POÄNG</span> <span id="gScore">0</span></div>
+        <div class="chip"><span data-i18n="hudBest">REKORD</span> <span id="gBest">0</span></div>
+      </div>
+    </div>
+
+    <canvas id="gameCanvas" width="820" height="455"></canvas>
+
+    <div class="upgrades">
+      <button class="upg" id="upgRate"><div class="u-title" data-i18n="uRate">[1] Gauss-överklock</div><div class="u-cost" id="costRate">50</div></button>
+      <button class="upg" id="upgTwin"><div class="u-title" data-i18n="uTwin">[2] Dubbel / Spridning</div><div class="u-cost" id="costTwin">75</div></button>
+      <button class="upg" id="upgRepair"><div class="u-title" data-i18n="uRepair">[3] SCV-reparation +35%</div><div class="u-cost" id="costRepair">35</div></button>
+      <button class="upg" id="upgTurret"><div class="u-title" data-i18n="uTurret">[4] Missiltorn</div><div class="u-cost" id="costTurret">90</div></button>
+    </div>
+
+    <div class="controls-hint">
+      <span data-i18n="gameHint"><strong>SIKTA:</strong> Mus &bull; <strong>SKJUT:</strong> Klick/håll &bull; <strong>ARTILLERI:</strong> Mellanslag &bull; <strong>STIMPACK:</strong> Q</span>
+      <button class="jb-btn" id="btnRestartGame" data-i18n="btnRestart">Starta om spel</button>
+    </div>
+  </section>
+</main>
+
+<script>
+/* ============================================================================
+ * 1. SV / EN BILINGUAL I18N (localStorage.eutherport_lang)
+ * ============================================================================ */
+const I18N = {
+  sv: {
+    jukeboxLabel: "SYNTH-JUKEBOX (4 SPÅR)",
+    panelTitle: "PS4-Installationskonsol",
+    zeroBanner: "<strong>100% Zero-Copyright:</strong> Din webbläsare bygger din egen lagliga <code>SC2.exe</code> i WASM (med IndexedDB-cache) och strömmar speldata direkt till din PS4 via LAN. Spela <em>Hold Zero Hour</em> medan det jobbar!",
+    dropTitle: "Välj din StarCraft II: Wings of Liberty-mapp",
+    dropSub: "Behöver Versions/Base15405/SC2.exe samt Campaigns/, Mods/, Maps/",
+    pickFolder: "Välj spelmapp",
+    step1: "1. Spelfiler", step2: "2. WASM-bygge", step3: "3. LAN-data", step4: "4. fPKG PS4",
+    btnDeploy: "Starta installation till PS4",
+    waiting: "Väntar på spelmapp...",
+    kSpeed: "Hastighet", kFiles: "Filer", kSkipped: "Hoppade över",
+    gameTitle: "Hold Zero Hour — Bunkerförsvar",
+    hudWave: "VÅG", hudMin: "MINERALER", hudScore: "POÄNG", hudBest: "REKORD",
+    uRate: "[1] Gauss-överklock", uTwin: "[2] Dubbel / Spridning",
+    uRepair: "[3] SCV-reparation +35%", uTurret: "[4] Missiltorn",
+    gameHint: "<strong>SIKTA:</strong> Mus &bull; <strong>SKJUT:</strong> Klick/håll &bull; <strong>ARTILLERI:</strong> Mellanslag &bull; <strong>STIMPACK:</strong> Q",
+    btnRestart: "Starta om spel",
+    musicPlay: "\u25B6 MUSIK", musicPause: "\u23F8 PAUSA",
+    overrun: "BUNKERN ÖVERMANNAD!", clickRestart: "Klicka eller tryck Starta om för ny omgång"
+  },
+  en: {
+    jukeboxLabel: "SYNTH JUKEBOX (4 TRACKS)",
+    panelTitle: "PS4 Provisioning Console",
+    zeroBanner: "<strong>100% Zero-Copyright:</strong> Your browser builds your own legal <code>SC2.exe</code> in WASM (with IndexedDB cache) and streams game data straight to your PS4 over LAN. Play <em>Hold Zero Hour</em> while it works!",
+    dropTitle: "Select your StarCraft II: Wings of Liberty folder",
+    dropSub: "Needs Versions/Base15405/SC2.exe plus Campaigns/, Mods/, Maps/",
+    pickFolder: "Select Game Folder",
+    step1: "1. Game Files", step2: "2. WASM Build", step3: "3. LAN Data", step4: "4. fPKG PS4",
+    btnDeploy: "Start PS4 Installation",
+    waiting: "Waiting for game folder...",
+    kSpeed: "Speed", kFiles: "Files", kSkipped: "Skipped",
+    gameTitle: "Hold Zero Hour — Bunker Defense",
+    hudWave: "WAVE", hudMin: "MINERALS", hudScore: "SCORE", hudBest: "BEST",
+    uRate: "[1] Gauss Overclock", uTwin: "[2] Twin / Spread",
+    uRepair: "[3] SCV Repair +35%", uTurret: "[4] Missile Turret",
+    gameHint: "<strong>AIM:</strong> Mouse &bull; <strong>FIRE:</strong> Click/hold &bull; <strong>BARRAGE:</strong> Space &bull; <strong>STIMPACK:</strong> Q",
+    btnRestart: "Restart Game",
+    musicPlay: "\u25B6 MUSIC", musicPause: "\u23F8 PAUSE",
+    overrun: "BUNKER OVERRUN!", clickRestart: "Click or press Restart Game to deploy again"
+  }
+};
+
+let lang = localStorage.getItem("eutherport_lang") || "sv";
+function applyLang() {
+  const dict = I18N[lang] || I18N.sv;
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const k = el.getAttribute("data-i18n");
+    if (dict[k]) el.innerHTML = dict[k];
+  });
+  document.getElementById("langSv").classList.toggle("active", lang === "sv");
+  document.getElementById("langEn").classList.toggle("active", lang === "en");
+  updateTrackUI();
+}
+document.getElementById("langSv").onclick = () => { lang = "sv"; localStorage.setItem("eutherport_lang", lang); applyLang(); };
+document.getElementById("langEn").onclick = () => { lang = "en"; localStorage.setItem("eutherport_lang", lang); applyLang(); };
+
+function addLog(msg) {
+  const lb = document.getElementById("logbox");
+  const ts = new Date().toTimeString().slice(0, 8);
+  lb.textContent += `[${ts}] ${msg}\n`;
+  lb.scrollTop = lb.scrollHeight;
+}
+
+/* ============================================================================
+ * 2. 4-TRACK WEB AUDIO SYNTH JUKEBOX + LIVE FFT EQUALIZER (AUTOPLAY + FALLBACK)
+ * ============================================================================ */
+const TRACKS = [
+  {
+    name: "01 MAR SARA BLUES", bpm: 98, leadWave: "triangle", bassWave: "sawtooth",
+    lead: [62,0,65,67, 68,67,65,0, 62,0,57,60, 62,0,0,0, 69,0,67,65, 62,65,67,0, 65,62,60,57, 62,0,0,0],
+    bass: [38,0,38,0, 41,0,41,0, 43,0,43,0, 38,0,45,0, 46,0,46,0, 43,0,43,0, 41,0,40,0, 38,0,38,0],
+    arp:  [50,57,62,57, 53,57,60,57, 55,58,62,58, 50,57,62,57]
+  },
+  {
+    name: "02 HYPERION ORBIT", bpm: 114, leadWave: "sawtooth", bassWave: "triangle",
+    lead: [64,0,67,0, 71,0,74,71, 69,0,67,0, 64,0,0,0, 67,0,71,0, 76,0,74,71, 69,0,71,69, 64,0,0,0],
+    bass: [40,40,0,40, 43,43,0,43, 45,45,0,45, 40,0,38,0, 43,43,0,43, 47,47,0,47, 45,0,43,0, 40,0,40,0],
+    arp:  [52,59,64,59, 55,59,67,59, 57,60,64,60, 52,59,64,59]
+  },
+  {
+    name: "03 ZERO HOUR DEFENSE", bpm: 140, leadWave: "square", bassWave: "sawtooth",
+    lead: [64,64,67,64, 71,0,69,67, 64,64,67,71, 74,0,71,0, 76,74,71,69, 67,69,71,67, 64,67,69,67, 64,0,0,0],
+    bass: [40,40,40,40, 43,43,43,43, 45,45,45,45, 47,47,45,43, 40,40,40,40, 48,48,48,48, 45,45,47,47, 40,0,40,0],
+    arp:  [52,55,59,64, 55,59,62,67, 57,60,64,69, 59,62,66,71]
+  },
+  {
+    name: "04 PROTOSS NEXUS", bpm: 102, leadWave: "sine", bassWave: "triangle",
+    lead: [69,0,72,0, 76,0,79,0, 76,72,71,0, 69,0,0,0, 74,0,76,0, 79,0,81,0, 79,76,74,72, 69,0,0,0],
+    bass: [45,0,0,45, 48,0,0,48, 43,0,0,43, 45,0,0,0, 41,0,0,41, 43,0,0,43, 40,0,0,0, 45,0,0,0],
+    arp:  [57,60,64,69, 60,64,67,72, 55,59,62,67, 57,60,64,69]
+  }
+];
+
+let audioCtx = null, masterGain = null, analyser = null, fftData = null;
+let musicPlaying = false, userPaused = false, trackIdx = 0, stepIdx = 0, musicTimer = null;
+
+function ensureAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AC();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = parseFloat(document.getElementById("volSlider").value);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 64;
+    fftData = new Uint8Array(analyser.frequencyBinCount);
+    masterGain.connect(analyser);
+    analyser.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === "suspended") audioCtx.resume();
+}
+
+function midiToHz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+function playTone(freq, dur, wave, vol, slideTo) {
+  if (!audioCtx || !freq) return;
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+  osc.type = wave; osc.frequency.setValueAtTime(freq, t);
+  if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t + dur);
+  g.gain.setValueAtTime(0.001, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+  osc.connect(g); g.connect(masterGain);
+  osc.start(t); osc.stop(t + dur + 0.02);
+}
+
+function playDrum(isKick) {
+  if (!audioCtx) return;
+  if (isKick) { playTone(135, 0.14, "sine", 0.32, 38); return; }
+  const len = Math.floor(audioCtx.sampleRate * 0.055);
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = audioCtx.createBufferSource(); src.buffer = buf;
+  const g = audioCtx.createGain(); g.gain.value = 0.08;
+  src.connect(g); g.connect(masterGain); src.start();
+}
+
+function scheduleStep() {
+  if (!musicPlaying) return;
+  const tr = TRACKS[trackIdx];
+  const stepMs = (60000 / tr.bpm) / 4;
+  const l = tr.lead[stepIdx % tr.lead.length];
+  const b = tr.bass[stepIdx % tr.bass.length];
+  const a = tr.arp[stepIdx % tr.arp.length];
+  if (l) playTone(midiToHz(l), stepMs * 0.0018, tr.leadWave, 0.13);
+  if (b) playTone(midiToHz(b), stepMs * 0.0014, tr.bassWave, 0.15);
+  if (a && (stepIdx % 2 === 0)) playTone(midiToHz(a), stepMs * 0.0011, "triangle", 0.055);
+  if (stepIdx % 4 === 0) playDrum(true);
+  else if (stepIdx % 4 === 2) playDrum(false);
+  stepIdx++;
+  musicTimer = setTimeout(scheduleStep, stepMs);
+}
+
+function updateTrackUI() {
+  const dict = I18N[lang] || I18N.sv;
+  document.getElementById("trackName").textContent = TRACKS[trackIdx].name;
+  const btn = document.getElementById("btnPlay");
+  btn.textContent = musicPlaying ? dict.musicPause : dict.musicPlay;
+  btn.classList.toggle("active", musicPlaying);
+}
+
+function startMusic() {
+  ensureAudio();
+  if (musicPlaying) return;
+  musicPlaying = true;
+  clearTimeout(musicTimer);
+  scheduleStep();
+  updateTrackUI();
+}
+
+document.getElementById("btnPlay").onclick = () => {
+  if (musicPlaying) {
+    musicPlaying = false; userPaused = true; clearTimeout(musicTimer); updateTrackUI();
+  } else {
+    userPaused = false; startMusic();
+  }
+};
+document.getElementById("btnPrev").onclick = () => { trackIdx = (trackIdx + TRACKS.length - 1) % TRACKS.length; stepIdx = 0; updateTrackUI(); };
+document.getElementById("btnNext").onclick = () => { trackIdx = (trackIdx + 1) % TRACKS.length; stepIdx = 0; updateTrackUI(); };
+document.getElementById("volSlider").oninput = (e) => { if (masterGain) masterGain.gain.value = parseFloat(e.target.value); };
+
+// Autoplay fallback on first user interaction (EUTHERPORT_GUIDE §3.1)
+function unlockAutoplay() {
+  if (!userPaused && !musicPlaying) startMusic();
+  window.removeEventListener("pointerdown", unlockAutoplay);
+  window.removeEventListener("keydown", unlockAutoplay);
+}
+window.addEventListener("pointerdown", unlockAutoplay);
+window.addEventListener("keydown", unlockAutoplay);
+
+const fftCanvas = document.getElementById("fftCanvas");
+const fftCtx = fftCanvas.getContext("2d");
+function drawFft() {
+  fftCtx.fillStyle = "#060d18";
+  fftCtx.fillRect(0, 0, fftCanvas.width, fftCanvas.height);
+  if (analyser && fftData && musicPlaying) {
+    analyser.getByteFrequencyData(fftData);
+    const bars = 16, bw = fftCanvas.width / bars;
+    for (let i = 0; i < bars; i++) {
+      const h = Math.max(2, (fftData[i] / 255) * fftCanvas.height);
+      const grad = fftCtx.createLinearGradient(0, fftCanvas.height, 0, 0);
+      grad.addColorStop(0, "#38d9ff"); grad.addColorStop(1, "#ffbe3b");
+      fftCtx.fillStyle = grad;
+      fftCtx.fillRect(i * bw + 1, fftCanvas.height - h, bw - 2, h);
+    }
+  }
+}
+
+/* ============================================================================
+ * 3. EUTHERPORT PS4 PROVISIONER CLIENT (/status, /has, /upload/file, /upload/eboot.bin)
+ * ============================================================================ */
+let selectedFiles = [];
+let sc2ExeFile = null;
+
+function setStep(activeIdx) {
+  for (let i = 1; i <= 4; i++) {
+    const el = document.getElementById("st" + i);
+    el.classList.toggle("done", i < activeIdx);
+    el.classList.toggle("active", i === activeIdx);
+  }
+}
+
+function handleFiles(fileList) {
+  selectedFiles = [];
+  sc2ExeFile = null;
+  const keepPrefixes = ["campaigns/", "mods/", "maps/", "versions/", "battle.net/", "support/"];
+  for (const f of fileList) {
+    const raw = (f.webkitRelativePath || f.name).replace(/\\/g, "/");
+    const parts = raw.split("/");
+    const rel = parts.length > 1 ? parts.slice(1).join("/") : raw;
+    const low = rel.toLowerCase();
+    if (low.endsWith("versions/base15405/sc2.exe") || low === "sc2.exe") {
+      sc2ExeFile = f;
+    }
+    if (keepPrefixes.some((p) => low.startsWith(p))) {
+      selectedFiles.push({ file: f, rel });
+    }
+  }
+  const info = document.getElementById("pickedInfo");
+  const totalGb = selectedFiles.reduce((a, x) => a + x.file.size, 0) / (1024 * 1024 * 1024);
+  if (selectedFiles.length > 0) {
+    info.textContent = `${selectedFiles.length} files (${totalGb.toFixed(2)} GB) | SC2.exe: ${sc2ExeFile ? "OK" : "MISSING"}`;
+    document.getElementById("btnDeploy").disabled = false;
+    addLog(`Selected ${selectedFiles.length} game files (${totalGb.toFixed(2)} GB).`);
+  } else {
+    info.textContent = "No SC2 data folders found (Campaigns/, Mods/, Versions/).";
+    document.getElementById("btnDeploy").disabled = true;
+  }
+}
+
+const folderInput = document.getElementById("folderInput");
+document.getElementById("btnPickFolder").onclick = () => folderInput.click();
+folderInput.onchange = (e) => handleFiles(e.target.files);
+const dz = document.getElementById("dropzone");
+dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("drag"); };
+dz.ondragleave = () => dz.classList.remove("drag");
+dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove("drag"); if (e.dataTransfer.files) handleFiles(e.dataTransfer.files); };
+
+document.getElementById("btnDeploy").onclick = async () => {
+  if (!selectedFiles.length) return;
+  document.getElementById("btnDeploy").disabled = true;
+  setStep(3);
+  const t0 = performance.now();
+  let bytesDone = 0, skipped = 0;
+  const totalBytes = selectedFiles.reduce((a, x) => a + x.file.size, 0);
+
+  for (let i = 0; i < selectedFiles.length; i++) {
+    const { file, rel } = selectedFiles[i];
+    document.getElementById("curFile").textContent = rel;
+    try {
+      const hr = await fetch(`/has?path=${encodeURIComponent(rel)}&size=${file.size}`);
+      if (hr.ok) {
+        const hj = await hr.json();
+        if (hj.has) {
+          skipped++;
+          bytesDone += file.size;
+          document.getElementById("stSkip").textContent = String(skipped);
+          document.getElementById("stFiles").textContent = `${i + 1} / ${selectedFiles.length}`;
+          const pct = totalBytes ? (bytesDone * 100) / totalBytes : 100;
+          document.getElementById("progFill").style.width = pct.toFixed(1) + "%";
+          document.getElementById("pctText").textContent = pct.toFixed(1) + "%";
+          continue;
+        }
+      }
+      const ur = await fetch(`/upload/file?path=${encodeURIComponent(rel)}`, { method: "POST", body: file });
+      if (!ur.ok) throw new Error(`HTTP ${ur.status} on ${rel}`);
+      bytesDone += file.size;
+      const dt = Math.max(0.1, (performance.now() - t0) / 1000);
+      const mbps = (bytesDone / (1024 * 1024)) / dt;
+      document.getElementById("stSpeed").textContent = mbps.toFixed(1) + " MB/s";
+      document.getElementById("stFiles").textContent = `${i + 1} / ${selectedFiles.length}`;
+      const pct = totalBytes ? (bytesDone * 100) / totalBytes : 100;
+      document.getElementById("progFill").style.width = pct.toFixed(1) + "%";
+      document.getElementById("pctText").textContent = pct.toFixed(1) + "%";
+    } catch (err) {
+      addLog("ERROR: " + err.message);
+      document.getElementById("btnDeploy").disabled = false;
+      return;
+    }
+  }
+  setStep(4);
+  addLog("All game files streamed to PS4 /data/sc2/! Ready for fPKG assembly.");
+};
+
+async function pollPs4Status() {
+  const el = document.getElementById("ps4Link");
+  try {
+    const r = await fetch("/status");
+    if (r.ok) {
+      el.textContent = "PS4: ONLINE";
+      el.style.color = "var(--green)";
+      return;
+    }
+  } catch (e) {}
+  el.textContent = "PS4: STANDALONE PREVIEW";
+  el.style.color = "var(--amber)";
+}
+pollPs4Status();
+setInterval(pollPs4Status, 4000);
+
+/* ============================================================================
+ * 4. HOLD ZERO HOUR — TERRAN BUNKER DEFENSE ARCADE GAME
+ * ============================================================================ */
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const CX = canvas.width / 2, CY = canvas.height / 2;
+let bestScore = parseInt(localStorage.getItem("ep_sc2_best") || "0", 10);
+document.getElementById("gBest").textContent = bestScore;
+
+let G = {};
+const stars = Array.from({length: 75}, () => ({
+  x: Math.random() * canvas.width, y: Math.random() * canvas.height,
+  r: Math.random() * 1.6 + 0.4, a: Math.random() * 0.6 + 0.2
+}));
+const mineralNodes = [
+  { x: CX - 135, y: CY - 90 }, { x: CX - 155, y: CY - 62 },
+  { x: CX + 140, y: CY + 82 }, { x: CX + 162, y: CY + 54 },
+  { x: CX - 140, y: CY + 95 }, { x: CX + 132, y: CY - 95 }
+];
+
+function resetGame() {
+  G = {
+    hp: 100, maxHp: 100, minerals: 60, score: 0, wave: 1,
+    mouseX: CX + 100, mouseY: CY, firing: false, angle: 0, muzzle: 0,
+    fireCd: 0, rateLvl: 1, twinLvl: 1, turrets: 0,
+    barrageCd: 0, stimTime: 0, stimCd: 0,
+    spawnTimer: 40, waveLeft: 12, shake: 0, gameOver: false,
+    bullets: [], enemies: [], particles: [], rings: [], texts: []
+  };
+  updateGameHud();
+}
+
+function sfx(type) {
+  if (!audioCtx) return;
+  if (type === "shot") playTone(520 + Math.random()*80, 0.045, "square", 0.045, 160);
+  if (type === "boom") playTone(110, 0.22, "sawtooth", 0.13, 30);
+  if (type === "hit")  playTone(220, 0.06, "triangle", 0.055, 90);
+  if (type === "coin") playTone(880, 0.08, "sine", 0.055, 1320);
+}
+
+function addParticles(x, y, col, n, spd) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = (Math.random() * 0.7 + 0.3) * spd;
+    G.particles.push({ x, y, vx: Math.cos(a)*v, vy: Math.sin(a)*v, life: 18 + Math.random()*16, col, r: Math.random()*2.6 + 1 });
+  }
+}
+
+function spawnEnemy() {
+  const side = Math.floor(Math.random() * 4);
+  let x, y;
+  if (side === 0) { x = Math.random() * canvas.width; y = -18; }
+  else if (side === 1) { x = canvas.width + 18; y = Math.random() * canvas.height; }
+  else if (side === 2) { x = Math.random() * canvas.width; y = canvas.height + 18; }
+  else { x = -18; y = Math.random() * canvas.height; }
+
+  const roll = Math.random();
+  let kind = "ling", hp = 2 + G.wave * 0.45, spd = 1.35 + G.wave * 0.07, r = 10, col = "#c75bff", val = 6, dmg = 5;
+  if (G.wave >= 2 && roll > 0.72) {
+    kind = "hydra"; hp = 5 + G.wave * 0.9; spd = 0.92 + G.wave * 0.04; r = 14; col = "#63e854"; val = 12; dmg = 9;
+  }
+  if (G.wave >= 3 && roll > 0.91) {
+    kind = "ultra"; hp = 18 + G.wave * 2.8; spd = 0.58 + G.wave * 0.02; r = 22; col = "#ff5268"; val = 35; dmg = 20;
+  }
+  G.enemies.push({ x, y, hp, maxHp: hp, spd, r, col, val, dmg, kind });
+}
+
+function fireGun() {
+  const spread = G.twinLvl >= 3 ? [-0.14, 0, 0.14] : (G.twinLvl === 2 ? [-0.07, 0.07] : [0]);
+  for (const off of spread) {
+    const a = G.angle + off;
+    G.bullets.push({ x: CX + Math.cos(a)*28, y: CY + Math.sin(a)*28, vx: Math.cos(a)*11, vy: Math.sin(a)*11, dmg: 1.35, col: G.stimTime > 0 ? "#ffbe3b" : "#38d9ff" });
+  }
+  G.muzzle = 4;
+  sfx("shot");
+}
+
+function triggerBarrage() {
+  if (G.gameOver || G.barrageCd > 0) return;
+  ensureAudio();
+  G.barrageCd = 360; G.shake = 12; sfx("boom");
+  for (let i = 0; i < 6; i++) {
+    const tx = G.mouseX + (Math.random() - 0.5) * 140;
+    const ty = G.mouseY + (Math.random() - 0.5) * 140;
+    addParticles(tx, ty, "#ffbe3b", 22, 4.8);
+    G.rings.push({ x: tx, y: ty, r: 10, maxR: 88, life: 22, col: "#ffbe3b" });
+    for (const e of G.enemies) {
+      if (Math.hypot(e.x - tx, e.y - ty) < 88) e.hp -= 12 + G.wave * 1.5;
+    }
+  }
+  G.texts.push({ x: G.mouseX, y: G.mouseY - 12, t: "SIEGE BARRAGE!", col: "#ffbe3b", life: 45 });
+}
+
+function triggerStim() {
+  if (G.gameOver || G.stimCd > 0) return;
+  ensureAudio();
+  G.stimTime = 240; G.stimCd = 540;
+  G.texts.push({ x: CX, y: CY - 34, t: "STIMPACK!", col: "#42f58d", life: 45 });
+  sfx("coin");
+}
+
+function buyUpgrade(n) {
+  if (G.gameOver) return;
+  ensureAudio();
+  const cRate = 30 + G.rateLvl * 20;
+  const cTwin = G.twinLvl === 1 ? 75 : (G.twinLvl === 2 ? 150 : 9999);
+  const cTur = 90 + G.turrets * 65;
+  if (n === 1 && G.minerals >= cRate && G.rateLvl < 6) { G.minerals -= cRate; G.rateLvl++; sfx("coin"); }
+  if (n === 2 && G.minerals >= cTwin && G.twinLvl < 3) { G.minerals -= cTwin; G.twinLvl++; sfx("coin"); }
+  if (n === 3 && G.minerals >= 35 && G.hp < G.maxHp) { G.minerals -= 35; G.hp = Math.min(G.maxHp, G.hp + 35); sfx("coin"); }
+  if (n === 4 && G.minerals >= cTur && G.turrets < 4) { G.minerals -= cTur; G.turrets++; sfx("coin"); }
+  updateGameHud();
+}
+
+function updateGameHud() {
+  document.getElementById("gWave").textContent = G.wave;
+  document.getElementById("gHp").textContent = Math.max(0, Math.round(G.hp));
+  document.getElementById("gMin").textContent = G.minerals;
+  document.getElementById("gScore").textContent = G.score;
+  if (G.score > bestScore) {
+    bestScore = G.score;
+    localStorage.setItem("ep_sc2_best", String(bestScore));
+    document.getElementById("gBest").textContent = bestScore;
+  }
+  const cRate = 30 + G.rateLvl * 20;
+  const cTwin = G.twinLvl === 1 ? 75 : (G.twinLvl === 2 ? 150 : 9999);
+  const cTur = 90 + G.turrets * 65;
+  document.getElementById("costRate").textContent = G.rateLvl >= 6 ? "MAX" : `${cRate} (Lv ${G.rateLvl})`;
+  document.getElementById("costTwin").textContent = G.twinLvl >= 3 ? "MAX" : `${cTwin} (Lv ${G.twinLvl})`;
+  document.getElementById("costTurret").textContent = G.turrets >= 4 ? "MAX (4)" : `${cTur} (${G.turrets}/4)`;
+  document.getElementById("upgRate").disabled = G.minerals < cRate || G.rateLvl >= 6;
+  document.getElementById("upgTwin").disabled = G.minerals < cTwin || G.twinLvl >= 3;
+  document.getElementById("upgRepair").disabled = G.minerals < 35 || G.hp >= G.maxHp;
+  document.getElementById("upgTurret").disabled = G.minerals < cTur || G.turrets >= 4;
+}
+
+let turretTick = 0;
+function stepGame() {
+  if (!G.gameOver) {
+    G.angle = Math.atan2(G.mouseY - CY, G.mouseX - CX);
+    if (G.fireCd > 0) G.fireCd--;
+    if (G.barrageCd > 0) G.barrageCd--;
+    if (G.stimCd > 0) G.stimCd--;
+    if (G.stimTime > 0) G.stimTime--;
+    if (G.shake > 0) G.shake *= 0.86;
+
+    const baseDelay = Math.max(3, 12 - G.rateLvl * 1.4);
+    const delay = G.stimTime > 0 ? Math.max(2, baseDelay * 0.5) : baseDelay;
+    if (G.firing && G.fireCd <= 0) { fireGun(); G.fireCd = delay; }
+
+    turretTick++;
+    if (G.turrets > 0 && turretTick % Math.max(12, 34 - G.turrets * 5) === 0 && G.enemies.length) {
+      let best = null, bd = 1e9;
+      for (const e of G.enemies) { const d = Math.hypot(e.x - CX, e.y - CY); if (d < bd) { bd = d; best = e; } }
+      if (best) {
+        const a = Math.atan2(best.y - CY, best.x - CX);
+        G.bullets.push({ x: CX, y: CY, vx: Math.cos(a)*9, vy: Math.sin(a)*9, dmg: 2.0, col: "#42f58d" });
+      }
+    }
+
+    if (G.waveLeft > 0) {
+      G.spawnTimer--;
+      if (G.spawnTimer <= 0) { spawnEnemy(); G.waveLeft--; G.spawnTimer = Math.max(14, 52 - G.wave * 3); }
+    } else if (G.enemies.length === 0) {
+      G.wave++; G.waveLeft = 10 + G.wave * 5; G.minerals += 25;
+      G.texts.push({ x: CX, y: 50, t: `WAVE ${G.wave}!`, col: "#38d9ff", life: 70 });
+      updateGameHud();
+    }
+
+    for (let i = G.bullets.length - 1; i >= 0; i--) {
+      const b = G.bullets[i]; b.x += b.vx; b.y += b.vy;
+      if (b.x < -20 || b.x > canvas.width + 20 || b.y < -20 || b.y > canvas.height + 20) { G.bullets.splice(i, 1); continue; }
+      for (const e of G.enemies) {
+        if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + 4) {
+          e.hp -= b.dmg; addParticles(b.x, b.y, b.col, 4, 2.2); G.bullets.splice(i, 1); break;
+        }
+      }
+    }
+
+    for (let i = G.enemies.length - 1; i >= 0; i--) {
+      const e = G.enemies[i];
+      if (e.hp <= 0) {
+        G.minerals += e.val; G.score += e.val * 10;
+        addParticles(e.x, e.y, e.col, e.kind === "ultra" ? 20 : 9, 3.2);
+        G.texts.push({ x: e.x, y: e.y, t: `+${e.val}`, col: "#ffbe3b", life: 28 });
+        sfx("hit"); G.enemies.splice(i, 1); updateGameHud(); continue;
+      }
+      const a = Math.atan2(CY - e.y, CX - e.x);
+      e.x += Math.cos(a) * e.spd; e.y += Math.sin(a) * e.spd;
+      if (Math.hypot(e.x - CX, e.y - CY) < 28 + e.r) {
+        G.hp -= e.dmg; G.shake = 9; addParticles(e.x, e.y, "#ff5566", 12, 3.5); sfx("boom");
+        G.enemies.splice(i, 1);
+        if (G.hp <= 0) { G.hp = 0; G.gameOver = true; }
+        updateGameHud();
+      }
+    }
+  }
+
+  for (let i = G.particles.length - 1; i >= 0; i--) {
+    const p = G.particles[i]; p.x += p.vx; p.y += p.vy; p.vx *= 0.94; p.vy *= 0.94; p.life--;
+    if (p.life <= 0) G.particles.splice(i, 1);
+  }
+  for (let i = G.rings.length - 1; i >= 0; i--) {
+    const rg = G.rings[i]; rg.r += (rg.maxR - rg.r) * 0.22; rg.life--;
+    if (rg.life <= 0) G.rings.splice(i, 1);
+  }
+  if (G.muzzle > 0) G.muzzle--;
+  for (let i = G.texts.length - 1; i >= 0; i--) {
+    const t = G.texts[i]; t.y -= 0.7; t.life--;
+    if (t.life <= 0) G.texts.splice(i, 1);
+  }
+}
+
+function drawGame() {
+  const dict = I18N[lang] || I18N.sv;
+  ctx.save();
+  if (G.shake > 0.5) ctx.translate((Math.random()-0.5)*G.shake, (Math.random()-0.5)*G.shake);
+  const bgGrad = ctx.createRadialGradient(CX, CY, 30, CX, CY, 440);
+  bgGrad.addColorStop(0, "#0b1a2a"); bgGrad.addColorStop(1, "#040810");
+  ctx.fillStyle = bgGrad; ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Tactical grid + stars
+  ctx.strokeStyle = "rgba(35, 105, 148, 0.14)"; ctx.lineWidth = 1;
+  for (let x = 0; x < canvas.width; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,canvas.height); ctx.stroke(); }
+  for (let y = 0; y < canvas.height; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(canvas.width,y); ctx.stroke(); }
+  for (const s of stars) { ctx.fillStyle = `rgba(170,220,255,${s.a})`; ctx.fillRect(s.x, s.y, s.r, s.r); }
+
+  // Rotating radar sweep + range rings
+  const sweepA = turretTick * 0.025;
+  ctx.save();
+  ctx.translate(CX, CY);
+  ctx.fillStyle = "rgba(56, 217, 255, 0.06)";
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 210, sweepA - 0.35, sweepA); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "rgba(56, 217, 255, 0.16)";
+  ctx.beginPath(); ctx.arc(0, 0, 110, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, 210, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+
+  // Glowing blue mineral crystals around the base
+  for (let i = 0; i < mineralNodes.length; i++) {
+    const m = mineralNodes[i];
+    const pulse = 0.65 + 0.35 * Math.sin(turretTick * 0.06 + i);
+    ctx.save(); ctx.translate(m.x, m.y);
+    ctx.fillStyle = `rgba(56, 217, 255, ${0.22 * pulse})`;
+    ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#5ee7ff";
+    ctx.beginPath(); ctx.moveTo(-7, 6); ctx.lineTo(-3, -8); ctx.lineTo(2, 6); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#22a8e6";
+    ctx.beginPath(); ctx.moveTo(0, 7); ctx.lineTo(6, -6); ctx.lineTo(9, 7); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  // Auto Missile Turrets
+  for (let i = 0; i < G.turrets; i++) {
+    const a = turretTick * 0.02 + (i * Math.PI * 2) / G.turrets;
+    const tx = CX + Math.cos(a)*48, ty = CY + Math.sin(a)*48;
+    ctx.save(); ctx.translate(tx, ty); ctx.rotate(a + Math.PI / 2);
+    ctx.fillStyle = "#194d39"; ctx.strokeStyle = "#42f58d"; ctx.lineWidth = 1.5;
+    ctx.fillRect(-7, -7, 14, 14); ctx.strokeRect(-7, -7, 14, 14);
+    ctx.fillStyle = "#42f58d"; ctx.fillRect(-3, -10, 6, 6);
+    ctx.restore();
+  }
+
+  // Hexagonal Armored Terran Bunker
+  ctx.save();
+  ctx.translate(CX, CY);
+  ctx.fillStyle = "#142c42";
+  ctx.strokeStyle = G.stimTime > 0 ? "#ffbe3b" : "#38d9ff";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let k = 0; k < 6; k++) {
+    const ha = (k * Math.PI) / 3 - Math.PI / 6;
+    const hx = Math.cos(ha) * 28, hy = Math.sin(ha) * 28;
+    if (k === 0) ctx.moveTo(hx, hy); else ctx.lineTo(hx, hy);
+  }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#1e4566";
+  ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.fill();
+  // Rotating twin Gauss barrels + muzzle flash
+  ctx.rotate(G.angle);
+  ctx.fillStyle = "#b8d6eb";
+  ctx.fillRect(6, -6, 22, 4);
+  ctx.fillRect(6, 2, 22, 4);
+  if (G.muzzle > 0) {
+    ctx.fillStyle = G.stimTime > 0 ? "#ffbe3b" : "#7cf0ff";
+    ctx.beginPath(); ctx.arc(31, 0, 6 + G.muzzle, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+
+  // Shockwave rings
+  for (const rg of G.rings) {
+    ctx.strokeStyle = `rgba(255, 190, 59, ${rg.life / 22})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // Bullets with glowing trail
+  for (const b of G.bullets) {
+    ctx.strokeStyle = b.col; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - b.vx * 1.4, b.y - b.vy * 1.4); ctx.stroke();
+  }
+
+  // Detailed Zerg sprites (Zergling, Hydralisk, Ultralisk)
+  for (const e of G.enemies) {
+    const ea = Math.atan2(CY - e.y, CX - e.x);
+    ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(ea);
+    if (e.kind === "ultra") {
+      // Armored Ultralisk with twin Kaiser blades
+      ctx.fillStyle = "#7a1929"; ctx.strokeStyle = "#ff5268"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(0, 0, e.r, e.r * 0.78, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = "#ffd6a5"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(8, -10); ctx.quadraticCurveTo(28, -22, 32, -4); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(8, 10); ctx.quadraticCurveTo(28, 22, 32, 4); ctx.stroke();
+    } else if (e.kind === "hydra") {
+      // Spined Hydralisk
+      ctx.fillStyle = "#1f6b2c"; ctx.strokeStyle = "#63e854"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.ellipse(0, 0, e.r, e.r * 0.65, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ffbe3b"; ctx.fillRect(e.r - 5, -3, 3, 2); ctx.fillRect(e.r - 5, 1, 3, 2);
+    } else {
+      // Fast Zergling with claws
+      const wag = Math.sin(turretTick * 0.35 + e.x) * 3;
+      ctx.fillStyle = "#612082"; ctx.strokeStyle = "#d475ff"; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.ellipse(0, 0, e.r, e.r * 0.62, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = "#e7a6ff"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(4, -5); ctx.lineTo(12, -8 + wag); ctx.moveTo(4, 5); ctx.lineTo(12, 8 - wag); ctx.stroke();
+    }
+    ctx.restore();
+    if (e.hp < e.maxHp) {
+      ctx.fillStyle = "#111"; ctx.fillRect(e.x - e.r, e.y - e.r - 8, e.r * 2, 3);
+      ctx.fillStyle = "#42f58d"; ctx.fillRect(e.x - e.r, e.y - e.r - 8, e.r * 2 * (e.hp / e.maxHp), 3);
+    }
+  }
+  for (const p of G.particles) { ctx.fillStyle = p.col; ctx.fillRect(p.x, p.y, p.r, p.r); }
+  ctx.font = "bold 12px monospace"; ctx.textAlign = "center";
+  for (const t of G.texts) { ctx.fillStyle = t.col; ctx.fillText(t.t, t.x, t.y); }
+
+  ctx.textAlign = "left"; ctx.font = "bold 11px monospace";
+  ctx.fillStyle = G.barrageCd <= 0 ? "#ffbe3b" : "#6c8296";
+  ctx.fillText(G.barrageCd <= 0 ? "[SPACE] SIEGE BARRAGE: READY" : `[SPACE] SIEGE BARRAGE: ${(G.barrageCd/60).toFixed(1)}s`, 12, canvas.height - 14);
+  ctx.fillStyle = G.stimCd <= 0 ? "#42f58d" : "#6c8296";
+  ctx.fillText(G.stimCd <= 0 ? "[Q] STIMPACK: READY" : `[Q] STIMPACK: ${(G.stimCd/60).toFixed(1)}s`, 250, canvas.height - 14);
+
+  if (G.gameOver) {
+    ctx.fillStyle = "rgba(5, 10, 18, 0.78)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ff5566"; ctx.font = "bold 30px sans-serif"; ctx.fillText(dict.overrun, CX, CY - 14);
+    ctx.fillStyle = "#eef7ff"; ctx.font = "16px monospace"; ctx.fillText(`WAVE ${G.wave} | SCORE ${G.score} | BEST ${bestScore}`, CX, CY + 18);
+    ctx.fillStyle = "#38d9ff"; ctx.font = "13px sans-serif"; ctx.fillText(dict.clickRestart, CX, CY + 48);
+  }
+  ctx.restore();
+}
+
+canvas.addEventListener("mousemove", (e) => {
+  const r = canvas.getBoundingClientRect();
+  G.mouseX = (e.clientX - r.left) * (canvas.width / r.width);
+  G.mouseY = (e.clientY - r.top) * (canvas.height / r.height);
+});
+canvas.addEventListener("mousedown", () => { ensureAudio(); if (G.gameOver) { resetGame(); return; } G.firing = true; });
+window.addEventListener("mouseup", () => { G.firing = false; });
+window.addEventListener("keydown", (e) => {
+  if (document.activeElement.tagName === "INPUT") return;
+  if (e.code === "Space") { e.preventDefault(); triggerBarrage(); }
+  if (e.key === "q" || e.key === "Q") triggerStim();
+  if (e.key === "1") buyUpgrade(1);
+  if (e.key === "2") buyUpgrade(2);
+  if (e.key === "3") buyUpgrade(3);
+  if (e.key === "4") buyUpgrade(4);
+});
+document.getElementById("upgRate").onclick = () => buyUpgrade(1);
+document.getElementById("upgTwin").onclick = () => buyUpgrade(2);
+document.getElementById("upgRepair").onclick = () => buyUpgrade(3);
+document.getElementById("upgTurret").onclick = () => buyUpgrade(4);
+document.getElementById("btnRestartGame").onclick = resetGame;
+
+applyLang();
+addLog("EutherPort StarCraft II PS4 (EPRT00007) ready.");
+resetGame();
+function loop() { stepGame(); drawGame(); drawFft(); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
