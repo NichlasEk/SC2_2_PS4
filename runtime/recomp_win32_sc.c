@@ -701,12 +701,15 @@ uint32_t recomp_valloc_record(RecompCpu *cpu, uint32_t sz) {
 
 void recomp_valloc_free(RecompCpu *cpu, uint32_t lpAddr, uint32_t dwSize, uint32_t dwType) {
     if (dwType & 0x8000u) {
+        uint32_t raw_to_free = 0u;
         pthread_mutex_lock(&g_valloc_mtx);
         for (int i = 0; i < g_valloc_hi; ++i) {
             if (g_vallocs[i].used && g_vallocs[i].base == lpAddr) {
+                raw_to_free = g_vallocs[i].raw;
                 g_vallocs[i].used = 0;
-                g_vallocs[i].freed = 1;
+                g_vallocs[i].freed = 0;
                 pthread_mutex_unlock(&g_valloc_mtx);
+                if (raw_to_free) recomp_heap_free(cpu, raw_to_free);
                 return;
             }
         }

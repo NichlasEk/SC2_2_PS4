@@ -371,26 +371,40 @@ uint32_t recomp_heap_alloc(RecompCpu *cpu, uint32_t size, int zero_init) {
     pthread_mutex_lock(&g_heap_mtx);
     if (cpu->heap_cursor > g_heap_cursor) g_heap_cursor = cpu->heap_cursor;
 
-    /* First-fit within the target bucket */
-    uint32_t prev = 0;
-    uint32_t cur = g_free_buckets[b];
-    int steps = 0;
-    while (cur != 0 && steps < 32) {
-        uint32_t bsz = mem_r32(cpu, cur - 16u);
-        uint32_t nxt = mem_r32(cpu, cur - 8u);
-        if (bsz >= size) {
-            if (prev == 0) g_free_buckets[b] = nxt;
-            else mem_w32(cpu, prev - 8u, nxt);
-            mem_w32(cpu, cur - 12u, HEAP_MAGIC_USED);
-            mem_w32(cpu, cur - 8u, 0u);
-            cpu->heap_cursor = g_heap_cursor;
-            pthread_mutex_unlock(&g_heap_mtx);
-            if (zero_init) memset(cpu->mem + cur, 0, size);
-            return cur;
+    /* First-fit within target bucket, then higher buckets (splitting remainder if large) */
+    for (int b2 = b; b2 < HEAP_NUM_BUCKETS; ++b2) {
+        uint32_t prev = 0;
+        uint32_t cur = g_free_buckets[b2];
+        int steps = 0;
+        while (cur != 0 && steps < 64) {
+            uint32_t bsz = mem_r32(cpu, cur - 16u);
+            uint32_t nxt = mem_r32(cpu, cur - 8u);
+            if (bsz >= size) {
+                if (prev == 0) g_free_buckets[b2] = nxt;
+                else mem_w32(cpu, prev - 8u, nxt);
+                /* Split off remainder if >= 64 bytes so large blocks don't get wasted */
+                if (bsz >= size + 64u) {
+                    uint32_t rem_hdr = cur + size;
+                    uint32_t rem_sz  = bsz - size - 16u;
+                    int rb = heap_bucket_for(rem_sz);
+                    mem_w32(cpu, rem_hdr + 0u, rem_sz);
+                    mem_w32(cpu, rem_hdr + 4u, HEAP_MAGIC_FREE);
+                    mem_w32(cpu, rem_hdr + 8u, g_free_buckets[rb]);
+                    mem_w32(cpu, rem_hdr + 12u, 0u);
+                    g_free_buckets[rb] = rem_hdr + 16u;
+                    mem_w32(cpu, cur - 16u, size);
+                }
+                mem_w32(cpu, cur - 12u, HEAP_MAGIC_USED);
+                mem_w32(cpu, cur - 8u, 0u);
+                cpu->heap_cursor = g_heap_cursor;
+                pthread_mutex_unlock(&g_heap_mtx);
+                if (zero_init) memset(cpu->mem + cur, 0, size);
+                return cur;
+            }
+            prev = cur;
+            cur = nxt;
+            steps++;
         }
-        prev = cur;
-        cur = nxt;
-        steps++;
     }
 
     /* Bump allocate with 16-byte header */
@@ -430,6 +444,13 @@ void recomp_heap_free(RecompCpu *cpu, uint32_t addr) {
     uint32_t magic = mem_r32(cpu, addr - 12u);
     if (magic != HEAP_MAGIC_USED) { pthread_mutex_unlock(&g_heap_mtx); return; }
     uint32_t sz = mem_r32(cpu, addr - 16u);
+    if (addr + sz == g_heap_cursor) {
+        mem_w32(cpu, addr - 12u, HEAP_MAGIC_FREE);
+        g_heap_cursor = addr - 16u;
+        cpu->heap_cursor = g_heap_cursor;
+        pthread_mutex_unlock(&g_heap_mtx);
+        return;
+    }
     int b = heap_bucket_for(sz);
     mem_w32(cpu, addr - 12u, HEAP_MAGIC_FREE);
     mem_w32(cpu, addr - 8u, g_free_buckets[b]);
@@ -785,7 +806,12 @@ static uint32_t native_dlm_realloc(RecompCpu *cpu, uint32_t ptr, uint32_t new_sz
     uint32_t old_usable = ((tag & 0xFFFFFF00u) == NATIVE_DLM_MAGIC_LIVE) ? ((hdr & ~7u) - 4u) : 0u;
     if (old_usable && new_sz <= old_usable) return ptr;
     if (!allow_move) return 0u; /* realloc_in_place: cannot grow in place, keep ptr live! */
-    uint32_t nptr = native_dlm_alloc(cpu, new_sz);
+    /* Geometric over-allocation for growing large buffers (avoids O(N^2) arena blowup on +1KB realloc loops!) */
+    uint32_t alloc_sz = new_sz;
+    if (old_usable >= 4096u && new_sz < old_usable * 2u && old_usable <= 32u * 1024u * 1024u) {
+        alloc_sz = old_usable * 2u;
+    }
+    uint32_t nptr = native_dlm_alloc(cpu, alloc_sz);
     if (nptr && old_usable) {
         uint32_t cp = old_usable < new_sz ? old_usable : new_sz;
         memcpy(mem + nptr, mem + ptr, cp);
