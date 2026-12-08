@@ -2042,7 +2042,9 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
     float vw = D.vp[2] ? (float)D.vp[2] : 1.f, vh = D.vp[3] ? (float)D.vp[3] : 1.f;
     d.hp[0] = 1.f / vw; d.hp[1] = 1.f / vh;
     d.at[0] = D.rs[15] ? 1.f : 0.f; d.at[1] = (float)D.rs[25]; d.at[2] = (float)(D.rs[24] & 0xFF) / 255.f;
+#ifndef __PS4__
     journal_draw(sv, type, nprim, indexe, base, minidx, nverts, start, &d);
+#endif
     DRAW_MARK(DRAW_BACKEND);
     int backend_result = d3dv_dessiner(&d);
     DRAW_MARK(DRAW_TAIL);
@@ -2124,8 +2126,12 @@ static void etats_compter(uint32_t type, int indexe)
 }
 static void compter_draw(uint32_t type, int indexe)
 {
+#ifndef __PS4__
     int v = shader_id(D.vs), p = shader_id(D.ps); if (v >= 0) g_shaders[v].n_draw++; if (p >= 0) g_shaders[p].n_draw++; ui2d_compter(v);
     if (__builtin_expect(g_etats & E_DETAIL, 0)) etats_compter(type, indexe);   /* V1.3 : le seul coût par dessin */
+#else
+    (void)type; (void)indexe;
+#endif
 }
 static void lumiere(uint32_t t, uint32_t n)
 {
@@ -2331,6 +2337,18 @@ static void journal_vsc(CPU *c, const uint32_t *a)
                     memcpy(dst, &s0, 8); memcpy(dst + 8, &s1, 8); \
                     D.gen++; \
                 } \
+            } else if (bytes == 64u) { \
+                uint64_t _s[8], _d[8]; \
+                memcpy(_s, src, 64); memcpy(_d, dst, 64); \
+                uint64_t _diff = (_s[0]^_d[0])|(_s[1]^_d[1])|(_s[2]^_d[2])|(_s[3]^_d[3])| \
+                                 (_s[4]^_d[4])|(_s[5]^_d[5])|(_s[6]^_d[6])|(_s[7]^_d[7]); \
+                if (_diff != 0u) { \
+                    memcpy(dst, _s, 64); \
+                    D.gen++; \
+                } \
+            } else if (bytes >= 128u) { \
+                memcpy(dst, src, bytes); \
+                D.gen++; \
             } else if (memcmp(dst, src, bytes) != 0) { \
                 memcpy(dst, src, bytes); \
                 D.gen++; \

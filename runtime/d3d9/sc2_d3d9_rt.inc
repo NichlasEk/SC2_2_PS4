@@ -68,7 +68,7 @@ static struct {
     uint32_t stage_off;
 
     /* Per-half deduplication caches (main thread only) */
-    struct { uint32_t gen, sz; const void *ptr; } cvs_cache[16], cps_cache[16];
+    struct { uint32_t gen, sz; const void *ptr; } cvs_cache[64], cps_cache[64];
     RtDynEntry dyn_cache[RT_DYN_CACHE_CAP];
     struct { uint64_t cle; uint32_t gen; } tex_q[RT_TEX_Q_CAP];
     uint32_t tex_q_n;
@@ -93,7 +93,7 @@ static struct {
 static void rt_reset_half_caches(void)
 {
     g_rt.stage_off = 0;
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < 64; ++i) {
         g_rt.cvs_cache[i].gen = ~0u;
         g_rt.cvs_cache[i].ptr = NULL;
         g_rt.cps_cache[i].gen = ~0u;
@@ -205,29 +205,13 @@ static RtCmd *rt_reserve_slot(void)
 
 static inline void rt_memcpy_nt(void *dst, const void *src, uint32_t sz)
 {
-    if (__builtin_expect((((uintptr_t)dst & 15u) == 0u) && sz >= 256u, 1)) {
-        uint8_t *d = (uint8_t *)dst;
-        const uint8_t *s = (const uint8_t *)src;
-        uint32_t n = sz & ~63u;
-        for (uint32_t i = 0; i < n; i += 64u) {
-            __m128i v0 = _mm_loadu_si128((const __m128i *)(s + i));
-            __m128i v1 = _mm_loadu_si128((const __m128i *)(s + i + 16u));
-            __m128i v2 = _mm_loadu_si128((const __m128i *)(s + i + 32u));
-            __m128i v3 = _mm_loadu_si128((const __m128i *)(s + i + 48u));
-            _mm_stream_si128((__m128i *)(d + i), v0);
-            _mm_stream_si128((__m128i *)(d + i + 16u), v1);
-            _mm_stream_si128((__m128i *)(d + i + 32u), v2);
-            _mm_stream_si128((__m128i *)(d + i + 48u), v3);
-        }
-        if (sz > n) memcpy(d + n, s + n, sz - n);
-        return;
-    }
+    /* Temporal memcpy keeps hot shader constants in Jaguar L2 for the Render Thread
+     * and avoids 1,000+ sfence pipeline stalls/frame. */
     memcpy(dst, src, sz);
 }
 
 static void rt_commit_slot(int wake_now)
 {
-    _mm_sfence();
     uint64_t h = __atomic_load_n(&g_rt.head, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rt.head, h + 1u, __ATOMIC_RELEASE);
     if (wake_now || ((h & 15u) == 0u)) rt_wake_worker();
@@ -547,11 +531,11 @@ int d3dv_dessiner(const d3dv_dessin *d)
 #endif
     memcpy(&dst->blend, &d->blend, sizeof(d3dv_dessin) - offsetof(d3dv_dessin, blend));
 
-    /* Snapshot VS constants (16-entry per-half cache keyed by gen_vs) */
+    /* Snapshot VS constants (64-entry per-half cache keyed by gen_vs) */
     if (dst->cvs) {
         uint32_t sz = dst->nconst_vs ? (uint32_t)dst->nconst_vs * 16u : (uint32_t)D3DV_CONST_TAILLE;
         if (sz > D3DV_CONST_TAILLE) sz = D3DV_CONST_TAILLE;
-        uint32_t slot = dst->gen_vs & 15u;
+        uint32_t slot = dst->gen_vs & 63u;
         if (dst->gen_vs != ~0u && g_rt.cvs_cache[slot].gen == dst->gen_vs &&
             sz <= g_rt.cvs_cache[slot].sz && g_rt.cvs_cache[slot].ptr) {
             dst->cvs = g_rt.cvs_cache[slot].ptr;
@@ -566,11 +550,11 @@ int d3dv_dessiner(const d3dv_dessin *d)
         }
     }
 
-    /* Snapshot PS constants (16-entry per-half cache keyed by gen_ps) */
+    /* Snapshot PS constants (64-entry per-half cache keyed by gen_ps) */
     if (dst->cps) {
         uint32_t sz = dst->nconst_ps ? (uint32_t)dst->nconst_ps * 16u : (uint32_t)D3DV_CONST_TAILLE;
         if (sz > D3DV_CONST_TAILLE) sz = D3DV_CONST_TAILLE;
-        uint32_t slot = dst->gen_ps & 15u;
+        uint32_t slot = dst->gen_ps & 63u;
         if (dst->gen_ps != ~0u && g_rt.cps_cache[slot].gen == dst->gen_ps &&
             sz <= g_rt.cps_cache[slot].sz && g_rt.cps_cache[slot].ptr) {
             dst->cps = g_rt.cps_cache[slot].ptr;
