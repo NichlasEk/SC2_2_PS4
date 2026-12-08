@@ -3110,19 +3110,42 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                             break
                         pp_pc, pp_sz = kpc, kins.size
                         pk += 1
-                    # Check if immediately followed by a zero-push32 direct call
+                    # Check if followed by 0..2 safe non-ESP mov/lea ops (e.g. MSVC thiscall `mov ecx, this`)
+                    # and a zero-push32 direct call.
                     trail_call = None
-                    if pk < n_pcs:
-                        cpc = ordered_pcs[pk]
-                        if cpc == pp_pc + pp_sz and cpc not in local_labels:
-                            cins = local_ins[cpc]
-                            if cins.mnemonic == "call" and cins.operands and cins.operands[0].type == cx86.X86_OP_IMM:
-                                ct = cins.operands[0].imm & 0xFFFFFFFF
-                                if ct != cpc + cins.size and ct not in thunk_iat and not (ct in inline_leaf and not flags_live_out[cpc]):
-                                    if ct in static_inline_leaves and static_inline_leaves[ct]:
-                                        trail_call = (pk, f"inl_fn_{ct:08x}(cpu, _mem);")
-                                    elif ct in direct_noret_funcs and ct in funcs and ct not in HOOKED_TARGETS:
-                                        trail_call = (pk, f"fn_{ct:08x}(cpu, _mem);")
+                    mid_setup_pcs = []
+                    scan_k = pk
+                    scan_pc, scan_sz = pp_pc, pp_sz
+                    for _step in range(3):
+                        if scan_k >= n_pcs:
+                            break
+                        cpc = ordered_pcs[scan_k]
+                        if cpc != scan_pc + scan_sz or cpc in local_labels:
+                            break
+                        cins = local_ins[cpc]
+                        if cins.mnemonic == "call" and cins.operands and cins.operands[0].type == cx86.X86_OP_IMM:
+                            ct = cins.operands[0].imm & 0xFFFFFFFF
+                            if ct != cpc + cins.size and ct not in thunk_iat and not (ct in inline_leaf and not flags_live_out[cpc]):
+                                if ct in static_inline_leaves and static_inline_leaves[ct]:
+                                    trail_call = (scan_k, f"inl_fn_{ct:08x}(cpu, _mem);")
+                                elif ct in direct_noret_funcs and ct in funcs and ct not in HOOKED_TARGETS:
+                                    trail_call = (scan_k, f"fn_{ct:08x}(cpu, _mem);")
+                            break
+                        if _step < 2 and cins.mnemonic in ("mov", "lea", "movzx", "movsx"):
+                            esp_used = False
+                            for co in cins.operands:
+                                if co.type == cx86.X86_OP_REG and co.reg in _LEAF_ESP_REGS:
+                                    esp_used = True; break
+                                if co.type == cx86.X86_OP_MEM and (co.mem.base in _LEAF_ESP_REGS or co.mem.index in _LEAF_ESP_REGS):
+                                    esp_used = True; break
+                            if not esp_used:
+                                mid_setup_pcs.append(cpc)
+                                scan_pc, scan_sz = cpc, cins.size
+                                scan_k += 1
+                                continue
+                        break
+                    if trail_call is None:
+                        mid_setup_pcs = []
                     n_pushes = pk - i
                     if n_pushes >= 2 or trail_call is not None:
                         parts = ["{ uint8_t *_s = _mem + (uintptr_t)cpu->esp; uint32_t _pv;"]
@@ -3132,6 +3155,14 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                             parts.append(f"_pv = (uint32_t)({val_expr}); memcpy(_s - {(bi + 1) * 4}, &_pv, 4);")
                         total_sub = (n_pushes + (1 if trail_call is not None else 0)) * 4
                         parts.append(f"cpu->esp -= {total_sub}u; }}")
+                        for mpc in mid_setup_pcs:
+                            mins = local_ins[mpc]
+                            try:
+                                ms = lift_instruction(mins, funcs, local_labels, switch_targets, iat, unimpl_counts,
+                                                      flags_dead=not flags_live_out[mpc], thunk_iat=thunk_iat)
+                            except Exception as e:
+                                ms = f"/* LIFT ERR 0x{mpc:08x}: {e} */"
+                            parts.append(ms)
                         if trail_call is not None:
                             parts.append(trail_call[1])
                             end_idx = trail_call[0]

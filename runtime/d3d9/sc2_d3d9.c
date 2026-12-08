@@ -2160,7 +2160,9 @@ static uint32_t v_SetRenderState(CPU *c, uint32_t s, const uint32_t *a)
     (void)c; (void)s;
     uint32_t k = A(0), v = A(1);
     if (k < 256) {
+#ifndef __PS4__
         g_n_rs_pose[k]++;
+#endif
         if (D.rs[k] != v) {
             D.rs[k] = v;
             if (g_rs_suivi[k]) etats_maj();

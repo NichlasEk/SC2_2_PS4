@@ -53,9 +53,18 @@ typedef union RecompMm {
 } RecompMm;
 
 typedef struct RecompCpu {
+    /* Cache line 0 (bytes 0..63): hottest integer regs + flags + flat arena pointer */
     uint32_t eax, ecx, edx, ebx;
     uint32_t esp, ebp, esi, edi;
     uint32_t eflags;
+    uint32_t fs0;
+    uint8_t *restrict mem;
+    uint32_t mem_size;
+    uint32_t fs_teb;
+    uint32_t mxcsr;
+
+    /* SSE state (16-byte aligned) */
+    RecompXmm xmm[8];
 
     /* x87 FPU state */
     double   st[8];
@@ -63,18 +72,8 @@ typedef struct RecompCpu {
     uint16_t fp_cw;
     uint16_t fp_sw;
 
-    /* SSE / MMX state */
-    RecompXmm xmm[8];
+    /* MMX state */
     RecompMm  mm[8];
-    uint32_t  mxcsr;
-
-    /* Minimal TEB/SEH slot for fs:[0] */
-    uint32_t fs0;
-    uint32_t fs_teb;
-
-    /* Flat 32-bit virtual memory arena (never aliases RecompCpu itself) */
-    uint8_t *restrict mem;
-    uint32_t mem_size;
 
     /* Simple bump/free-list heap inside mem */
     uint32_t heap_cursor;
