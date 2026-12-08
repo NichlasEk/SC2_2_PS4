@@ -2637,19 +2637,22 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
     # (2..16 insns, 1..2 direct calls to non-wrapper functions) that are called directly, and emit
     # them as `static inline inl_fn_xxxxxxxx` in leaf_inline.h.
     # Map faddr -> bool (True if return address on [esp+0] is provably never read -> skip push32 write).
-    direct_called = set()
+    direct_call_counts = collections.Counter()
     for _, local_ins, _, ordered_pcs in func_decoded:
         for pc in ordered_pcs:
             ins = local_ins[pc]
             if ins.mnemonic == "call" and ins.operands and ins.operands[0].type == cx86.X86_OP_IMM:
-                direct_called.add(ins.operands[0].imm & 0xFFFFFFFF)
+                direct_call_counts[ins.operands[0].imm & 0xFFFFFFFF] += 1
     static_inline_leaves = {}
     wrapper_cands = []
     for faddr, local_ins, _, ordered_pcs in func_decoded:
-        if faddr not in direct_called or faddr in HOOKED_TARGETS or faddr in inline_leaf or faddr in thunk_iat:
+        ccnt = direct_call_counts.get(faddr, 0)
+        if ccnt == 0 or faddr in HOOKED_TARGETS or faddr in inline_leaf or faddr in thunk_iat:
             continue
         n_ins = len(ordered_pcs)
-        if not (2 <= n_ins <= 32) or ordered_pcs[0] != faddr:
+        if not (2 <= n_ins <= 40) or ordered_pcs[0] != faddr:
+            continue
+        if n_ins > 32 and ccnt < 4:
             continue
         ok = True
         has_back_edge = False
@@ -2683,16 +2686,25 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                     has_back_edge = True
         if ok:
             if not call_tgts:
-                if (not has_back_edge) or n_ins <= 16:
+                if (not has_back_edge) or n_ins <= 22:
                     static_inline_leaves[faddr] = False
             else:
                 if not has_back_edge:
-                    wrapper_cands.append((faddr, call_tgts))
-    # Add 1-level wrappers / tail-call thunks that don't call other wrappers (guarantees acyclic DAG in leaf_inline.h)
-    wrapper_set = {fa for fa, _ in wrapper_cands}
+                    wrapper_cands.append((faddr, n_ins, call_tgts))
+    # Pass 1: 1-level wrappers / tail-call thunks that don't call other wrappers (acyclic DAG)
+    wrapper_set = {fa for fa, _, _ in wrapper_cands}
     n_wrappers = 0
-    for fa, tgts in wrapper_cands:
+    remaining_wrappers = []
+    for fa, n_ins, tgts in wrapper_cands:
         if all(t not in wrapper_set for t in tgts):
+            static_inline_leaves[fa] = False
+            n_wrappers += 1
+        else:
+            remaining_wrappers.append((fa, n_ins, tgts))
+    # Pass 2: tiny 2-level wrappers (<= 14 insns, 1 call/tail-call) whose callee is now in static_inline_leaves
+    rem_set = {fa for fa, _, _ in remaining_wrappers}
+    for fa, n_ins, tgts in remaining_wrappers:
+        if n_ins <= 14 and len(tgts) == 1 and all(t not in rem_set for t in tgts):
             static_inline_leaves[fa] = False
             n_wrappers += 1
 

@@ -2323,7 +2323,15 @@ static void journal_vsc(CPU *c, const uint32_t *a)
             const void *src = GPTR(A(1)); \
             uint8_t *dst = (bloc) + (base) + (size_t)start * 4u; \
             size_t bytes = (size_t)cnt * 4u; \
-            if (memcmp(dst, src, bytes) != 0) { \
+            if (bytes == 16u) { \
+                uint64_t s0, s1, d0, d1; \
+                memcpy(&s0, src, 8); memcpy(&s1, (const uint8_t *)src + 8, 8); \
+                memcpy(&d0, dst, 8); memcpy(&d1, dst + 8, 8); \
+                if (((s0 ^ d0) | (s1 ^ d1)) != 0u) { \
+                    memcpy(dst, &s0, 8); memcpy(dst + 8, &s1, 8); \
+                    D.gen++; \
+                } \
+            } else if (memcmp(dst, src, bytes) != 0) { \
                 memcpy(dst, src, bytes); \
                 D.gen++; \
             } \
@@ -3276,6 +3284,7 @@ int sc2_com_call(CPU *c, uint32_t va)
         uint32_t (*fn)(CPU *, uint32_t, const uint32_t *) = m->fn;
         uint32_t r;
         if (fn == v_SetVertexShaderConstantF)      r = v_SetVertexShaderConstantF(c, self, a);
+        else if (fn == v_DrawIndexedPrimitive)     r = v_DrawIndexedPrimitive(c, self, a);
         else if (fn == v_SetRenderState)           r = v_SetRenderState(c, self, a);
         else if (fn == v_SetVertexDeclaration)     r = v_SetVertexDeclaration(c, self, a);
         else if (fn == v_SetIndices)               r = v_SetIndices(c, self, a);
