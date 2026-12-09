@@ -35,6 +35,8 @@ if(CMAKE_CROSSCOMPILING)
             generated/chunk_35.c generated/chunk_36.c generated/chunk_37.c
             generated/chunk_38.c generated/chunk_39.c generated/chunk_40.c
             generated/chunk_41.c generated/chunk_42.c
+            generated/chunk_43.c generated/chunk_44.c generated/chunk_45.c
+            generated/chunk_46.c generated/chunk_47.c generated/chunk_48.c
             APPEND PROPERTY COMPILE_OPTIONS -O3)
     else()
         # Keep -O1 on lifted x86 chunks by default.

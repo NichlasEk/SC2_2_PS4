@@ -907,6 +907,63 @@ NATIVE_MATH_OVERRIDES = {
     cpu->eax = ((_r * _r) > (_dx*_dx + _dy*_dy + _dz*_dz)) ? 1u : 0u;
     cpu->esp += 8u;
 }""",  # Sphere::ContainsPoint
+    0x01040BB0: """{
+    cpu->eax = (uint32_t)(int32_t)(*fpu_slot(cpu, 0));
+    fpu_pop(cpu);
+    cpu->esp += 4u;
+}""",  # _ftol2_sse (596 call sites)
+    0x01040BE6: """{
+    int64_t _v = (int64_t)(*fpu_slot(cpu, 0));
+    fpu_pop(cpu);
+    cpu->eax = (uint32_t)_v;
+    cpu->edx = (uint32_t)((uint64_t)_v >> 32);
+    cpu->esp += 4u;
+}""",  # _ftol2 (25 call sites)
+    0x01041B2E: """{
+    cpu->esp += 4u;
+}""",  # __security_check_cookie (446 call sites - static recompiled binary)
+    0x01040E00: """{
+    uint64_t _a = mem_r64(cpu, (uintptr_t)cpu->esp + 4);
+    uint64_t _b = mem_r64(cpu, (uintptr_t)cpu->esp + 12);
+    uint64_t _p = _a * _b;
+    cpu->eax = (uint32_t)_p;
+    cpu->edx = (uint32_t)(_p >> 32);
+    cpu->esp += 20u;
+}""",  # _allmul (native 64-bit multiply)
+    0x01040E70: """{
+    uint64_t _a = mem_r64(cpu, (uintptr_t)cpu->esp + 4);
+    uint64_t _b = mem_r64(cpu, (uintptr_t)cpu->esp + 12);
+    uint64_t _q = _b ? (_a / _b) : 0u;
+    cpu->eax = (uint32_t)_q;
+    cpu->edx = (uint32_t)(_q >> 32);
+    cpu->esp += 20u;
+}""",  # _aulldiv (21 call sites - native 64-bit divq)
+    0x01040F20: """{
+    int64_t _a = (int64_t)mem_r64(cpu, (uintptr_t)cpu->esp + 4);
+    int64_t _b = (int64_t)mem_r64(cpu, (uintptr_t)cpu->esp + 12);
+    int64_t _q = _b ? (_a / _b) : 0;
+    cpu->eax = (uint32_t)_q;
+    cpu->edx = (uint32_t)((uint64_t)_q >> 32);
+    cpu->esp += 20u;
+}""",  # _alldiv (67 call sites - native 64-bit idivq)
+    0x01040D60: """{
+    uint64_t _a = mem_r64(cpu, (uintptr_t)cpu->esp + 4);
+    uint64_t _b = mem_r64(cpu, (uintptr_t)cpu->esp + 12);
+    uint64_t _q = _b ? (_a / _b) : 0u;
+    uint64_t _r = _b ? (_a % _b) : 0u;
+    cpu->eax = (uint32_t)_q;
+    cpu->edx = (uint32_t)(_q >> 32);
+    cpu->ecx = (uint32_t)_r;
+    cpu->ebx = (uint32_t)(_r >> 32);
+    cpu->esp += 20u;
+}""",  # _aulldvrm (native 64-bit div+rem)
+    0x01040EE0: """{
+    uint8_t _s = (uint8_t)(cpu->ecx & 0xFFu);
+    uint64_t _v = (_s >= 64u) ? 0u : ((((uint64_t)cpu->edx << 32) | cpu->eax) >> _s);
+    cpu->eax = (uint32_t)_v;
+    cpu->edx = (uint32_t)(_v >> 32);
+    cpu->esp += 4u;
+}""",  # _aullshr (native 64-bit shrq)
 }
 HOOKED_TARGETS = frozenset({
     0x010412d1,  # pre_c_init CLR check
@@ -1520,6 +1577,14 @@ def _try_promote_x87_chain(ordered_pcs, local_ins, local_labels, start_i, iat=No
             steps.append(("raw", f"_f{top} = fabs(_f{top});"))
         elif m == "fsqrt":
             steps.append(("raw", f"_f{top} = sqrt(_f{top});"))
+        elif m == "call" and ops and ops[0].type == cx86.X86_OP_IMM and (ops[0].imm & 0xFFFFFFFF) == 0x01040BB0:
+            # Fuse _ftol2_sse directly into local x87 stack (zero cpu->st[] traffic!)
+            steps.append(("raw", f"cpu->eax = (uint32_t)(int32_t)_f{top};"))
+            depth -= 1
+        elif m == "call" and ops and ops[0].type == cx86.X86_OP_IMM and (ops[0].imm & 0xFFFFFFFF) == 0x01040BE6:
+            # Fuse _ftol2 directly into local x87 stack
+            steps.append(("raw", f"{{ int64_t _v = (int64_t)_f{top}; cpu->eax = (uint32_t)_v; cpu->edx = (uint32_t)((uint64_t)_v >> 32); }}"))
+            depth -= 1
         # Swap
         elif m == "fxch":
             idx = ST_REGS.get(ops[-1].reg) if ops else 1
