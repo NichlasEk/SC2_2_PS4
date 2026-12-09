@@ -3129,8 +3129,16 @@ static uint64_t thread_us(void)
 static void sample_present(CPU *cpu, uint64_t entered, int sampled, uint32_t ret)
 {
     uint32_t frame = sc2_frames_presentees();
-    if (sampled && frame >= 1500 && getenv("SC2_PROFILE_GUEST")) {
-        sc2_ps4_profile_guest(cpu);
+    if (sampled && frame >= 900) {
+        static int prof_checked = 0;
+        if (!prof_checked) {
+            prof_checked = 1;
+            FILE *pf = fopen("/data/sc2/profile.flag", "rb");
+            if (pf) fclose(pf);
+            if (getenv("SC2_PROFILE_GUEST") || pf != NULL) {
+                sc2_ps4_profile_guest(cpu);
+            }
+        }
     }
     if (sampled) {
         uint64_t thread_end = sample_thread_clock ? thread_us() : 0;
