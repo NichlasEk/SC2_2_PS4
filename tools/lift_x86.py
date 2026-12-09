@@ -357,12 +357,17 @@ def rmw_op(op, fn_builder, size_override=None) -> str:
 _RE_XMM_REF = re.compile(r'cpu->xmm\[(\d+)\]')
 _RE_XMM_FULL_WR = re.compile(r'^\s*cpu->xmm\[(\d+)\]\s*=\s*([^;]+);$')
 _RE_XMM_ANY_WR = re.compile(r'cpu->xmm\[(\d+)\](?:\.[a-z0-9_]+\[\d+\])?\s*=(?!=)')
+_RE_DIRECT_CALL = re.compile(r'\b(?:inl_)?fn_([0-9a-f]{8})\(cpu,\s*_mem\);')
+_RE_LABEL_DEF = re.compile(r'^L_([0-9a-f]{8}):;$')
+_RE_GOTO_REF = re.compile(r'\bgoto L_([0-9a-f]{8});')
 _XMM_BARRIER_TOKS = ("goto ", "return;", "switch (", "fn_", "recomp_", "__asm__")
 
-def localize_xmm_blocks(lines):
+def localize_xmm_blocks(lines, xmm_using_funcs=None):
     """Promote cpu->xmm[0..7] to local RecompXmm _rx0.._rx7 inside straight-line
     basic-block segments so Clang keeps them in hardware %xmm registers and
-    eliminates 128-bit/32-bit Jaguar store-forwarding stalls."""
+    eliminates 128-bit/32-bit Jaguar store-forwarding stalls.
+    Also elides provably dead writebacks to cpu->xmm[k] before direct calls to
+    non-XMM callees."""
     if len(lines) < 4:
         return lines
     has_xmm = False
@@ -387,6 +392,48 @@ def localize_xmm_blocks(lines):
         for tok in _XMM_BARRIER_TOKS:
             if tok in ln:
                 return False
+        return True
+
+    def can_elide_wb(k, end_idx):
+        if xmm_using_funcs is None or end_idx >= n:
+            return False
+        bar = body[end_idx]
+        if "recomp_" in bar or "goto " in bar or "return;" in bar or "switch (" in bar:
+            return False
+        mc = _RE_DIRECT_CALL.search(bar)
+        if not mc:
+            return False
+        callee = int(mc.group(1), 16)
+        if callee in xmm_using_funcs:
+            return False
+        # Check if body[end_idx + 1:] immediately full-writes cpu->xmm[k] before any read/barrier,
+        # OR never mentions cpu->xmm[k] and never branches backward to a label at/before end_idx.
+        tok = f"cpu->xmm[{k}]"
+        # Fast check 1: immediate overwrite in next straight-line block
+        for j in range(end_idx + 1, n):
+            ln2 = body[j]
+            if not is_safe(ln2):
+                break
+            if tok in ln2:
+                mw = _RE_XMM_FULL_WR.match(ln2)
+                if mw and int(mw.group(1)) == k and tok not in mw.group(2):
+                    return True
+                return False
+        # Fast check 2: never mentioned in rest of function and no backward goto past end_idx
+        for j in range(end_idx + 1, n):
+            if tok in body[j]:
+                return False
+        prior_labels = set()
+        for j in range(0, end_idx + 1):
+            ml = _RE_LABEL_DEF.match(body[j])
+            if ml:
+                prior_labels.add(ml.group(1))
+        if prior_labels:
+            for j in range(end_idx + 1, n):
+                if "goto L_" in body[j]:
+                    for gl in _RE_GOTO_REF.findall(body[j]):
+                        if gl in prior_labels:
+                            return False
         return True
 
     while i < n:
@@ -455,7 +502,8 @@ def localize_xmm_blocks(lines):
             else:
                 out.append(sln)
         for k in sorted(modified):
-            out.append(f"    cpu->xmm[{k}] = _rx{k};")
+            if not can_elide_wb(k, end):
+                out.append(f"    cpu->xmm[{k}] = _rx{k};")
         out.append("    }")
         out.extend(body[last_x + 1:end])
 
@@ -3314,6 +3362,25 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
     print(f"[lift] Static-inline leaf/wrapper functions (leaf_inline.h): {len(static_inline_leaves)} ({n_wrappers} 1-level/tail wrappers, {len(NATIVE_MATH_OVERRIDES)} native math overrides, zero-push32: {sum(1 for v in static_inline_leaves.values() if v)})")
     print(f"[lift] Direct zero-push32 functions: {len(direct_noret_funcs)}/{len(sorted_funcs)}")
 
+    # Precompute which functions touch any XMM register (used by FastXmmLocal v2 DSE)
+    _XMM_REG_SET = {cx86.X86_REG_XMM0, cx86.X86_REG_XMM1, cx86.X86_REG_XMM2, cx86.X86_REG_XMM3,
+                    cx86.X86_REG_XMM4, cx86.X86_REG_XMM5, cx86.X86_REG_XMM6, cx86.X86_REG_XMM7}
+    xmm_using_funcs = set()
+    for faddr, local_ins, _ll, ordered_pcs in func_decoded:
+        if faddr in NATIVE_MATH_OVERRIDES:
+            continue
+        for pc in ordered_pcs:
+            ins = local_ins[pc]
+            found_xmm = False
+            for op in ins.operands:
+                if op.type == cx86.X86_OP_REG and op.reg in _XMM_REG_SET:
+                    found_xmm = True
+                    break
+            if found_xmm:
+                xmm_using_funcs.add(faddr)
+                break
+    print(f"[lift] Functions touching XMM registers: {len(xmm_using_funcs)}/{len(func_decoded)}")
+
     func_bodies = []  # (addr, code_str)
     for faddr, local_ins, local_labels, ordered_pcs in func_decoded:
         if faddr in NATIVE_MATH_OVERRIDES:
@@ -3839,7 +3906,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         lines.append(f"    {branch_target_call(fall, funcs)}")
             i += 1
         lines.append("}")
-        lines = localize_xmm_blocks(lines)
+        lines = localize_xmm_blocks(lines, xmm_using_funcs)
         func_bodies.append((faddr, "\n".join(lines)))
 
     # Write funcs.h
