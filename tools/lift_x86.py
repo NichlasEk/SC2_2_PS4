@@ -543,6 +543,212 @@ NATIVE_MATH_OVERRIDES = {
     mem_wf32(cpu, (uintptr_t)_out + 12, -(_nx*_x0 + _ny*_y0 + _nz*_z0));
     cpu->esp += 16u;
 }""",  # Plane::From3Points
+    0x00C3D670: """{
+    uint32_t _q = cpu->ecx, _m = cpu->edx;
+    float _x = mem_rf32(cpu, _q), _y = mem_rf32(cpu, (uintptr_t)_q + 4), _z = mem_rf32(cpu, (uintptr_t)_q + 8), _w = mem_rf32(cpu, (uintptr_t)_q + 12);
+    float _x2 = _x + _x, _y2 = _y + _y, _z2 = _z + _z;
+    float _xx = _x*_x2, _xy = _x*_y2, _xz = _x*_z2;
+    float _yy = _y*_y2, _yz = _y*_z2, _zz = _z*_z2;
+    float _wx = _w*_x2, _wy = _w*_y2, _wz = _w*_z2;
+    mem_wf32(cpu, (uintptr_t)_m +  0, 1.0f - (_yy + _zz));
+    mem_wf32(cpu, (uintptr_t)_m +  4, _xy + _wz);
+    mem_wf32(cpu, (uintptr_t)_m +  8, _xz - _wy);
+    mem_wf32(cpu, (uintptr_t)_m + 16, _xy - _wz);
+    mem_wf32(cpu, (uintptr_t)_m + 20, 1.0f - (_xx + _zz));
+    mem_wf32(cpu, (uintptr_t)_m + 24, _yz + _wx);
+    mem_wf32(cpu, (uintptr_t)_m + 32, _xz + _wy);
+    mem_wf32(cpu, (uintptr_t)_m + 36, _yz - _wx);
+    mem_wf32(cpu, (uintptr_t)_m + 40, 1.0f - (_xx + _yy));
+    cpu->esp += 4u;
+}""",  # Quat::ToMat4Upper3x3
+    0x00C3DAC0: """{
+    uint32_t _m = cpu->ecx;
+    uint32_t _pos = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    uint32_t _q   = mem_r32(cpu, (uintptr_t)cpu->esp + 8);
+    uint32_t _sc  = mem_r32(cpu, (uintptr_t)cpu->esp + 12);
+    float _x = mem_rf32(cpu, _q), _y = mem_rf32(cpu, (uintptr_t)_q + 4), _z = mem_rf32(cpu, (uintptr_t)_q + 8), _w = mem_rf32(cpu, (uintptr_t)_q + 12);
+    float _sx = mem_rf32(cpu, _sc), _sy = mem_rf32(cpu, (uintptr_t)_sc + 4), _sz = mem_rf32(cpu, (uintptr_t)_sc + 8);
+    float _px = mem_rf32(cpu, _pos), _py = mem_rf32(cpu, (uintptr_t)_pos + 4), _pz = mem_rf32(cpu, (uintptr_t)_pos + 8);
+    float _x2 = _x + _x, _y2 = _y + _y, _z2 = _z + _z;
+    float _xx = _x*_x2, _xy = _x*_y2, _xz = _x*_z2;
+    float _yy = _y*_y2, _yz = _y*_z2, _zz = _z*_z2;
+    float _wx = _w*_x2, _wy = _w*_y2, _wz = _w*_z2;
+    mem_wf32(cpu, (uintptr_t)_m +  0, (1.0f - (_yy + _zz)) * _sx);
+    mem_wf32(cpu, (uintptr_t)_m +  4, (_xy + _wz) * _sx);
+    mem_wf32(cpu, (uintptr_t)_m +  8, (_xz - _wy) * _sx);
+    mem_wf32(cpu, (uintptr_t)_m + 12, 0.0f);
+    mem_wf32(cpu, (uintptr_t)_m + 16, (_xy - _wz) * _sy);
+    mem_wf32(cpu, (uintptr_t)_m + 20, (1.0f - (_xx + _zz)) * _sy);
+    mem_wf32(cpu, (uintptr_t)_m + 24, (_yz + _wx) * _sy);
+    mem_wf32(cpu, (uintptr_t)_m + 28, 0.0f);
+    mem_wf32(cpu, (uintptr_t)_m + 32, (_xz + _wy) * _sz);
+    mem_wf32(cpu, (uintptr_t)_m + 36, (_yz - _wx) * _sz);
+    mem_wf32(cpu, (uintptr_t)_m + 40, (1.0f - (_xx + _yy)) * _sz);
+    mem_wf32(cpu, (uintptr_t)_m + 44, 0.0f);
+    mem_wf32(cpu, (uintptr_t)_m + 48, _px);
+    mem_wf32(cpu, (uintptr_t)_m + 52, _py);
+    mem_wf32(cpu, (uintptr_t)_m + 56, _pz);
+    mem_wf32(cpu, (uintptr_t)_m + 60, 1.0f);
+    cpu->eax = _sc;
+    cpu->ecx = _q;
+    cpu->edx = _m;
+    cpu->esp += 16u;
+}""",  # Mat4::FromTRS (called on every dirty scene node / bone)
+    0x009F96A0: """{
+    uint32_t _out = cpu->ecx, _a = cpu->edx;
+    float _s = mem_rf32(cpu, (uintptr_t)cpu->esp + 4);
+#ifdef __SSE2__
+    const uint8_t *_ap = _mem + (uintptr_t)_a;
+    uint8_t *_op = _mem + (uintptr_t)_out;
+    __m128 _vs = _mm_set1_ps(_s);
+    _mm_storeu_ps((float *)(_op +  0), _mm_mul_ps(_mm_loadu_ps((const float *)(_ap +  0)), _vs));
+    _mm_storeu_ps((float *)(_op + 16), _mm_mul_ps(_mm_loadu_ps((const float *)(_ap + 16)), _vs));
+    _mm_storeu_ps((float *)(_op + 32), _mm_mul_ps(_mm_loadu_ps((const float *)(_ap + 32)), _vs));
+    _mm_storeu_ps((float *)(_op + 48), _mm_mul_ps(_mm_loadu_ps((const float *)(_ap + 48)), _vs));
+#else
+    for (int _i = 0; _i < 16; _i++)
+        mem_wf32(cpu, (uintptr_t)_out + (uintptr_t)_i * 4u, mem_rf32(cpu, (uintptr_t)_a + (uintptr_t)_i * 4u) * _s);
+#endif
+    cpu->eax = _out;
+    cpu->esp += 8u;
+}""",  # Mat4::Scale (SSE2, 24 call sites in render/sim)
+    0x009E4B80: """{
+    uint32_t _out = cpu->ecx, _v = cpu->edx, _m = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _vx = mem_rf32(cpu, _v), _vy = mem_rf32(cpu, (uintptr_t)_v + 4), _vz = mem_rf32(cpu, (uintptr_t)_v + 8);
+    float _ox = _vx*mem_rf32(cpu, (uintptr_t)_m +  0) + _vy*mem_rf32(cpu, (uintptr_t)_m + 12) + _vz*mem_rf32(cpu, (uintptr_t)_m + 24);
+    float _oy = _vx*mem_rf32(cpu, (uintptr_t)_m +  4) + _vy*mem_rf32(cpu, (uintptr_t)_m + 16) + _vz*mem_rf32(cpu, (uintptr_t)_m + 28);
+    float _oz = _vx*mem_rf32(cpu, (uintptr_t)_m +  8) + _vy*mem_rf32(cpu, (uintptr_t)_m + 20) + _vz*mem_rf32(cpu, (uintptr_t)_m + 32);
+    mem_wf32(cpu, _out, _ox);
+    mem_wf32(cpu, (uintptr_t)_out + 4, _oy);
+    mem_wf32(cpu, (uintptr_t)_out + 8, _oz);
+    cpu->eax = _out;
+    cpu->edx = _m;
+    cpu->esp += 8u;
+}""",  # Vec3::TransformMat3
+    0x00C2A450: """{
+    uint32_t _q = cpu->ecx, _m = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _x = mem_rf32(cpu, _q), _y = mem_rf32(cpu, (uintptr_t)_q + 4), _z = mem_rf32(cpu, (uintptr_t)_q + 8), _w = mem_rf32(cpu, (uintptr_t)_q + 12);
+    float _x2 = _x + _x, _y2 = _y + _y, _z2 = _z + _z;
+    float _xx = _x*_x2, _xy = _x*_y2, _xz = _x*_z2;
+    float _yy = _y*_y2, _yz = _y*_z2, _zz = _z*_z2;
+    float _wx = _w*_x2, _wy = _w*_y2, _wz = _w*_z2;
+    mem_wf32(cpu, (uintptr_t)_m +  0, 1.0f - (_yy + _zz));
+    mem_wf32(cpu, (uintptr_t)_m +  4, _xy + _wz);
+    mem_wf32(cpu, (uintptr_t)_m +  8, _xz - _wy);
+    mem_wf32(cpu, (uintptr_t)_m + 12, _xy - _wz);
+    mem_wf32(cpu, (uintptr_t)_m + 16, 1.0f - (_xx + _zz));
+    mem_wf32(cpu, (uintptr_t)_m + 20, _yz + _wx);
+    mem_wf32(cpu, (uintptr_t)_m + 24, _xz + _wy);
+    mem_wf32(cpu, (uintptr_t)_m + 28, _yz - _wx);
+    mem_wf32(cpu, (uintptr_t)_m + 32, 1.0f - (_xx + _yy));
+    cpu->eax = _m;
+    cpu->esp += 8u;
+}""",  # Quat::ToMat3
+    0x00C7B920: """{
+    uint32_t _q = cpu->ecx;
+    uint32_t _out = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    uint32_t _v   = mem_r32(cpu, (uintptr_t)cpu->esp + 8);
+    float _x = mem_rf32(cpu, _q), _y = mem_rf32(cpu, (uintptr_t)_q + 4), _z = mem_rf32(cpu, (uintptr_t)_q + 8), _w = mem_rf32(cpu, (uintptr_t)_q + 12);
+    float _vx = mem_rf32(cpu, _v), _vy = mem_rf32(cpu, (uintptr_t)_v + 4), _vz = mem_rf32(cpu, (uintptr_t)_v + 8);
+    float _x2 = _x + _x, _y2 = _y + _y, _z2 = _z + _z;
+    float _xx = _x*_x2, _xy = _x*_y2, _xz = _x*_z2;
+    float _yy = _y*_y2, _yz = _y*_z2, _zz = _z*_z2;
+    float _wx = _w*_x2, _wy = _w*_y2, _wz = _w*_z2;
+    mem_wf32(cpu, (uintptr_t)_out + 0, _vx*(1.0f - (_yy + _zz)) + _vy*(_xy - _wz) + _vz*(_xz + _wy));
+    mem_wf32(cpu, (uintptr_t)_out + 4, _vx*(_xy + _wz) + _vy*(1.0f - (_xx + _zz)) + _vz*(_yz - _wx));
+    mem_wf32(cpu, (uintptr_t)_out + 8, _vx*(_xz - _wy) + _vy*(_yz + _wx) + _vz*(1.0f - (_xx + _yy)));
+    cpu->eax = _out;
+    cpu->esp += 12u;
+}""",  # Quat::RotateVec3 (3x inside Model::Draw)
+    0x00C7B8E0: """{
+    uint32_t _a = cpu->ecx, _b = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _ax = mem_rf32(cpu, _a), _ay = mem_rf32(cpu, (uintptr_t)_a + 4), _az = mem_rf32(cpu, (uintptr_t)_a + 8), _aw = mem_rf32(cpu, (uintptr_t)_a + 12);
+    float _bx = mem_rf32(cpu, _b), _by = mem_rf32(cpu, (uintptr_t)_b + 4), _bz = mem_rf32(cpu, (uintptr_t)_b + 8), _bw = mem_rf32(cpu, (uintptr_t)_b + 12);
+    mem_wf32(cpu, _a, _aw*_bx + _ax*_bw + _ay*_bz - _az*_by);
+    mem_wf32(cpu, (uintptr_t)_a + 4, _aw*_by + _ay*_bw + _az*_bx - _ax*_bz);
+    mem_wf32(cpu, (uintptr_t)_a + 8, _aw*_bz + _az*_bw + _ax*_by - _ay*_bx);
+    mem_wf32(cpu, (uintptr_t)_a + 12, _aw*_bw - _ax*_bx - _ay*_by - _az*_bz);
+    cpu->eax = _a;
+    cpu->esp += 8u;
+}""",  # Quat::MulInPlace
+    0x00CE5510: """{
+    uint32_t _out = cpu->ecx, _v = cpu->edx, _m = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _vx = mem_rf32(cpu, _v), _vy = mem_rf32(cpu, (uintptr_t)_v + 4), _vz = mem_rf32(cpu, (uintptr_t)_v + 8);
+    float _ox = _vx*mem_rf32(cpu, _m) + _vy*mem_rf32(cpu, (uintptr_t)_m + 16) + _vz*mem_rf32(cpu, (uintptr_t)_m + 32) + mem_rf32(cpu, (uintptr_t)_m + 48);
+    float _oy = _vx*mem_rf32(cpu, (uintptr_t)_m + 4) + _vy*mem_rf32(cpu, (uintptr_t)_m + 20) + _vz*mem_rf32(cpu, (uintptr_t)_m + 36) + mem_rf32(cpu, (uintptr_t)_m + 52);
+    float _oz = _vx*mem_rf32(cpu, (uintptr_t)_m + 8) + _vy*mem_rf32(cpu, (uintptr_t)_m + 24) + _vz*mem_rf32(cpu, (uintptr_t)_m + 40) + mem_rf32(cpu, (uintptr_t)_m + 56);
+    mem_wf32(cpu, _v, _ox); mem_wf32(cpu, (uintptr_t)_v + 4, _oy); mem_wf32(cpu, (uintptr_t)_v + 8, _oz);
+    mem_wf32(cpu, _out, _ox); mem_wf32(cpu, (uintptr_t)_out + 4, _oy); mem_wf32(cpu, (uintptr_t)_out + 8, _oz);
+    cpu->eax = _out;
+    cpu->esp += 8u;
+}""",  # Vec3::TransformPointInPlaceAndCopy
+    0x00C3D5D0: """{
+    uint32_t _m = cpu->ecx, _out = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _r0x = mem_rf32(cpu, (uintptr_t)_m +  0), _r0y = mem_rf32(cpu, (uintptr_t)_m +  4), _r0z = mem_rf32(cpu, (uintptr_t)_m +  8);
+    float _r1x = mem_rf32(cpu, (uintptr_t)_m + 16), _r1y = mem_rf32(cpu, (uintptr_t)_m + 20), _r1z = mem_rf32(cpu, (uintptr_t)_m + 24);
+    float _r2x = mem_rf32(cpu, (uintptr_t)_m + 32), _r2y = mem_rf32(cpu, (uintptr_t)_m + 36), _r2z = mem_rf32(cpu, (uintptr_t)_m + 40);
+    mem_wf32(cpu, (uintptr_t)_out + 0, sqrtf(_r0x*_r0x + _r0y*_r0y + _r0z*_r0z));
+    mem_wf32(cpu, (uintptr_t)_out + 4, sqrtf(_r1x*_r1x + _r1y*_r1y + _r1z*_r1z));
+    mem_wf32(cpu, (uintptr_t)_out + 8, sqrtf(_r2x*_r2x + _r2y*_r2y + _r2z*_r2z));
+    cpu->eax = _out;
+    cpu->esp += 8u;
+}""",  # Mat4::ExtractScale
+    0x009C1770: """{
+    uint32_t _out = cpu->ecx;
+    float _half = mem_rf32(cpu, (uintptr_t)cpu->esp + 4) * 0.5f;
+    uint32_t _ax = mem_r32(cpu, (uintptr_t)cpu->esp + 8);
+    float _s = sinf(_half), _c = cosf(_half);
+    float _x = mem_rf32(cpu, _ax), _y = mem_rf32(cpu, (uintptr_t)_ax + 4), _z = mem_rf32(cpu, (uintptr_t)_ax + 8);
+    mem_wf32(cpu, (uintptr_t)_out +  0, _x * _s);
+    mem_wf32(cpu, (uintptr_t)_out +  4, _y * _s);
+    mem_wf32(cpu, (uintptr_t)_out +  8, _z * _s);
+    mem_wf32(cpu, (uintptr_t)_out + 12, _c);
+    cpu->eax = _ax;
+    cpu->esp += 12u;
+}""",  # Quat::FromAxisAngle
+    0x009C1FA0: """{
+    uint32_t _ray = cpu->ecx;
+    uint32_t _p0 = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    uint32_t _p1 = mem_r32(cpu, (uintptr_t)cpu->esp + 8);
+    float _x0 = mem_rf32(cpu, _p0), _y0 = mem_rf32(cpu, (uintptr_t)_p0 + 4), _z0 = mem_rf32(cpu, (uintptr_t)_p0 + 8);
+    float _dx = mem_rf32(cpu, _p1) - _x0, _dy = mem_rf32(cpu, (uintptr_t)_p1 + 4) - _y0, _dz = mem_rf32(cpu, (uintptr_t)_p1 + 8) - _z0;
+    float _len2 = _dx*_dx + _dy*_dy + _dz*_dz;
+    mem_wf32(cpu, (uintptr_t)_ray + 0, _x0);
+    mem_wf32(cpu, (uintptr_t)_ray + 4, _y0);
+    mem_wf32(cpu, (uintptr_t)_ray + 8, _z0);
+    if (_len2 == 0.0f) {
+        mem_wf32(cpu, (uintptr_t)_ray + 12, _dx);
+        mem_wf32(cpu, (uintptr_t)_ray + 16, _dy);
+        mem_wf32(cpu, (uintptr_t)_ray + 20, _dz);
+        mem_wf32(cpu, (uintptr_t)_ray + 24, 0.0f);
+    } else {
+        float _len = sqrtf(_len2), _inv = 1.0f / _len;
+        mem_wf32(cpu, (uintptr_t)_ray + 12, _dx * _inv);
+        mem_wf32(cpu, (uintptr_t)_ray + 16, _dy * _inv);
+        mem_wf32(cpu, (uintptr_t)_ray + 20, _dz * _inv);
+        mem_wf32(cpu, (uintptr_t)_ray + 24, _len);
+    }
+    cpu->esp += 12u;
+}""",  # Ray::FromPoints
+    0x009C1F50: """{
+    uint32_t _ray = cpu->ecx;
+    uint32_t _out = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _t = mem_rf32(cpu, (uintptr_t)cpu->esp + 8);
+    mem_wf32(cpu, (uintptr_t)_out + 0, mem_rf32(cpu, (uintptr_t)_ray + 0) + mem_rf32(cpu, (uintptr_t)_ray + 12) * _t);
+    mem_wf32(cpu, (uintptr_t)_out + 4, mem_rf32(cpu, (uintptr_t)_ray + 4) + mem_rf32(cpu, (uintptr_t)_ray + 16) * _t);
+    mem_wf32(cpu, (uintptr_t)_out + 8, mem_rf32(cpu, (uintptr_t)_ray + 8) + mem_rf32(cpu, (uintptr_t)_ray + 20) * _t);
+    cpu->eax = _out;
+    cpu->esp += 12u;
+}""",  # Ray::PointAt
+    0x009C4D90: """{
+    uint32_t _sp = cpu->ecx, _pt = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    float _dx = mem_rf32(cpu, _pt) - mem_rf32(cpu, _sp);
+    float _dy = mem_rf32(cpu, (uintptr_t)_pt + 4) - mem_rf32(cpu, (uintptr_t)_sp + 4);
+    float _dz = mem_rf32(cpu, (uintptr_t)_pt + 8) - mem_rf32(cpu, (uintptr_t)_sp + 8);
+    float _r  = mem_rf32(cpu, (uintptr_t)_sp + 12);
+    cpu->eax = ((_r * _r) > (_dx*_dx + _dy*_dy + _dz*_dz)) ? 1u : 0u;
+    cpu->esp += 8u;
+}""",  # Sphere::ContainsPoint
 }
 HOOKED_TARGETS = frozenset({
     0x010412d1,  # pre_c_init CLR check
