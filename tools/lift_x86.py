@@ -964,6 +964,102 @@ NATIVE_MATH_OVERRIDES = {
     cpu->edx = (uint32_t)(_v >> 32);
     cpu->esp += 4u;
 }""",  # _aullshr (native 64-bit shrq)
+    0x01041040: """{
+    uint8_t _s = (uint8_t)(cpu->ecx & 0xFFu);
+    uint64_t _v = (_s >= 64u) ? 0u : ((((uint64_t)cpu->edx << 32) | cpu->eax) << _s);
+    cpu->eax = (uint32_t)_v;
+    cpu->edx = (uint32_t)(_v >> 32);
+    cpu->esp += 4u;
+}""",  # _allshl (native 64-bit shlq)
+    0x01040C60: """{
+    uint32_t _ret = mem_r32(cpu, cpu->esp);
+    uint32_t _sz = cpu->eax;
+    uint32_t _nsp = (cpu->esp >= _sz) ? (cpu->esp - _sz) : 0u;
+    mem_w32(cpu, _nsp, _ret);
+    cpu->eax = _ret;
+    cpu->esp = _nsp + 4u;
+}""",  # _chkstk (flat pre-committed stack on PS4, eliminates 4KB probe loop)
+    0x00A037A0: """{
+    uint32_t _p = cpu->ecx;
+    uint32_t _idx = mem_r32(cpu, _p);
+    uint32_t _owner = _p - mem_r32(cpu, 0x01762e60u + _idx * 4u);
+    int32_t _prio = (int32_t)mem_r32(cpu, (uintptr_t)_owner + 620);
+    if (_prio >= 0) {
+        uint32_t _mgr = mem_r32(cpu, 0x01762ce4u);
+        uint32_t _cur = mem_r32(cpu, (uintptr_t)_mgr + 84);
+        if (!_cur || _prio < (int32_t)mem_r32(cpu, (uintptr_t)mem_r32(cpu, _cur) + 620)) {
+            mem_w32(cpu, (uintptr_t)_mgr + 84, _owner + 0x270u);
+        }
+    }
+    uint64_t _bit = (_idx < 64u) ? (1ull << _idx) : 0ull;
+    uint64_t _mask = mem_r64(cpu, (uintptr_t)_owner + 608);
+    if ((_mask & _bit) == 0ull) {
+        mem_w64(cpu, (uintptr_t)_owner + 608, _mask | _bit);
+        uint32_t _cnt = mem_r32(cpu, (uintptr_t)_owner + 604);
+        mem_w32(cpu, (uintptr_t)_owner + 0x1b4u + _cnt * 4u, _p);
+        mem_w32(cpu, (uintptr_t)_owner + 604, _cnt + 1u);
+    }
+    cpu->esp += 4u;
+}""",  # ShaderParam::MarkDirty (423 call sites, 7x in #4 fn_00cc9140, 10x in fn_00c77b20)
+    0x00C3DB80: """{
+    uint32_t _node = cpu->ecx;
+    uint32_t _hook = mem_r32(cpu, (uintptr_t)_node + 132);
+    if (__builtin_expect(_hook != 0u, 0)) {
+        push32(cpu, _node);
+        cpu->ecx = _hook;
+        cpu->esp -= 4u; fn_00c6d290(cpu, _mem);
+        cpu->esp += 4u;
+        return;
+    }
+    uint8_t _fl = mem_r8(cpu, (uintptr_t)_node + 139);
+    if (__builtin_expect((_fl & 1u) == 0u, 1)) {
+        cpu->esp += 4u;
+        return;
+    }
+    uint32_t _q = _node + 0x50u, _pos = _node + 0x60u, _sc = _node + 0x70u;
+    float _x = mem_rf32(cpu, _q), _y = mem_rf32(cpu, (uintptr_t)_q + 4), _z = mem_rf32(cpu, (uintptr_t)_q + 8), _w = mem_rf32(cpu, (uintptr_t)_q + 12);
+    float _sx = mem_rf32(cpu, _sc), _sy = mem_rf32(cpu, (uintptr_t)_sc + 4), _sz = mem_rf32(cpu, (uintptr_t)_sc + 8);
+    float _px = mem_rf32(cpu, _pos), _py = mem_rf32(cpu, (uintptr_t)_pos + 4), _pz = mem_rf32(cpu, (uintptr_t)_pos + 8);
+    float _x2 = _x + _x, _y2 = _y + _y, _z2 = _z + _z;
+    float _xx = _x*_x2, _xy = _x*_y2, _xz = _x*_z2;
+    float _yy = _y*_y2, _yz = _y*_z2, _zz = _z*_z2;
+    float _wx = _w*_x2, _wy = _w*_y2, _wz = _w*_z2;
+    float _lm[16] = {
+        (1.0f - (_yy + _zz))*_sx, (_xy + _wz)*_sx, (_xz - _wy)*_sx, 0.0f,
+        (_xy - _wz)*_sy, (1.0f - (_xx + _zz))*_sy, (_yz + _wx)*_sy, 0.0f,
+        (_xz + _wy)*_sz, (_yz - _wx)*_sz, (1.0f - (_xx + _yy))*_sz, 0.0f,
+        _px, _py, _pz, 1.0f
+    };
+    uint32_t _parent = mem_r32(cpu, (uintptr_t)_node + 128);
+    uint8_t *_op = _mem + (uintptr_t)_node + 0x10u;
+    if (_parent) {
+        cpu->ecx = _parent;
+        cpu->esp -= 4u; fn_00c3db80(cpu, _mem);
+        const uint8_t *_bp = _mem + (uintptr_t)_parent + 0x10u;
+#ifdef __SSE2__
+        __m128 _b0 = _mm_loadu_ps((const float *)(_bp + 0));
+        __m128 _b1 = _mm_loadu_ps((const float *)(_bp + 16));
+        __m128 _b2 = _mm_loadu_ps((const float *)(_bp + 32));
+        __m128 _b3 = _mm_loadu_ps((const float *)(_bp + 48));
+        _mm_storeu_ps((float *)(_op +  0), _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(_lm[0]),  _b0), _mm_mul_ps(_mm_set1_ps(_lm[1]),  _b1)), _mm_add_ps(_mm_mul_ps(_mm_set1_ps(_lm[2]),  _b2), _mm_mul_ps(_mm_set1_ps(_lm[3]),  _b3))));
+        _mm_storeu_ps((float *)(_op + 16), _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(_lm[4]),  _b0), _mm_mul_ps(_mm_set1_ps(_lm[5]),  _b1)), _mm_add_ps(_mm_mul_ps(_mm_set1_ps(_lm[6]),  _b2), _mm_mul_ps(_mm_set1_ps(_lm[7]),  _b3))));
+        _mm_storeu_ps((float *)(_op + 32), _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(_lm[8]),  _b0), _mm_mul_ps(_mm_set1_ps(_lm[9]),  _b1)), _mm_add_ps(_mm_mul_ps(_mm_set1_ps(_lm[10]), _b2), _mm_mul_ps(_mm_set1_ps(_lm[11]), _b3))));
+        _mm_storeu_ps((float *)(_op + 48), _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(_lm[12]), _b0), _mm_mul_ps(_mm_set1_ps(_lm[13]), _b1)), _mm_add_ps(_mm_mul_ps(_mm_set1_ps(_lm[14]), _b2), _mm_mul_ps(_mm_set1_ps(_lm[15]), _b3))));
+#else
+        float _b[16], _o[16];
+        memcpy(_b, _bp, 64);
+        for (int _i = 0; _i < 4; _i++)
+            for (int _j = 0; _j < 4; _j++)
+                _o[_i*4+_j] = _lm[_i*4+0]*_b[_j] + _lm[_i*4+1]*_b[4+_j] + _lm[_i*4+2]*_b[8+_j] + _lm[_i*4+3]*_b[12+_j];
+        memcpy(_op, _o, 64);
+#endif
+    } else {
+        memcpy(_op, _lm, 64);
+    }
+    mem_w8(cpu, (uintptr_t)_node + 139, (uint8_t)(_fl & 0xFEu));
+    mem_w32(cpu, (uintptr_t)_node + 0x7cu, mem_r32(cpu, (uintptr_t)_node + 0x7cu) + 1u);
+    cpu->esp += 4u;
+}""",  # SceneNode::UpdateWorldTransform (4x in #3 fn_00c963c0, 75x in render/sim)
 }
 HOOKED_TARGETS = frozenset({
     0x010412d1,  # pre_c_init CLR check
