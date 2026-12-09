@@ -2,6 +2,7 @@
 """Static x86-32 -> C99 recompiler for MessiahD3D.exe."""
 import argparse
 import collections
+import re
 import os
 import struct
 import sys
@@ -353,6 +354,115 @@ def rmw_op(op, fn_builder, size_override=None) -> str:
 # ---------------------------------------------------------------------------
 # Instruction lifter
 # ---------------------------------------------------------------------------
+_RE_XMM_REF = re.compile(r'cpu->xmm\[(\d+)\]')
+_RE_XMM_FULL_WR = re.compile(r'^\s*cpu->xmm\[(\d+)\]\s*=\s*([^;]+);$')
+_RE_XMM_ANY_WR = re.compile(r'cpu->xmm\[(\d+)\](?:\.[a-z0-9_]+\[\d+\])?\s*=(?!=)')
+_XMM_BARRIER_TOKS = ("goto ", "return;", "switch (", "fn_", "recomp_", "__asm__")
+
+def localize_xmm_blocks(lines):
+    """Promote cpu->xmm[0..7] to local RecompXmm _rx0.._rx7 inside straight-line
+    basic-block segments so Clang keeps them in hardware %xmm registers and
+    eliminates 128-bit/32-bit Jaguar store-forwarding stalls."""
+    if len(lines) < 4:
+        return lines
+    has_xmm = False
+    for ln in lines:
+        if "cpu->xmm[" in ln:
+            has_xmm = True
+            break
+    if not has_xmm:
+        return lines
+
+    body = lines[1:-1]
+    out = [lines[0]]
+    n = len(body)
+    i = 0
+    brace_depth = 0
+
+    def is_safe(ln):
+        if ln.startswith("L_"):
+            return False
+        if ln.count("{") != ln.count("}"):
+            return False
+        for tok in _XMM_BARRIER_TOKS:
+            if tok in ln:
+                return False
+        return True
+
+    while i < n:
+        ln = body[i]
+        delta = ln.count("{") - ln.count("}")
+        if brace_depth != 0 or not is_safe(ln):
+            brace_depth += delta
+            out.append(ln)
+            i += 1
+            continue
+        start = i
+        while i < n and is_safe(body[i]):
+            i += 1
+        end = i
+        # Trim to [first_xmm .. last_xmm] within [start, end)
+        first_x = -1
+        last_x = -1
+        xmm_refs = 0
+        for idx in range(start, end):
+            c = body[idx].count("cpu->xmm[")
+            if c:
+                xmm_refs += c
+                if first_x < 0:
+                    first_x = idx
+                last_x = idx
+        if xmm_refs < 2:
+            out.extend(body[start:end])
+            continue
+        out.extend(body[start:first_x])
+        seg = body[first_x:last_x + 1]
+        used = set()
+        def_written = set()
+        needs_load = set()
+        modified = set()
+        for sln in seg:
+            if "cpu->xmm[" not in sln:
+                continue
+            mw = _RE_XMM_FULL_WR.match(sln)
+            if mw:
+                k = int(mw.group(1))
+                used.add(k)
+                for r in _RE_XMM_REF.findall(mw.group(2)):
+                    rk = int(r)
+                    used.add(rk)
+                    if rk not in def_written:
+                        needs_load.add(rk)
+                def_written.add(k)
+                modified.add(k)
+            else:
+                for r in _RE_XMM_REF.findall(sln):
+                    rk = int(r)
+                    used.add(rk)
+                    if rk not in def_written:
+                        needs_load.add(rk)
+                for mw2 in _RE_XMM_ANY_WR.finditer(sln):
+                    modified.add(int(mw2.group(1)))
+        out.append("    {")
+        for k in sorted(used):
+            if k in needs_load:
+                out.append(f"    RecompXmm _rx{k} = cpu->xmm[{k}];")
+            else:
+                out.append(f"    RecompXmm _rx{k};")
+        for sln in seg:
+            if "cpu->xmm[" in sln:
+                out.append(_RE_XMM_REF.sub(r'_rx\1', sln))
+            else:
+                out.append(sln)
+        for k in sorted(modified):
+            out.append(f"    cpu->xmm[{k}] = _rx{k};")
+        out.append("    }")
+        out.extend(body[last_x + 1:end])
+
+    out.append(lines[-1])
+    return out
+
+
 # Guest function addresses intercepted by runtime/recomp_runtime.c (must stay via recomp_call)
 
 # Global function pointers whose target is a known pure-math routine (devirtualized to direct inl_fn_ call)
@@ -3729,6 +3839,7 @@ def discover_and_lift(pe_specs, out_dir: Path, num_chunks: int = 16):
                         lines.append(f"    {branch_target_call(fall, funcs)}")
             i += 1
         lines.append("}")
+        lines = localize_xmm_blocks(lines)
         func_bodies.append((faddr, "\n".join(lines)))
 
     # Write funcs.h
