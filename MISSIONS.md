@@ -17,7 +17,7 @@ Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`
 | 08 | Welcome to the Jungle | `Campaign/TTosh02.SC2Map` | ✅ Verified | **High** | **15.03 fps** (`16.1–17.0` steady) | **17.29 fps** | ~1,377 | Massive Bel'Shir jungle (~1,380 draws/f!), **`4.30 ms/100d`** steady (`59.0 ms` @ 1,369d), 0 crashes |
 | 09 | Cutthroat | `Campaign/THorner02.SC2Map` | ✅ Verified | **High** | **17.40 fps** (`19.0–20.6` steady) | **22.95 fps** | ~839 | 31 gameplay windows / 1,400 frames, 0 crashes |
 | 10 | The Dig | `Campaign/TTychus02.SC2Map` | ✅ Verified | **High** | **28.45 fps** (`29.4–34.2` steady) | **38.53 fps** | ~593 | 80 gameplay windows / 3,100 frames, **30+ fps steady on High!**, 0 crashes |
-| 11A | Safe Haven | `Campaign/THanson03A.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 11A | Safe Haven | `Campaign/THanson03A.SC2Map` | ✅ Verified | **High** | **28.10 fps** (`28.7–30.1` steady) | **31.28 fps** | ~670 | 95 gameplay windows / 3,050 frames, 30 fps steady on High, 0 crashes |
 | 11B | Haven's Fall | `Campaign/THanson03B.SC2Map` | ⬜ Not tested | — | — | — | — | |
 | 12A | Ghost of a Chance | `Campaign/TTosh03A.SC2Map` | ⬜ Not tested | — | — | — | — | |
 | 12B | Breakout | `Campaign/TTosh03B.SC2Map` | ⬜ Not tested | — | — | — | — | |

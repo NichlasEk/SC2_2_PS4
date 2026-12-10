@@ -13,7 +13,7 @@ static int      g_ovl_cursor = 0;
 static int      g_ovl_aspect_43 = 0;    /* kept for hal_ps4_vk.c compat */
 static int      g_ovl_cursor_speed = 1; /* 0 = Slow, 1 = Normal, 2 = Fast */
 static int      g_ovl_fps_hud = 1;      /* 0 = Off, 1 = On (live FPS/ms in top-left) */
-static int      g_ovl_map_idx = 2;      /* default: Mission 3 (TRaynor03) */
+static int      g_ovl_map_idx = 0;      /* default: 00 Main Menu (Normal Start) */
 static int      g_ovl_gfx_preset = 1;   /* 0 = LOW, 1 = MEDIUM, 2 = HIGH */
 static int      g_ovl_dirty = 1;        /* 1 = redraw RGBA buffer */
 static char     g_ovl_status[64] = "";  /* feedback line (e.g. "SAVED! RESTART TO APPLY") */
@@ -25,6 +25,7 @@ typedef struct {
 } Sc2MapEntry;
 
 static const Sc2MapEntry g_sc2_maps[] = {
+    { "00 MAIN MENU (NORMAL START)",   NULL                          },
     { "01 LIBERATION DAY (TRAYNOR01)", "Campaign/TRaynor01.SC2Map"   },
     { "02 THE OUTLAWS (TRAYNOR02)",    "Campaign/TRaynor02.SC2Map"   },
     { "03 ZERO HOUR (TRAYNOR03)",      "Campaign/TRaynor03.SC2Map"   },
@@ -54,7 +55,6 @@ static const Sc2MapEntry g_sc2_maps[] = {
     { "24A BELLY BEAST (TVALERIAN2A)", "Campaign/TValerian02A.SC2Map"},
     { "24B SHATTER SKY (TVALERIAN2B)", "Campaign/TValerian02B.SC2Map"},
     { "25 ALL IN FINAL (TVALERIAN03)", "Campaign/TValerian03.SC2Map" },
-    { "MAIN MENU (NO -RUN)",           NULL                          },
 };
 #define SC2_MAP_COUNT ((int)(sizeof(g_sc2_maps) / sizeof(g_sc2_maps[0])))
 
@@ -90,8 +90,8 @@ static void ovl_sync_from_disk(void) {
         size_t n = fread(buf, 1, sizeof(buf) - 1, f);
         buf[n] = '\0';
         fclose(f);
-        int found = SC2_MAP_COUNT - 1;
-        for (int i = 0; i < SC2_MAP_COUNT; ++i) {
+        int found = 0; /* default: 00 Main Menu (Normal Start) */
+        for (int i = 1; i < SC2_MAP_COUNT; ++i) {
             if (g_sc2_maps[i].arg && strstr(buf, g_sc2_maps[i].arg)) {
                 found = i;
                 break;

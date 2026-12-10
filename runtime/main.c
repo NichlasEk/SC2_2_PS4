@@ -185,7 +185,7 @@ int main(int argc, char **argv) {
                 size_t n = strlen(line);
                 while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' ' || line[n - 1] == '\t'))
                     line[--n] = '\0';
-                if (n > 0) {
+                if (n > 0 && strcmp(line, "MAINMENU") != 0) {
                     setenv("SC2_ARGS", line, 1);
                     ps4_trace("[args] SC2_ARGS from /data/sc2/sc2_args.txt");
                     custom_args = 1;
@@ -194,7 +194,8 @@ int main(int argc, char **argv) {
             fclose(af);
         }
         if (!custom_args) {
-            setenv("SC2_ARGS", "-run Campaign/TRaynor01.SC2Map", 0);
+            setenv("SC2_ARGS", "", 1);
+            ps4_trace("[args] Normal start -> SC2 Main Menu (no -run)");
         }
     }
 #else
