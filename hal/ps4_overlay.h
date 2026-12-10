@@ -271,7 +271,7 @@ static void ovl_glyph(char ch, uint8_t rows[7]) {
     }
 }
 
-#define OVL_ITEM_COUNT 9
+#define OVL_ITEM_COUNT 10
 
 static void ovl_handle_input(uint32_t prev, uint32_t curr,
                              uint32_t btn_l3, uint32_t btn_r3,
@@ -400,6 +400,15 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
             case 5: ovl_queue_text("\nterribledamage\n"); g_ovl_open = 0; break;
             case 6: ovl_queue_text("\nmoredotsmoredots\n"); g_ovl_open = 0; break;
             case 7:
+                {
+                    extern int sc2_es_toggle_connect(void);
+                    int rc = sc2_es_toggle_connect();
+                    if (rc > 0) ovl_set_status("EUTHERSPHERE: CONNECTING...");
+                    else if (rc == 0) ovl_set_status("EUTHERSPHERE: DISCONNECTED");
+                    else ovl_set_status("EUTHERSPHERE: SERVER UNREACHABLE");
+                }
+                break;
+            case 8:
                 ovl_save_map_arg(g_ovl_map_idx);
                 fflush(stdout);
                 fflush(stderr);
@@ -411,7 +420,7 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
 #endif
                 _exit(0);
                 break;
-            case 8: g_ovl_open = 0; break;
+            case 9: g_ovl_open = 0; break;
         }
     }
 }
@@ -554,7 +563,7 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
     if (!g_ovl_open) return 2;
 
     /* Main StarCraft II PS4 Menu (centered on 640x360) */
-    int mx0 = 100, my0 = 42, mx1 = 540, my1 = 318;
+    int mx0 = 100, my0 = 32, mx1 = 540, my1 = 330;
     ovl_px_rect(rgba, w, h, mx0 - 2, my0 - 2, mx1 + 2, my1 + 2, ovl_pack_rgba(0, 195, 255, 242));
     ovl_px_rect(rgba, w, h, mx0, my0, mx1, my1, ovl_pack_rgba(10, 15, 26, 238));
 
@@ -564,30 +573,36 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
 
     static const char *speeds[3]  = { "SLOW", "NORMAL", "FAST" };
     static const char *presets[3] = { "LOW", "MEDIUM", "HIGH" };
-    char l0[64], l1[64], l2[64], l3[64];
+    char l0[64], l1[64], l2[64], l3[64], l7[64];
     snprintf(l0, sizeof(l0), "NEXT MAP: < %s >", g_sc2_maps[g_ovl_map_idx % SC2_MAP_COUNT].label);
     snprintf(l1, sizeof(l1), "GRAPHICS: < %s >  (X TO SAVE)", presets[g_ovl_gfx_preset % 3]);
     snprintf(l2, sizeof(l2), "FPS HUD:  < %s >", g_ovl_fps_hud ? "ON" : "OFF");
     snprintf(l3, sizeof(l3), "CURSOR:   < %s >", speeds[g_ovl_cursor_speed % 3]);
+    {
+        extern void sc2_es_status_line(char *out, size_t cap);
+        sc2_es_status_line(l7, sizeof(l7));
+    }
 
     const char *labels[OVL_ITEM_COUNT] = {
         l0, l1, l2, l3,
         "VIRTUAL KEYBOARD (A-Z / 0-9)",
         "CHEAT: TERRIBLE DAMAGE (GOD MODE)",
         "CHEAT: MORE DOTS (FREE UNITS)",
+        l7,
         "EXIT GAME (FOR FAST RESTART)",
         "RESUME GAME",
     };
 
     for (int i = 0; i < OVL_ITEM_COUNT; ++i) {
-        int iy = my0 + 42 + i * 22;
+        int iy = my0 + 40 + i * 21;
         int sel = (i == g_ovl_cursor);
         if (sel) {
-            ovl_px_rect(rgba, w, h, mx0 + 14, iy - 3, mx1 - 14, iy + 15, ovl_pack_rgba(24, 110, 175, 235));
+            ovl_px_rect(rgba, w, h, mx0 + 14, iy - 3, mx1 - 14, iy + 14, ovl_pack_rgba(24, 110, 175, 235));
             ovl_px_text(rgba, w, h, mx0 + 20, iy + 2, 1, ">", ovl_pack_rgba(255, 240, 120, 255));
         }
         uint32_t col = sel ? ovl_pack_rgba(255, 255, 235, 255)
-                     : (i == 7 ? ovl_pack_rgba(255, 165, 140, 255) : ovl_pack_rgba(205, 222, 240, 255));
+                     : (i == 7 ? ovl_pack_rgba(90, 225, 255, 255)
+                     : (i == 8 ? ovl_pack_rgba(255, 165, 140, 255) : ovl_pack_rgba(205, 222, 240, 255)));
         ovl_px_text(rgba, w, h, mx0 + 30, iy + 2, 1, labels[i], col);
     }
 

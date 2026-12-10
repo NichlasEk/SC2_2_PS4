@@ -976,6 +976,11 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         return;
     }
     if (addr == 0x00bc3130u) {
+        /* Pump EutherSphere cross-play relay (non-blocking, 0ms when offline). */
+        {
+            extern void sc2_es_pump(void);
+            sc2_es_pump();
+        }
         /* Per-frame Battle.net EventDispatcher::Pump hook.
          * Without Battle.net.dll, normal start (no -run) plays ScreenMovie and then lands
          * on ScreenBackground (0x01) with no foreground UI. Detect that state and open

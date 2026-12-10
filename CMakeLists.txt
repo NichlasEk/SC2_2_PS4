@@ -72,6 +72,8 @@ set(RECOMP_RUNTIME_SOURCES
     runtime/d3d9/sc2_audio_stb_vorbis.c
     runtime/d3d9/sc2_audio_sortie.c
     runtime/d3d9/sc2_audio_sortie_compteur.c
+    runtime/net/euthersphere.c
+    runtime/net/sc2_euthersphere.c
 )
 
 if(CMAKE_CROSSCOMPILING)
