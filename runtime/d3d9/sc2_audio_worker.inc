@@ -262,6 +262,8 @@ static void *audio_loop(void *unused)
     clockid_t id = CLOCK_THREAD_CPUTIME_ID;
     int valid = 1;
 #ifdef __PS4__
+    extern void ps4_pin_cores(uint64_t mask);
+    ps4_pin_cores(0x20u); /* Pin FMOD audio mixer to dedicated Jaguar Core 5 */
     valid = scePthreadGetcpuclockid(scePthreadSelf(), &id) == 0;
 #endif
     pthread_mutex_lock(&audio.mu);
