@@ -1108,6 +1108,12 @@ __attribute__((noinline)) void recomp_call(RecompCpu *cpu, uint32_t addr)
 #endif
         recomp_win32_dispatch(cpu, idx);
         return;
+    } else if (__builtin_expect(addr >= 0xF2000000u && addr < 0xF20F0000u, 1)) {
+        extern __thread uint32_t g_recomp_tid_override;
+        if (__builtin_expect(g_recomp_tid_override == 0u, 1)) {
+            extern int sc2_com_call(RecompCpu *cpu, uint32_t va);
+            if (sc2_com_call(cpu, addr)) return;
+        }
     }
     dispatch_uncached(cpu, addr, slot);
 }

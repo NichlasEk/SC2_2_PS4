@@ -1779,7 +1779,11 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
     int mv = module_de(sv), mp = module_de(sp);
     if (mv < 0 || mp < 0) { g_n_sans_spv++; return -1; }
     const sc2_spv_shader *tv = spv_shader(sv, 0), *tp = spv_shader(sp, 1);
+#ifdef __PS4__
+    const int trace = 0;
+#else
     const int trace = sc2_trace_actif();              /* passe 10t : inventaires d'états, imprimés seulement sous SC2_TRACE */
+#endif
     if (!D.decl || !rd32(D.decl + O_BUF)) { g_n_sans_decl++; return -1; }
     static d3dv_dessin d;
     d.pixel_shader_hash = g_shaders[sp].hash;
@@ -2050,9 +2054,15 @@ static int dessin_reel(uint32_t type, uint32_t nprim, int indexe, int32_t base, 
     d.st_func = D.rs[56]; d.st_ref = D.rs[57]; d.st_masque = D.rs[58]; d.st_ecriture = D.rs[59];
     d.st_2faces = D.rs[185]; d.st_ccw_fail = D.rs[186]; d.st_ccw_zfail = D.rs[187];
     d.st_ccw_pass = D.rs[188]; d.st_ccw_func = D.rs[189];
-    float vw = D.vp[2] ? (float)D.vp[2] : 1.f, vh = D.vp[3] ? (float)D.vp[3] : 1.f;
-    d.hp[0] = 1.f / vw; d.hp[1] = 1.f / vh;
-    d.at[0] = D.rs[15] ? 1.f : 0.f; d.at[1] = (float)D.rs[25]; d.at[2] = (float)(D.rs[24] & 0xFF) / 255.f;
+    static uint32_t last_vw = 0, last_vh = 0;
+    static float inv_vw = 1.f, inv_vh = 1.f;
+    if (__builtin_expect(D.vp[2] != last_vw || D.vp[3] != last_vh, 0)) {
+        last_vw = D.vp[2]; last_vh = D.vp[3];
+        inv_vw = last_vw ? 1.f / (float)last_vw : 1.f;
+        inv_vh = last_vh ? 1.f / (float)last_vh : 1.f;
+    }
+    d.hp[0] = inv_vw; d.hp[1] = inv_vh;
+    d.at[0] = D.rs[15] ? 1.f : 0.f; d.at[1] = (float)D.rs[25]; d.at[2] = (float)(D.rs[24] & 0xFF) * (1.f / 255.f);
 #ifndef __PS4__
     journal_draw(sv, type, nprim, indexe, base, minidx, nverts, start, &d);
 #endif
@@ -3318,18 +3328,27 @@ int sc2_com_call(CPU *c, uint32_t va)
     uint64_t cnt = ++m->n;
     if (__builtin_expect(__atomic_load_n(&sample_cpu, __ATOMIC_RELAXED) != c &&
                          cnt > 3u && m->fn != NULL && m->fn != m_Present, 1)) {
-        uint32_t (*fn)(CPU *, uint32_t, const uint32_t *) = m->fn;
         uint32_t r;
-        if (fn == v_SetVertexShaderConstantF)      r = v_SetVertexShaderConstantF(c, self, a);
-        else if (fn == v_DrawIndexedPrimitive)     r = v_DrawIndexedPrimitive(c, self, a);
-        else if (fn == v_SetRenderState)           r = v_SetRenderState(c, self, a);
-        else if (fn == v_SetVertexDeclaration)     r = v_SetVertexDeclaration(c, self, a);
-        else if (fn == v_SetIndices)               r = v_SetIndices(c, self, a);
-        else if (fn == v_SetTexture)               r = v_SetTexture(c, self, a);
-        else if (fn == v_SetStreamSource)          r = v_SetStreamSource(c, self, a);
-        else if (fn == v_SetPixelShaderConstantF)  r = v_SetPixelShaderConstantF(c, self, a);
-        else if (fn == v_SetSamplerState)          r = v_SetSamplerState(c, self, a);
-        else                                       r = fn(c, self, a);
+        if (__builtin_expect(n == 1u, 1)) {
+            /* IDirect3DDevice9 direct vtable-slot jump table (IUNK=0..2, handles >99% of all COM calls) */
+            switch (i) {
+            case  57: r = v_SetRenderState(c, self, a);          c->eax = r; c->esp = esp + 16u; return 1;
+            case  65: r = v_SetTexture(c, self, a);              c->eax = r; c->esp = esp + 16u; return 1;
+            case  69: r = v_SetSamplerState(c, self, a);         c->eax = r; c->esp = esp + 20u; return 1;
+            case  82: r = v_DrawIndexedPrimitive(c, self, a);    c->eax = r; c->esp = esp + 32u; return 1;
+            case  87: r = v_SetVertexDeclaration(c, self, a);    c->eax = r; c->esp = esp + 12u; return 1;
+            case  92: r = v_SetVertexShader(c, self, a);         c->eax = r; c->esp = esp + 12u; return 1;
+            case  94: r = v_SetVertexShaderConstantF(c, self, a);c->eax = r; c->esp = esp + 20u; return 1;
+            case 100: r = v_SetStreamSource(c, self, a);         c->eax = r; c->esp = esp + 24u; return 1;
+            case 102: r = v_SetStreamSourceFreq(c, self, a);     c->eax = r; c->esp = esp + 16u; return 1;
+            case 104: r = v_SetIndices(c, self, a);              c->eax = r; c->esp = esp + 12u; return 1;
+            case 107: r = v_SetPixelShader(c, self, a);          c->eax = r; c->esp = esp + 12u; return 1;
+            case 109: r = v_SetPixelShaderConstantF(c, self, a); c->eax = r; c->esp = esp + 20u; return 1;
+            default:  r = m->fn(c, self, a); break;
+            }
+        } else {
+            r = m->fn(c, self, a);
+        }
         c->eax = r;
         c->esp = esp + (k->thiscall ? 4u : 8u) + 4u * (uint32_t)m->argc;
         return 1;
