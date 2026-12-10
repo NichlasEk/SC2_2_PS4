@@ -3069,7 +3069,8 @@ D3DV_RT_FN(int, d3dv_present)(int id, const char *chemin, double moy[3])
     {
         static uint32_t s_ps4_last_flip = 0;
         uint32_t now_ms = hal_get_time_ms ? hal_get_time_ms() : 0u;
-        uint32_t interval_ms = (R.npipe < 10) ? 200u : 0u;
+        /* Always flip at full speed (60 FPS for intro video, loading screens, and menus). */
+        uint32_t interval_ms = 0u;
         if (V.n_present <= 5 || V.n_present == 20 || (V.n_present % 250) == 0) {
             LOG("[VK-PS4] present #%llu (npipe=%d, reels=%llu, dt=%u)",
                 (unsigned long long)V.n_present, R.npipe, (unsigned long long)R.n_reels, now_ms - s_ps4_last_flip);

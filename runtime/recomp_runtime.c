@@ -909,8 +909,20 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
             cpu->esp += 16u; /* ret + 3 stack args (fn_00bc2000 tail-call from fn_00bc5800) */
             return;
         }
-        fprintf(stderr, "[bnet-dummy] unhandled slot=%u (off=0x%x) ret=0x%08x\n",
-                slot, slot * 4u, mem_r32(cpu, cpu->esp));
+        {
+            static uint32_t s_unhandled_log = 0;
+            if (s_unhandled_log++ < 32u) {
+                char _bmsg[128];
+                snprintf(_bmsg, sizeof(_bmsg), "[bnet-dummy] unhandled slot=%u (off=0x%x) ret=0x%08x",
+                         slot, slot * 4u, mem_r32(cpu, cpu->esp));
+#ifdef __PS4__
+                extern void ps4_trace(const char *msg);
+                ps4_trace(_bmsg);
+#else
+                fprintf(stderr, "%s\n", _bmsg);
+#endif
+            }
+        }
         cpu->eax = 0u;
         cpu->esp += 4u;
         return;
@@ -964,6 +976,48 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         return;
     }
     if (addr == 0x00bc3130u) {
+        /* Per-frame Battle.net EventDispatcher::Pump hook.
+         * Without Battle.net.dll, normal start (no -run) plays ScreenMovie and then lands
+         * on ScreenBackground (0x01) with no foreground UI. Detect that state and open
+         * SC2's built-in ScreenSingle (index 1: Campaign / Skirmish / Challenges / Load). */
+        uint32_t glue = mem_r32(cpu, 0x019322a0u);
+        if (glue >= 0x10000u && glue + 0x2d0u <= cpu->mem_size) {
+            uint32_t gflags = mem_r32(cpu, glue + 472u);
+            uint32_t active_mask = mem_r32(cpu, glue + 476u);
+            uint32_t cur_screen = mem_r32(cpu, glue + 704u);
+            static uint32_t s_last_glue_sig = 0xFFFFFFFFu;
+            static uint32_t s_glue_logs = 0u;
+            uint32_t sig = ((gflags & 0xFu) << 16) | ((active_mask & 0xFFu) << 8) | (cur_screen & 0xFFu);
+            if (sig != s_last_glue_sig) {
+                s_last_glue_sig = sig;
+                if (s_glue_logs++ < 32u) {
+                    char _gmsg[128];
+                    snprintf(_gmsg, sizeof(_gmsg),
+                             "[bnet-offline] GlueUI state flags=0x%x active_mask=0x%x cur_screen=%u",
+                             gflags, active_mask, cur_screen);
+#ifdef __PS4__
+                    extern void ps4_trace(const char *msg);
+                    ps4_trace(_gmsg);
+#else
+                    fprintf(stderr, "%s\n", _gmsg);
+#endif
+                }
+            }
+            if ((gflags & 0x1u) != 0u && active_mask == 0x01u && cur_screen != 1u) {
+#ifdef __PS4__
+                extern void ps4_trace(const char *msg);
+                ps4_trace("[bnet-offline] Opening native ScreenSingle (Campaign / Skirmish / Challenges)");
+#else
+                fprintf(stderr, "[bnet-offline] Opening native ScreenSingle (Campaign / Skirmish / Challenges)\n");
+#endif
+                uint32_t saved_ecx = cpu->ecx;
+                cpu->ecx = glue;
+                push32(cpu, 1u);
+                push32(cpu, RECOMP_RETURN_SENTINEL);
+                recomp_call(cpu, 0x00b0a040u);
+                cpu->ecx = saved_ecx;
+            }
+        }
         cpu->eax = 0u;
         cpu->esp += 4u;
         return;
