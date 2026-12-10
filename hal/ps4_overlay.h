@@ -511,6 +511,16 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
         }
     }
 
+    static char s_last_es_line[64] = "";
+    if (g_ovl_open) {
+        extern void sc2_es_status_line(char *out, size_t cap);
+        char cur_es[64];
+        sc2_es_status_line(cur_es, sizeof(cur_es));
+        if (strcmp(cur_es, s_last_es_line) != 0) {
+            snprintf(s_last_es_line, sizeof(s_last_es_line), "%s", cur_es);
+            g_ovl_dirty = 1;
+        }
+    }
     int need_redraw = g_ovl_dirty || (mode != s_last_mode) || (want_hud && fps10 != s_last_fps10);
     if (!need_redraw) return 1;
 
