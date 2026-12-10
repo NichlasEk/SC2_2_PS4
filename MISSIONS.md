@@ -10,7 +10,7 @@ Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`
 | 02 | The Outlaws | `Campaign/TRaynor02.SC2Map` | ✅ Verified | Medium | ~18–20 fps | — | ~950 | Verified on physical PS4 |
 | 03 | Zero Hour | `Campaign/TRaynor03.SC2Map` | ✅ Verified | **High** | **19.52 fps** (`51.24 ms`) | **20.68 fps** | ~1,047 | Primary benchmark map; `4.70 ms/100d` record; 2,500+ frames, 0 crashes |
 | 04A | The Evacuation | `Campaign/THanson01.SC2Map` | ✅ Verified | **High** | **15.3–19.3 fps** | **20.66 fps** | ~1,030 | Smooth after shader warm-up (`5.04 ms/100d` best), 0 crashes |
-| 04B | Smash and Grab | `Campaign/TTychus01.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 04B | Smash and Grab | `Campaign/TTychus01.SC2Map` | ✅ Verified | **High** | — | — | — | Booted & loaded cleanly on physical PS4 (FPS not logged) |
 | 05 | Outbreak | `Campaign/THanson02.SC2Map` | ✅ Verified | **High** | **18.50 fps** (`55.07 ms`) | **24.36 fps** | ~781 | 66 gameplay windows / 2,325 frames, 0 crashes (fixed via `HugeAllocFix`) |
 | 06 | The Devil's Playground | `Campaign/TTosh01.SC2Map` | ✅ Verified | **High** | **15.66 fps** (`65.21 ms`) | **20.01 fps** | ~1,115 | Heavy lava map (up to 1,308 draws/f), playable, 0 crashes, `refus=(0,0)` |
 | 07 | The Great Train Robbery | `Campaign/THorner01.SC2Map` | ✅ Verified | **High** | **25.55 fps** (`40.83 ms`) | **31.44 fps** | ~797 | 78 gameplay windows / 2,600 frames, 26.6–28.0 fps steady, **30+ fps peak on High!** |
