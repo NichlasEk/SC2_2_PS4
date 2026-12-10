@@ -15,7 +15,7 @@ Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`
 | 06 | The Devil's Playground | `Campaign/TTosh01.SC2Map` | ✅ Verified | **High** | **15.66 fps** (`65.21 ms`) | **20.01 fps** | ~1,115 | Heavy lava map (up to 1,308 draws/f), playable, 0 crashes, `refus=(0,0)` |
 | 07 | The Great Train Robbery | `Campaign/THorner01.SC2Map` | ✅ Verified | **High** | **25.55 fps** (`40.83 ms`) | **31.44 fps** | ~797 | 78 gameplay windows / 2,600 frames, 26.6–28.0 fps steady, **30+ fps peak on High!** |
 | 08 | Welcome to the Jungle | `Campaign/TTosh02.SC2Map` | ✅ Verified | **High** | **15.03 fps** (`16.1–17.0` steady) | **17.29 fps** | ~1,377 | Massive Bel'Shir jungle (~1,380 draws/f!), **`4.30 ms/100d`** steady (`59.0 ms` @ 1,369d), 0 crashes |
-| 09 | Cutthroat | `Campaign/THorner02.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 09 | Cutthroat | `Campaign/THorner02.SC2Map` | ✅ Verified | **High** | **17.40 fps** (`19.0–20.6` steady) | **22.95 fps** | ~839 | 31 gameplay windows / 1,400 frames, 0 crashes |
 | 10 | The Dig | `Campaign/TTychus02.SC2Map` | ⬜ Not tested | — | — | — | — | |
 
 ---
