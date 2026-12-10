@@ -18,7 +18,7 @@ Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`
 | 09 | Cutthroat | `Campaign/THorner02.SC2Map` | ✅ Verified | **High** | **17.40 fps** (`19.0–20.6` steady) | **22.95 fps** | ~839 | 31 gameplay windows / 1,400 frames, 0 crashes |
 | 10 | The Dig | `Campaign/TTychus02.SC2Map` | ✅ Verified | **High** | **28.45 fps** (`29.4–34.2` steady) | **38.53 fps** | ~593 | 80 gameplay windows / 3,100 frames, **30+ fps steady on High!**, 0 crashes |
 | 11A | Safe Haven | `Campaign/THanson03A.SC2Map` | ✅ Verified | **High** | **28.10 fps** (`28.7–30.1` steady) | **31.28 fps** | ~670 | 95 gameplay windows / 3,050 frames, 30 fps steady on High, 0 crashes |
-| 11B | Haven's Fall | `Campaign/THanson03B.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 11B | Haven's Fall | `Campaign/THanson03B.SC2Map` | ✅ Verified | **High** | **10.49 fps** (`9.1–12.6` heavy) | **18.36 fps** | ~1,082 | Heavy creep/infestation/fire (`out=80-95ms`, `rt=41-57ms`), 36w / 1,900 frames, 0 crashes |
 | 12A | Ghost of a Chance | `Campaign/TTosh03A.SC2Map` | ⬜ Not tested | — | — | — | — | |
 | 12B | Breakout | `Campaign/TTosh03B.SC2Map` | ⬜ Not tested | — | — | — | — | |
 | 13 | Engine of Destruction | `Campaign/THorner03.SC2Map` | ⬜ Not tested | — | — | — | — | |
