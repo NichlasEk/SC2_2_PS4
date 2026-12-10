@@ -231,7 +231,9 @@ int main(int argc, char **argv) {
     off_t dm_off = 0;
     void *dm_base = NULL;
     static const size_t k_arena_try[] = {
-        0x50000000u,             /* 1280 MB (leaves ~3 GB DirectMemory for PS4 GPU textures + libpsbc!) */
+        0x68000000u,             /* 1664 MB (fits heavy HIGH missions like Outbreak, leaves ~2.0 GB DirectMemory!) */
+        0x58000000u,             /* 1408 MB fallback */
+        0x50000000u,             /* 1280 MB fallback */
         0x40000000u              /* 1024 MB fallback */
     };
     for (size_t ti = 0; ti < sizeof(k_arena_try) / sizeof(k_arena_try[0]); ++ti) {

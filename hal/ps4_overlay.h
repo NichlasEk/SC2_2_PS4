@@ -382,8 +382,15 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
             case 5: ovl_queue_text("\nterribledamage\n"); g_ovl_open = 0; break;
             case 6: ovl_queue_text("\nmoredotsmoredots\n"); g_ovl_open = 0; break;
             case 7:
+                ovl_save_map_arg(g_ovl_map_idx);
                 fflush(stdout);
                 fflush(stderr);
+#ifdef __PS4__
+                {
+                    extern int32_t sceSystemServiceLoadExec(const char *path, const char *args[]);
+                    sceSystemServiceLoadExec("exit", NULL);
+                }
+#endif
                 _exit(0);
                 break;
             case 8: g_ovl_open = 0; break;

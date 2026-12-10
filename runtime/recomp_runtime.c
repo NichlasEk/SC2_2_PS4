@@ -768,7 +768,14 @@ static uint32_t native_dlm_alloc(RecompCpu *cpu, uint32_t req) {
         pthread_mutex_unlock(&g_dlm_mtx);
         return ptr;
     }
+    /* Round huge blocks (>512 KB) to power-of-2 (up to 64 MB) so growing buffers
+     * hit realloc_in_place in O(1) and freed huge blocks are immediately reusable
+     * in g_free_buckets instead of causing O(N^2) arena exhaustion on heavy maps! */
     uint32_t csz = (req + 15u) & ~7u;
+    if (csz <= (64u * 1024u * 1024u)) {
+        uint32_t p2 = 1u << (32 - __builtin_clz(csz - 1u));
+        csz = p2;
+    }
     uint32_t base = recomp_heap_alloc(cpu, csz + 16u, 0);
     if (!base) { pthread_mutex_unlock(&g_dlm_mtx); return 0u; }
     uint32_t ptr = base + 16u;
