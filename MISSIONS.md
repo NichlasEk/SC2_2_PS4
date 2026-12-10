@@ -17,6 +17,24 @@ Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`
 | 08 | Welcome to the Jungle | `Campaign/TTosh02.SC2Map` | ✅ Verified | **High** | **15.03 fps** (`16.1–17.0` steady) | **17.29 fps** | ~1,377 | Massive Bel'Shir jungle (~1,380 draws/f!), **`4.30 ms/100d`** steady (`59.0 ms` @ 1,369d), 0 crashes |
 | 09 | Cutthroat | `Campaign/THorner02.SC2Map` | ✅ Verified | **High** | **17.40 fps** (`19.0–20.6` steady) | **22.95 fps** | ~839 | 31 gameplay windows / 1,400 frames, 0 crashes |
 | 10 | The Dig | `Campaign/TTychus02.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 11A | Safe Haven | `Campaign/THanson03A.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 11B | Haven's Fall | `Campaign/THanson03B.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 12A | Ghost of a Chance | `Campaign/TTosh03A.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 12B | Breakout | `Campaign/TTosh03B.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 13 | Engine of Destruction | `Campaign/THorner03.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 14 | Media Blitz | `Campaign/THorner04.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 15 | Piercing the Shroud (Secret) | `Campaign/THorner05S.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 16 | The Moebius Factor | `Campaign/TTychus03.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 17 | Supernova | `Campaign/TTychus04.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 18 | Maw of the Void | `Campaign/TTychus05.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 19 | Whispers of Doom (Protoss) | `Campaign/TZeratul01.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss mini-campaign |
+| 20 | A Sinister Turn (Protoss) | `Campaign/TZeratul02.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss mini-campaign |
+| 21 | Echoes of the Future (Protoss) | `Campaign/TZeratul03.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss mini-campaign |
+| 22 | In Utter Darkness (Protoss/Zerg) | `Campaign/TZeratul04.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss last stand vs Zerg |
+| 23 | Gates of Hell | `Campaign/TValerian01.SC2Map` | ⬜ Not tested | — | — | — | — | Char invasion |
+| 24A | Belly of the Beast | `Campaign/TValerian02A.SC2Map` | ⬜ Not tested | — | — | — | — | Char tunnels |
+| 24B | Shatter the Sky | `Campaign/TValerian02B.SC2Map` | ⬜ Not tested | — | — | — | — | Char space platform |
+| 25 | All In (Final) | `Campaign/TValerian03.SC2Map` | ⬜ Not tested | — | — | — | — | Final WoL mission |
 
 ---
 *Updated automatically as missions are tested on physical PS4 (`build-ps4/diagnostics/`).*
