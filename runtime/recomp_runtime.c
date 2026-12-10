@@ -1457,9 +1457,9 @@ void ps4_pin_cores(uint64_t mask) {
 #endif
 }
 
-/* Deterministic 2-core AuthenticAMD CPUID with SSE/SSE2:
- * Unlocks SC2's multi-threaded render/culling/animation worker pool on PS4 Jaguar
- * with isolated core affinity (Core 0=Main, Core 1=Vulkan RT, Cores 2-4=Workers). */
+/* Deterministic 4-core AuthenticAMD CPUID with SSE/SSE2:
+ * Unlocks SC2's 4-thread render/culling/animation worker pool on PS4 Jaguar
+ * (Core 0=Main, Core 1=Vulkan RT, Cores 2-4=3 SC2 Workers, Core 5=Audio). */
 void recomp_cpuid(RecompCpu *cpu) {
     uint32_t leaf = cpu->eax;
     switch (leaf) {
@@ -1471,12 +1471,12 @@ void recomp_cpuid(RecompCpu *cpu) {
         break;
     case 0x00000001u:
         cpu->eax = 0x00700f01u; /* Family 16h (Jaguar) */
-        cpu->ebx = (2u << 16);  /* 2 logical processors */
+        cpu->ebx = (4u << 16);  /* 4 logical processors */
         cpu->ecx = 0x00000001u; /* SSE3 */
         cpu->edx = (1u << 4) | (1u << 15) | (1u << 23) | (1u << 25) | (1u << 26) | (1u << 28); /* TSC|CMOV|MMX|SSE|SSE2|HTT */
         break;
     case 0x00000004u:
-        cpu->eax = (1u << 26) | 1u; /* 2 cores */
+        cpu->eax = (3u << 26) | 1u; /* 4 cores */
         cpu->ebx = 0u;
         cpu->ecx = 0u;
         cpu->edx = 0u;
@@ -1496,7 +1496,7 @@ void recomp_cpuid(RecompCpu *cpu) {
     case 0x80000008u:
         cpu->eax = 0x00003028u;
         cpu->ebx = 0u;
-        cpu->ecx = 1u; /* NC = 1 -> 2 cores */
+        cpu->ecx = 3u; /* NC = 3 -> 4 cores */
         cpu->edx = 0u;
         break;
     default:

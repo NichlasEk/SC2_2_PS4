@@ -2040,6 +2040,11 @@ def lift_instruction(ins, func_addrs, local_labels, switch_targets, iat, unimpl_
     pc = ins.address
     next_pc = pc + ins.size
 
+    # Keep Havok hkCpuJobThreadPool single-threaded (m_numThreads = 0) while SC2's
+    # own render/culling/animation worker pool runs multi-core (4 threads on PS4 Jaguar).
+    if pc == 0x00c057dd and mnem == "sub":
+        return "cpu->eax = 0u; /* Keep Havok hkCpuJobThreadPool single-threaded (0 workers); SC2 render pool stays multi-core */"
+
     # Handle REP / REPNE / LOCK prefixes from ins.prefix
     rep_prefix = None
     is_lock = False
