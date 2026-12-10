@@ -1060,6 +1060,93 @@ NATIVE_MATH_OVERRIDES = {
     mem_w32(cpu, (uintptr_t)_node + 0x7cu, mem_r32(cpu, (uintptr_t)_node + 0x7cu) + 1u);
     cpu->esp += 4u;
 }""",  # SceneNode::UpdateWorldTransform (4x in #3 fn_00c963c0, 75x in render/sim)
+    0x009EBC20: """{
+    float _v = mem_rf32(cpu, (uintptr_t)cpu->esp + 4);
+    cpu->eax = (uint32_t)(int32_t)(_v > 0.0f ? (double)_v + 0.5 : (double)_v - 0.5);
+    cpu->esp += 8u;
+}""",  # Float::RoundToInt (113 sites, eliminates x87 fp_cw thrashing)
+    0x00A6AD60: """{
+    float _v = mem_rf32(cpu, (uintptr_t)cpu->esp + 4);
+    uint32_t _u = (uint32_t)_v;
+    if ((double)_u < (double)_v) _u++;
+    cpu->eax = _u;
+    cpu->esp += 8u;
+}""",  # Float::CeilToUInt (25 sites, eliminates x87 fp_cw thrashing)
+    0x011BB180: """{
+    static const float _id[6] = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+    memcpy(_mem + (uintptr_t)cpu->ecx, _id, 24);
+    cpu->esp += 4u;
+}""",  # Mat2x3::Identity (135 sites)
+    0x011BB250: """{
+    uint32_t _m = cpu->ecx, _out = mem_r32(cpu, (uintptr_t)cpu->esp + 4), _in = mem_r32(cpu, (uintptr_t)cpu->esp + 8);
+    float _x = mem_rf32(cpu, _in), _y = mem_rf32(cpu, (uintptr_t)_in + 4);
+    float _ox = mem_rf32(cpu, _m)*_x + mem_rf32(cpu, (uintptr_t)_m + 4)*_y + mem_rf32(cpu, (uintptr_t)_m + 8);
+    float _oy = mem_rf32(cpu, (uintptr_t)_m + 12)*_x + mem_rf32(cpu, (uintptr_t)_m + 16)*_y + mem_rf32(cpu, (uintptr_t)_m + 20);
+    mem_wf32(cpu, _out, _ox); mem_wf32(cpu, (uintptr_t)_out + 4, _oy);
+    cpu->esp += 12u;
+}""",  # Mat2x3::TransformPoint2D (47 sites)
+    0x009C1C80: """{
+    uint32_t _out = cpu->ecx, _in = cpu->edx;
+    float _s = mem_rf32(cpu, (uintptr_t)cpu->esp + 4);
+    mem_wf32(cpu, _out, mem_rf32(cpu, _in) * _s);
+    mem_wf32(cpu, (uintptr_t)_out + 4, mem_rf32(cpu, (uintptr_t)_in + 4) * _s);
+    mem_wf32(cpu, (uintptr_t)_out + 8, mem_rf32(cpu, (uintptr_t)_in + 8) * _s);
+    cpu->eax = _out;
+    cpu->esp += 8u;
+}""",  # Vec3::Scale (43 sites)
+    0x011BBD10: """{
+    static const float _ct[8] = { 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f };
+    memcpy(_mem + (uintptr_t)cpu->ecx, _ct, 32);
+    cpu->eax = cpu->ecx;
+    cpu->esp += 4u;
+}""",  # ColorTransform::Identity (38 sites)
+    0x009C1390: """{
+    uint32_t _v = cpu->ecx;
+    float _x = mem_rf32(cpu, _v), _y = mem_rf32(cpu, (uintptr_t)_v + 4), _z = mem_rf32(cpu, (uintptr_t)_v + 8);
+    fpu_push(cpu, (double)(_x*_x + _y*_y + _z*_z));
+    cpu->esp += 4u;
+}""",  # Vec3::LengthSq (30 sites)
+    0x009CEC60: """{
+    uint32_t _a = cpu->ecx, _b = mem_r32(cpu, (uintptr_t)cpu->esp + 4);
+    mem_wf32(cpu, _a, mem_rf32(cpu, _a) + mem_rf32(cpu, _b));
+    mem_wf32(cpu, (uintptr_t)_a + 4, mem_rf32(cpu, (uintptr_t)_a + 4) + mem_rf32(cpu, (uintptr_t)_b + 4));
+    mem_wf32(cpu, (uintptr_t)_a + 8, mem_rf32(cpu, (uintptr_t)_a + 8) + mem_rf32(cpu, (uintptr_t)_b + 8));
+    cpu->eax = _a;
+    cpu->esp += 8u;
+}""",  # Vec3::AddInPlace (20 sites)
+    0x00CD1F70: """{
+    uint32_t _src = mem_r32(cpu, (uintptr_t)cpu->esp + 4), _kv = mem_r32(cpu, (uintptr_t)cpu->esp + 8), _dst = mem_r32(cpu, (uintptr_t)cpu->esp + 12);
+    memcpy(_mem + (uintptr_t)_dst, _mem + (uintptr_t)_src, 24);
+    uint32_t _ax = (mem_r32(cpu, (uintptr_t)_kv + 4) >> 27) & 3u;
+    mem_w32(cpu, (uintptr_t)_dst + (uintptr_t)_ax * 4u, mem_r32(cpu, _kv));
+    cpu->eax = _dst;
+    cpu->esp += 16u;
+}""",  # AABB::SetMinAxis (25 sites)
+    0x00C96FB0: """{
+    uint32_t _src = mem_r32(cpu, (uintptr_t)cpu->esp + 4), _kv = mem_r32(cpu, (uintptr_t)cpu->esp + 8), _dst = mem_r32(cpu, (uintptr_t)cpu->esp + 12);
+    memcpy(_mem + (uintptr_t)_dst, _mem + (uintptr_t)_src, 24);
+    uint32_t _ax = (mem_r32(cpu, (uintptr_t)_kv + 4) >> 27) & 3u;
+    mem_w32(cpu, (uintptr_t)_dst + 12u + (uintptr_t)_ax * 4u, mem_r32(cpu, _kv));
+    cpu->eax = _dst;
+    cpu->esp += 16u;
+}""",  # AABB::SetMaxAxis (19 sites)
+    0x00801020: """{
+    float _a = mem_rf32(cpu, (uintptr_t)cpu->esp + 4), _b = mem_rf32(cpu, (uintptr_t)cpu->esp + 8);
+    fpu_push(cpu, (double)(_b > _a ? _b : _a));
+    cpu->esp += 12u;
+}""",  # Float::Max (16 sites)
+    0x00A465C0: """{
+    uint32_t _r = mem_r32(cpu, (uintptr_t)cpu->ecx + 484);
+    cpu->eax = _r ? _r : mem_r32(cpu, (uintptr_t)cpu->ecx + 480);
+    cpu->esp += 4u;
+}""",  # ActiveCamera/Viewport getter (30 sites, top of #1 hotspot fn_00a48650)
+    0x00C0FD00: """{
+    uint32_t _o = cpu->ecx, _a0 = mem_r32(cpu, (uintptr_t)cpu->esp + 4), _a1 = mem_r32(cpu, (uintptr_t)cpu->esp + 8), _a2 = mem_r32(cpu, (uintptr_t)cpu->esp + 12);
+    if (_a0) memcpy(_mem + (uintptr_t)_a0, _mem + (uintptr_t)_o + 44, 16);
+    if (_a1) mem_w32(cpu, _a1, mem_r32(cpu, (uintptr_t)_o + 60));
+    if (_a2) mem_w32(cpu, _a2, mem_r32(cpu, (uintptr_t)_o + 64));
+    cpu->esp += 16u;
+}""",  # ViewportRect getter (top of #1 hotspot fn_00a48650)
 }
 HOOKED_TARGETS = frozenset({
     0x010412d1,  # pre_c_init CLR check
