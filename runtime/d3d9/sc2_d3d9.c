@@ -80,14 +80,25 @@ static uint32_t m_ok(CPU *c, uint32_t s, const uint32_t *a) { (void)c; (void)s; 
 static uint32_t m_zero(CPU *c, uint32_t s, const uint32_t *a) { (void)c; (void)s; (void)a; return 0; }
 static uint32_t m_one(CPU *c, uint32_t s, const uint32_t *a) { (void)c; (void)s; (void)a; return 1; }
 static uint32_t m_AddRef(CPU *c, uint32_t s, const uint32_t *a)
-{ (void)c; (void)a; uint32_t r = rd32(s + O_REF) + 1; wr32(s + O_REF, r); return r; }
+{
+    (void)c; (void)a;
+    volatile uint32_t *p = (volatile uint32_t *)GPTR(s + O_REF);
+    return __atomic_add_fetch(p, 1u, __ATOMIC_ACQ_REL);
+}
 static void liberable(uint32_t s);              /* V5.1, plus bas : référence tombée à zéro */
 static int liberer_actif(void);
 static uint32_t m_Release(CPU *c, uint32_t s, const uint32_t *a)
 {
-    (void)c; (void)a; uint32_t r0 = rd32(s + O_REF), r = r0 ? r0 - 1 : 0; wr32(s + O_REF, r);
-    if (r0 == 1 && liberer_actif()) liberable(s);   /* V5.1 : 1 → 0 seulement (un Release de trop ne relibère rien) */
-    return r;
+    (void)c; (void)a;
+    volatile uint32_t *p = (volatile uint32_t *)GPTR(s + O_REF);
+    uint32_t r0 = __atomic_load_n(p, __ATOMIC_RELAXED);
+    while (r0 > 0u) {
+        if (__atomic_compare_exchange_n(p, &r0, r0 - 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            if (r0 == 1u && liberer_actif()) liberable(s);
+            return r0 - 1u;
+        }
+    }
+    return 0u;
 }
 static uint32_t m_QueryInterface(CPU *c, uint32_t s, const uint32_t *a)
 { (void)c; if (A(1)) wr32(A(1), s); m_AddRef(c, s, a); return 0; }

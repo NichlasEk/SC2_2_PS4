@@ -252,7 +252,9 @@ static int rt_try_enqueue_tex_reupload(uint64_t cle, int genre, uint32_t w, uint
 static void *rt_worker_main(void *arg)
 {
     (void)arg;
-    LOG("[RT] PS4 Render Thread started (ring=%u slots, staging=2x%u MiB WB_ONION)",
+    extern void ps4_pin_cores(uint64_t mask);
+    ps4_pin_cores(0x02u); /* Pin Vulkan Render Thread to Jaguar Core 1 */
+    LOG("[RT] PS4 Render Thread started (core=1, ring=%u slots, staging=2x%u MiB WB_ONION)",
         RT_RING_CAP, RT_STAGE_HALF >> 20);
     for (;;) {
         uint64_t t = __atomic_load_n(&g_rt.tail, __ATOMIC_RELAXED);

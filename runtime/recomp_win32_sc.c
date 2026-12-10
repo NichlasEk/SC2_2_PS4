@@ -420,6 +420,8 @@ void recomp_init_thread_teb(RecompCpu *tcpu) {
     mem_w32(tcpu, teb + 0x04u, tcpu->esp);
     mem_w32(tcpu, teb + 0x08u, tcpu->esp > 0x100000u ? tcpu->esp - 0x100000u : 0u);
     mem_w32(tcpu, teb + 0x18u, teb);
+    mem_w32(tcpu, teb + 0x20u, 1000u);
+    mem_w32(tcpu, teb + 0x24u, recomp_cur_tid());
     mem_w32(tcpu, teb + 0x2Cu, tls_arr);
     mem_w32(tcpu, tls_arr + 0x00u, tls_s0);
     if (0x034c8000u + 0x217au <= tcpu->mem_size) {
@@ -430,6 +432,7 @@ void recomp_init_thread_teb(RecompCpu *tcpu) {
 static void *sc_guest_thread_trampoline(void *arg) {
     ScThreadArgs a = *(ScThreadArgs *)arg;
     free(arg);
+    ps4_pin_cores(0x1Cu); /* PS4 Jaguar Cores 2-4 for SC2 guest workers */
     RecompCpu tcpu;
     memset(&tcpu, 0, sizeof(tcpu));
     tcpu.mem = a.mem;
@@ -437,7 +440,9 @@ static void *sc_guest_thread_trampoline(void *arg) {
     tcpu.esp = a.stack_top;
     tcpu.heap_cursor = 0x04000000u;
     tcpu.fp_cw = 0x037Fu;
+    tcpu.mxcsr = 0x1F80u;
     tcpu.fs0 = 0xFFFFFFFFu;
+    g_recomp_tid_override = a.tid;
     recomp_init_thread_teb(&tcpu);
     push32(&tcpu, a.param);
     push32(&tcpu, RECOMP_RETURN_SENTINEL);

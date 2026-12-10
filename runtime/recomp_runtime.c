@@ -1,5 +1,7 @@
 #ifdef __PS4__
 #include "ps4_guest_profile.h"
+#include <orbis/libkernel.h>
+extern void ps4_trace(const char *msg);
 #endif
 #include "recomp_import_handlers.h"
 #include "recomp_cpu.h"
@@ -669,7 +671,10 @@ static inline void dispatch_cache_store(uint64_t *slot, uint32_t addr, RecompLif
  * with a real recursive pthread mutex so worker threads can never corrupt the heap.
  * Wrapped as normal RecompLiftedFn entries so they hit dispatch_cache directly! */
 static pthread_mutex_t g_dlm_mtx;
+static pthread_mutex_t g_d3d9_com_mtx;
 static int g_dlm_inited = 0;
+volatile uint32_t g_mt_active_job = 0;
+volatile int g_mt_worker_in = 0;
 static RecompLiftedFn g_dlm_fn[5];
 static const uint32_t g_dlm_addr[5] = {
     0x009b9f20u, 0x009ba140u, 0x009ba3d0u, 0x009ba8e0u, 0x009bab20u
@@ -684,6 +689,7 @@ static void dlm_init(void)
         pthread_mutexattr_init(&a);
         pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
         pthread_mutex_init(&g_dlm_mtx, &a);
+        pthread_mutex_init(&g_d3d9_com_mtx, &a);
         pthread_mutexattr_destroy(&a);
         for (int k = 0; k < 5; ++k) {
             size_t lo = 0, hi = g_recomp_dispatch_count;
@@ -907,8 +913,24 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
     if (addr >= 0xF2000000u && addr < 0xF2100000u) {
         extern void sc2_set_active_cpu(RecompCpu *cpu);
         extern int  sc2_com_call(RecompCpu *cpu, uint32_t va);
+        extern pthread_t g_recomp_main_thread;
+        dlm_init();
+#ifdef __PS4__
+        if (!pthread_equal(pthread_self(), g_recomp_main_thread)) {
+            static volatile int s_offmain_logged = 0;
+            if (__atomic_fetch_add(&s_offmain_logged, 1, __ATOMIC_RELAXED) < 16) {
+                extern uint32_t recomp_cur_tid(void);
+                char om[128];
+                snprintf(om, sizeof(om), "[D3D9-OFF-MAIN] tid=%u va=0x%08x", recomp_cur_tid(), addr);
+                ps4_trace(om);
+            }
+        }
+#endif
+        pthread_mutex_lock(&g_d3d9_com_mtx);
         sc2_set_active_cpu(cpu);
-        if (sc2_com_call(cpu, addr)) return;
+        int handled = sc2_com_call(cpu, addr);
+        pthread_mutex_unlock(&g_d3d9_com_mtx);
+        if (handled) return;
     }
     if (addr >= RECOMP_COM_TRAMPOLINE_BASE && addr < RECOMP_RETURN_SENTINEL) {
         uint32_t idx = (addr - RECOMP_COM_TRAMPOLINE_BASE) >> 2;
@@ -1017,6 +1039,18 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         fprintf(stderr, " 0x%08x", g_call_ring[(g_call_ring_pos - k) & 15u]);
     }
     fprintf(stderr, "\n");
+#ifdef __PS4__
+    {
+        extern uint32_t recomp_cur_tid(void);
+        char um[256];
+        snprintf(um, sizeof(um), "[UNKNOWN-TARGET] tid=%u target=0x%08x esp=0x%08x ret=0x%08x eax=%08x ecx=%08x",
+                 recomp_cur_tid(), addr, cpu->esp,
+                 (cpu->esp <= cpu->mem_size - 4u) ? mem_r32(cpu, cpu->esp) : 0u,
+                 cpu->eax, cpu->ecx);
+        ps4_trace(um);
+        recomp_dump_call_ring();
+    }
+#endif
     cpu->exit_code = 2;
     recomp_halt(cpu);
 }
@@ -1031,6 +1065,15 @@ __attribute__((noinline)) void recomp_call(RecompCpu *cpu, uint32_t addr)
     if (cpu->esp < 0x01000000u) {
         fprintf(stderr, "[recomp] BAD ESP 0x%08x (ebp=0x%08x ret=0x%08x) entering 0x%08x (call #%llu)\n",
                 cpu->esp, cpu->ebp, mem_r32(cpu, cpu->esp), addr, (unsigned long long)cpu->call_count);
+#ifdef __PS4__
+        {
+            extern uint32_t recomp_cur_tid(void);
+            char bm[200];
+            snprintf(bm, sizeof(bm), "[BAD-ESP] tid=%u esp=0x%08x ebp=0x%08x target=0x%08x",
+                     recomp_cur_tid(), cpu->esp, cpu->ebp, addr);
+            ps4_trace(bm);
+        }
+#endif
         recomp_dump_call_ring();
         recomp_halt(cpu);
         return;
@@ -1406,8 +1449,17 @@ void sc2_ps4_profile_guest(RecompCpu *cpu)
 }
 #endif
 
-/* Deterministic 1-core AuthenticAMD CPUID with SSE/SSE2:
- * Enables MSVC CRT SSE2 math paths without spawning SC2's unsafe MT render pool. */
+void ps4_pin_cores(uint64_t mask) {
+#ifdef __PS4__
+    scePthreadSetaffinity(scePthreadSelf(), mask);
+#else
+    (void)mask;
+#endif
+}
+
+/* Deterministic 2-core AuthenticAMD CPUID with SSE/SSE2:
+ * Unlocks SC2's multi-threaded render/culling/animation worker pool on PS4 Jaguar
+ * with isolated core affinity (Core 0=Main, Core 1=Vulkan RT, Cores 2-4=Workers). */
 void recomp_cpuid(RecompCpu *cpu) {
     uint32_t leaf = cpu->eax;
     switch (leaf) {
@@ -1419,12 +1471,12 @@ void recomp_cpuid(RecompCpu *cpu) {
         break;
     case 0x00000001u:
         cpu->eax = 0x00700f01u; /* Family 16h (Jaguar) */
-        cpu->ebx = (1u << 16);  /* 1 logical processor */
+        cpu->ebx = (2u << 16);  /* 2 logical processors */
         cpu->ecx = 0x00000001u; /* SSE3 */
-        cpu->edx = (1u << 4) | (1u << 15) | (1u << 23) | (1u << 25) | (1u << 26); /* TSC|CMOV|MMX|SSE|SSE2 */
+        cpu->edx = (1u << 4) | (1u << 15) | (1u << 23) | (1u << 25) | (1u << 26) | (1u << 28); /* TSC|CMOV|MMX|SSE|SSE2|HTT */
         break;
     case 0x00000004u:
-        cpu->eax = 1u; /* 1 core */
+        cpu->eax = (1u << 26) | 1u; /* 2 cores */
         cpu->ebx = 0u;
         cpu->ecx = 0u;
         cpu->edx = 0u;
@@ -1444,7 +1496,7 @@ void recomp_cpuid(RecompCpu *cpu) {
     case 0x80000008u:
         cpu->eax = 0x00003028u;
         cpu->ebx = 0u;
-        cpu->ecx = 0u; /* NC = 0 -> 1 core */
+        cpu->ecx = 1u; /* NC = 1 -> 2 cores */
         cpu->edx = 0u;
         break;
     default:

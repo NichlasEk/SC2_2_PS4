@@ -96,6 +96,17 @@ static void *ps4_hang_watchdog_thread(void *arg) {
     return NULL;
 }
 static void ps4_crash_sig(int sig) {
+    extern uint32_t recomp_cur_tid(void);
+    extern void recomp_dump_call_ring(void);
+    extern volatile uint32_t g_mt_active_job;
+    extern volatile int g_mt_worker_in;
+    char m0[200];
+    snprintf(m0, sizeof(m0), "[CRASH-RAW] sig=%d tid=%u frame=%llu draw_stage=%d job=0x%08x win=%d phase=%s",
+             sig, recomp_cur_tid(), (unsigned long long)g_ps4_wd_frame,
+             g_ps4_draw_stage, (unsigned)g_mt_active_job, g_mt_worker_in,
+             g_ps4_wd_phase ? g_ps4_wd_phase : "?");
+    ps4_trace(m0);
+    recomp_dump_call_ring();
     void **fp = (void **)__builtin_frame_address(0);
     uintptr_t bt[6] = { 0 };
     for (int i = 0; i < 6 && fp && ((uintptr_t)fp & 7u) == 0 && (uintptr_t)fp > 0x10000u; ++i) {
@@ -110,8 +121,6 @@ static void ps4_crash_sig(int sig) {
              (unsigned long)bt[0], (unsigned long)bt[1], (unsigned long)bt[2],
              (unsigned long)bt[3], (unsigned long)bt[4], (unsigned long)bt[5]);
     ps4_trace(m);
-    extern void recomp_dump_call_ring(void);
-    recomp_dump_call_ring();
     _exit(128 + sig);
 }
 #endif
@@ -143,6 +152,7 @@ int main(int argc, char **argv) {
         setvbuf(stdout, NULL, _IONBF, 0);
     }
     ps4_trace("[1] SC2 main() entered");
+    ps4_pin_cores(0x01u); /* Pin SC2 Main Thread to Jaguar Core 0 */
     {
         pthread_t wd_tid;
         if (pthread_create(&wd_tid, NULL, ps4_hang_watchdog_thread, NULL) == 0) {
@@ -267,7 +277,10 @@ int main(int argc, char **argv) {
     mem_w32(&cpu, cpu.fs_teb + 0x00u, 0xFFFFFFFFu);
     mem_w32(&cpu, cpu.fs_teb + 0x04u, RECOMP_STACK_TOP);
     mem_w32(&cpu, cpu.fs_teb + 0x08u, RECOMP_STACK_TOP - 0x01000000u);
+    extern uint32_t recomp_cur_tid(void);
     mem_w32(&cpu, cpu.fs_teb + 0x18u, cpu.fs_teb);
+    mem_w32(&cpu, cpu.fs_teb + 0x20u, 1000u);
+    mem_w32(&cpu, cpu.fs_teb + 0x24u, recomp_cur_tid());
     mem_w32(&cpu, cpu.fs_teb + 0x2Cu, tls_array_va);
     mem_w32(&cpu, tls_array_va + 0x00u, tls_slot0_va);
 

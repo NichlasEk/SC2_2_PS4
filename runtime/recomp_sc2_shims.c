@@ -438,6 +438,13 @@ static void trace_worker(uint32_t tid, uint32_t entry, const char *event, int st
 static void *sc2_beginthreadex_entry(void *arg) {
     Sc2ThreadArgs *ta = (Sc2ThreadArgs *)arg;
     extern void recomp_init_thread_teb(RecompCpu *tcpu);
+    extern __thread uint32_t g_recomp_tid_override;
+    ps4_pin_cores(0x1Cu); /* PS4 Jaguar Cores 2-4 for SC2 guest workers */
+    ta->cpu.fp_top = 0;
+    ta->cpu.fp_sw = 0;
+    ta->cpu.fp_cw = 0x037Fu;
+    ta->cpu.mxcsr = 0x1F80u;
+    g_recomp_tid_override = ta->tid;
 #ifdef __PS4__
     trace_worker(ta->tid, ta->start_va, "start", 0);
 #endif
@@ -738,36 +745,45 @@ int recomp_sc2_dispatch(RecompCpu *cpu, uint32_t imp_idx, const char *dll, const
         }
         if (strcmp(name, "InterlockedCompareExchange") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_28, __ATOMIC_RELAXED); L_sc2_28:;
             uint32_t dst = arg32(cpu, 0), exch = arg32(cpu, 1), comp = arg32(cpu, 2);
-            uint32_t old = (dst && dst + 4u <= cpu->mem_size) ? mem_r32(cpu, dst) : 0u;
-            if (old == comp && dst && dst + 4u <= cpu->mem_size) mem_w32(cpu, dst, exch);
+            uint32_t old = comp;
+            if (dst && dst + 4u <= cpu->mem_size) {
+                __atomic_compare_exchange_n((volatile uint32_t *)(cpu->mem + dst), &old, exch, 0,
+                                            __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+            } else {
+                old = 0u;
+            }
             stdcall_ret(cpu, 3, old);
             return 1;
         }
         if (strcmp(name, "InterlockedExchange") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_29, __ATOMIC_RELAXED); L_sc2_29:;
             uint32_t dst = arg32(cpu, 0), val = arg32(cpu, 1);
-            uint32_t old = (dst && dst + 4u <= cpu->mem_size) ? mem_r32(cpu, dst) : 0u;
-            if (dst && dst + 4u <= cpu->mem_size) mem_w32(cpu, dst, val);
+            uint32_t old = (dst && dst + 4u <= cpu->mem_size)
+                ? __atomic_exchange_n((volatile uint32_t *)(cpu->mem + dst), val, __ATOMIC_SEQ_CST)
+                : 0u;
             stdcall_ret(cpu, 2, old);
             return 1;
         }
         if (strcmp(name, "InterlockedIncrement") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_30, __ATOMIC_RELAXED); L_sc2_30:;
             uint32_t dst = arg32(cpu, 0);
-            uint32_t nv = 0;
-            if (dst && dst + 4u <= cpu->mem_size) { nv = mem_r32(cpu, dst) + 1u; mem_w32(cpu, dst, nv); }
+            uint32_t nv = (dst && dst + 4u <= cpu->mem_size)
+                ? __atomic_add_fetch((volatile uint32_t *)(cpu->mem + dst), 1u, __ATOMIC_SEQ_CST)
+                : 0u;
             stdcall_ret(cpu, 1, nv);
             return 1;
         }
         if (strcmp(name, "InterlockedDecrement") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_31, __ATOMIC_RELAXED); L_sc2_31:;
             uint32_t dst = arg32(cpu, 0);
-            uint32_t nv = 0;
-            if (dst && dst + 4u <= cpu->mem_size) { nv = mem_r32(cpu, dst) - 1u; mem_w32(cpu, dst, nv); }
+            uint32_t nv = (dst && dst + 4u <= cpu->mem_size)
+                ? __atomic_sub_fetch((volatile uint32_t *)(cpu->mem + dst), 1u, __ATOMIC_SEQ_CST)
+                : 0u;
             stdcall_ret(cpu, 1, nv);
             return 1;
         }
         if (strcmp(name, "InterlockedExchangeAdd") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_sc2_lbl[imp_idx], &&L_sc2_32, __ATOMIC_RELAXED); L_sc2_32:;
             uint32_t dst = arg32(cpu, 0), val = arg32(cpu, 1);
-            uint32_t old = 0;
-            if (dst && dst + 4u <= cpu->mem_size) { old = mem_r32(cpu, dst); mem_w32(cpu, dst, old + val); }
+            uint32_t old = (dst && dst + 4u <= cpu->mem_size)
+                ? __atomic_fetch_add((volatile uint32_t *)(cpu->mem + dst), val, __ATOMIC_SEQ_CST)
+                : 0u;
             stdcall_ret(cpu, 2, old);
             return 1;
         }
