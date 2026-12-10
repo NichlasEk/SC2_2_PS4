@@ -601,8 +601,12 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
             ovl_px_text(rgba, w, h, mx0 + 20, iy + 2, 1, ">", ovl_pack_rgba(255, 240, 120, 255));
         }
         uint32_t col = sel ? ovl_pack_rgba(255, 255, 235, 255)
-                     : (i == 7 ? ovl_pack_rgba(90, 225, 255, 255)
+                     : (i == 7 ? (strstr(l7, "ON") ? ovl_pack_rgba(110, 255, 160, 255) : ovl_pack_rgba(90, 225, 255, 255))
                      : (i == 8 ? ovl_pack_rgba(255, 165, 140, 255) : ovl_pack_rgba(205, 222, 240, 255)));
+        if (i == 7) {
+            uint32_t dotc = strstr(l7, "ON") ? ovl_pack_rgba(70, 255, 140, 255) : ovl_pack_rgba(56, 189, 248, 220);
+            ovl_px_rect(rgba, w, h, mx1 - 28, iy + 2, mx1 - 20, iy + 10, dotc);
+        }
         ovl_px_text(rgba, w, h, mx0 + 30, iy + 2, 1, labels[i], col);
     }
 

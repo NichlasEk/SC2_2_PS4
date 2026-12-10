@@ -20,11 +20,13 @@ static int          g_es_online = 0;
 static int          g_es_auto_room = 0;
 static uint32_t     g_es_peer_id = 0;
 static uint32_t     g_es_room_id = 0;
+static uint16_t     g_es_room_code = 0;
 static uint8_t      g_es_room_players = 0;
 static uint8_t      g_es_room_max = 0;
 static uint8_t      g_es_in_match = 0;
 static uint32_t     g_es_tick = 0;
-static char         g_es_host[64] = "192.168.32.1";
+static int          g_es_has_manual_host = 0;
+static char         g_es_host[64] = "";
 static uint16_t     g_es_port = (uint16_t)ES_DEFAULT_TCP_PORT;
 static char         g_es_name[ES_MAX_NAME] =
 #ifdef __PS4__
@@ -58,7 +60,10 @@ static void parse_host_port(const char *spec) {
         int p = atoi(colon + 1);
         if (p > 0 && p < 65536) g_es_port = (uint16_t)p;
     }
-    if (tmp[0]) snprintf(g_es_host, sizeof(g_es_host), "%s", tmp);
+    if (tmp[0] && strcmp(tmp, "auto") != 0) {
+        snprintf(g_es_host, sizeof(g_es_host), "%s", tmp);
+        g_es_has_manual_host = 1;
+    }
 }
 
 static void load_config(int *want_autoconnect) {
@@ -96,6 +101,24 @@ static int connect_now(void) {
     if (!g_es) g_es = es_client_create();
     if (!g_es) return -1;
 
+    /* If no manual Internet/LAN host was set, auto-discover on LAN (UDP :24802)! */
+    if (!g_es_has_manual_host || !g_es_host[0]) {
+        es_log("[euthersphere] Auto-scanning LAN for EutherSphere server (UDP :24802)...");
+        es_server_info_t found[2];
+        int n = es_discover_lan(found, 2, 0u, 300);
+        if (n > 0) {
+            snprintf(g_es_host, sizeof(g_es_host), "%s", found[0].host);
+            g_es_port = found[0].tcp_port;
+            char dbuf[160];
+            snprintf(dbuf, sizeof(dbuf), "[euthersphere] Found '%s' at %s:%u!",
+                     found[0].server_name, g_es_host, g_es_port);
+            es_log(dbuf);
+        } else {
+            es_log("[euthersphere] No LAN server found (put host:port in /data/sc2/euthersphere.txt for Internet)");
+            return -1;
+        }
+    }
+
 #ifdef __PS4__
     es_platform_t plat = ES_PLATFORM_PS4;
 #elif defined(_WIN32)
@@ -132,6 +155,7 @@ int sc2_es_toggle_connect(void) {
         g_es_online = 0;
         g_es_peer_id = 0;
         g_es_room_id = 0;
+        g_es_room_code = 0;
         g_es_room_players = 0;
         g_es_in_match = 0;
         es_log("[euthersphere] Disconnected");
@@ -195,11 +219,12 @@ void sc2_es_pump(void) {
 
         case ES_EVT_ROOM_STATE:
             g_es_room_id      = ev.u.room_state.room_id;
+            g_es_room_code    = ev.u.room_state.room_code;
             g_es_room_players = ev.u.room_state.player_count;
             g_es_room_max     = ev.u.room_state.max_players;
             g_es_in_match     = ev.u.room_state.in_match;
-            snprintf(msg, sizeof(msg), "[euthersphere] Room #%u '%s' (%u/%u players)",
-                     g_es_room_id, ev.u.room_state.room_name, g_es_room_players, g_es_room_max);
+            snprintf(msg, sizeof(msg), "[euthersphere] Room #%u [CODE %u] '%s' (%u/%u players)",
+                     g_es_room_id, g_es_room_code, ev.u.room_state.room_name, g_es_room_players, g_es_room_max);
             es_log(msg);
             break;
 
@@ -242,12 +267,12 @@ void sc2_es_pump(void) {
 void sc2_es_status_line(char *out, size_t cap) {
     if (!out || !cap) return;
     if (g_es_online && g_es_room_id) {
-        snprintf(out, cap, "EUTHERSPHERE: ONLINE #%u RM#%u (%u/%u)",
-                 g_es_peer_id, g_es_room_id, g_es_room_players, g_es_room_max);
+        snprintf(out, cap, "EUTHERSPHERE: ON  CODE %u (%u/%u)",
+                 g_es_room_code, g_es_room_players, g_es_room_max);
     } else if (g_es_online) {
         snprintf(out, cap, "EUTHERSPHERE: ONLINE #%u (LOBBY)", g_es_peer_id);
     } else {
-        snprintf(out, cap, "EUTHERSPHERE: OFFLINE (X CONNECT)");
+        snprintf(out, cap, "EUTHERSPHERE: LAN AUTO-SCAN (X)");
     }
 }
 
