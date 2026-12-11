@@ -30,6 +30,9 @@ typedef struct {
 
 static const Sc2MapEntry g_sc2_maps[] = {
     { "00 MAIN MENU (NORMAL START)",   NULL                          },
+    { "1V1 LOST TEMPLE (MELEE)",       "Melee/LostTemple.SC2Map"     },
+    { "1V1 STEPPES OF WAR (MELEE)",    "Melee/SteppesOfWar.SC2Map"   },
+    { "1V1 BLISTERING SANDS (MELEE)",  "Melee/BlisteringSands.SC2Map"},
     { "01 LIBERATION DAY (TRAYNOR01)", "Campaign/TRaynor01.SC2Map"   },
     { "02 THE OUTLAWS (TRAYNOR02)",    "Campaign/TRaynor02.SC2Map"   },
     { "03 ZERO HOUR (TRAYNOR03)",      "Campaign/TRaynor03.SC2Map"   },
@@ -652,7 +655,13 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
         sc2_es_get_lobby(&lb);
         static const char *es_races[4]  = { "TERRAN", "PROTOSS", "ZERG", "RANDOM" };
         static const char *es_speeds[3] = { "NORMAL", "FAST", "FASTER" };
-        static const char *es_modes[2]  = { "CO-OP MIRROR", "1V1 MELEE" };
+        static const char *es_modes[2]  = { "CO-OP CAMPAIGN", "1V1 SKIRMISH" };
+        uint32_t race_cols[4] = {
+            ovl_pack_rgba(90, 225, 255, 255),  /* Terran Cyan */
+            ovl_pack_rgba(255, 215, 80, 255),  /* Protoss Gold */
+            ovl_pack_rgba(225, 115, 255, 255), /* Zerg Purple */
+            ovl_pack_rgba(240, 245, 255, 255), /* Random White */
+        };
 
         int px0 = 64, py0 = 26, px1 = 576, py1 = 336;
         ovl_px_rect(rgba, w, h, px0 - 2, py0 - 2, px1 + 2, py1 + 2, ovl_pack_rgba(40, 210, 255, 245));
@@ -703,8 +712,10 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
         snprintf(r3, sizeof(r3), "RACE:   < %s >", es_races[lb.local_race & 3]);
         snprintf(r4, sizeof(r4), "SPEED:  < %s >", es_speeds[lb.game_speed % 3]);
         snprintf(r5, sizeof(r5), "STATUS: < %s >  [X TOGGLE]", lb.local_ready ? "READY" : "NOT READY");
-        if (lb.online && lb.player_count >= 2)
-            snprintf(r6, sizeof(r6), ">>> LAUNCH MATCH (%u/%u READY) <<<", lb.player_count, lb.max_players);
+        if (lb.online && lb.in_match)
+            snprintf(r6, sizeof(r6), ">>> MATCH LIVE! (PRESS O TO PLAY) <<<");
+        else if (lb.online && lb.player_count >= 2)
+            snprintf(r6, sizeof(r6), ">>> LAUNCH %s (%u/%u) <<<", es_modes[lb.match_mode & 1], lb.player_count, lb.max_players);
         else
             snprintf(r6, sizeof(r6), "LAUNCH MATCH (NEED 2/2 PLAYERS)");
 
@@ -713,14 +724,15 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
             int iy = py0 + 104 + i * 24;
             int sel = (i == g_ovl_es_cursor);
             if (sel) {
-                uint32_t bg = (i == 6 && lb.online && lb.player_count >= 2)
+                uint32_t bg = (i == 6 && lb.online && (lb.in_match || lb.player_count >= 2))
                             ? ovl_pack_rgba(20, 130, 75, 240)
                             : ovl_pack_rgba(24, 110, 175, 235);
                 ovl_px_rect(rgba, w, h, px0 + 12, iy - 3, px1 - 12, iy + 15, bg);
                 ovl_px_text(rgba, w, h, px0 + 18, iy + 2, 1, ">", ovl_pack_rgba(255, 240, 120, 255));
             }
             uint32_t col = sel ? ovl_pack_rgba(255, 255, 235, 255)
-                         : (i == 6 && lb.online && lb.player_count >= 2) ? ovl_pack_rgba(120, 255, 165, 255)
+                         : (i == 3) ? race_cols[lb.local_race & 3]
+                         : (i == 6 && lb.online && (lb.in_match || lb.player_count >= 2)) ? ovl_pack_rgba(120, 255, 165, 255)
                          : ovl_pack_rgba(205, 224, 242, 255);
             ovl_px_text(rgba, w, h, px0 + 28, iy + 2, 1, rows[i], col);
         }

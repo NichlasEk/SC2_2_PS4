@@ -20,6 +20,7 @@ extracted/
 # Generated recompiled C99 code & build artifacts
 generated/
 build/
+build-gcc/
 build-ps4/
 __pycache__/
 *.pyc

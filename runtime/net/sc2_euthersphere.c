@@ -21,6 +21,8 @@ extern uint32_t recomp_heap_alloc(RecompCpu *cpu, uint32_t size, int zero);
 #define ES_NETSESSION_TRAMP_BASE 0xF20F0200u
 #define ES_CLOCAL_VTBL_VA        0x014a0db8u
 #define ES_BUNDLE_RING_SZ        16u
+#define ES_MATCH_COOP_MIRROR     0u
+#define ES_MATCH_MELEE_1V1       1u
 
 static es_client_t *g_es = NULL;
 static int          g_es_inited = 0;
@@ -37,6 +39,11 @@ static uint8_t      g_es_game_speed = 0;
 static uint8_t      g_es_match_mode = 0;
 static uint8_t      g_es_local_race = 0;
 static uint8_t      g_es_local_ready = 1;
+static uint8_t      g_es_local_slot = 0;
+static uint32_t     g_es_random_seed = 0;
+static int          g_es_env_race = -1;
+static int          g_es_env_mode = -1;
+static int          g_es_applied_env_prefs = 0;
 static char         g_es_map_name[64] = "Campaign/TRaynor01.SC2Map";
 static sc2_es_peer_view_t g_es_peers[4];
 static int          g_es_match_requested = 0;
@@ -138,6 +145,20 @@ static void load_config(int *want_autoconnect) {
     const char *env_name = getenv("EUTHERSPHERE_NAME");
     if (env_name && *env_name) {
         snprintf(g_es_name, sizeof(g_es_name), "%s", env_name);
+    }
+    const char *env_race = getenv("EUTHERSPHERE_RACE");
+    if (env_race && *env_race) {
+        if (env_race[0] == 'z' || env_race[0] == 'Z') g_es_env_race = (int)ES_RACE_ZERG;
+        else if (env_race[0] == 'p' || env_race[0] == 'P') g_es_env_race = (int)ES_RACE_PROTOSS;
+        else if (env_race[0] == 'r' || env_race[0] == 'R') g_es_env_race = (int)ES_RACE_RANDOM;
+        else g_es_env_race = (int)ES_RACE_TERRAN;
+    }
+    const char *env_mode = getenv("EUTHERSPHERE_MODE");
+    if (env_mode && *env_mode) {
+        if (strstr(env_mode, "skirmish") || strstr(env_mode, "melee") || strstr(env_mode, "1v1"))
+            g_es_env_mode = (int)ES_MATCH_MELEE_1V1;
+        else
+            g_es_env_mode = (int)ES_MATCH_COOP_MIRROR;
     }
 #endif
 }
@@ -287,6 +308,14 @@ void sc2_es_pump(void) {
                 if (ev.u.room_state.players[i].peer_id == g_es_peer_id) {
                     g_es_local_race  = ev.u.room_state.players[i].race;
                     g_es_local_ready = ev.u.room_state.players[i].ready;
+                    g_es_local_slot  = i;
+                }
+            }
+            if (!g_es_applied_env_prefs && g_es_room_id != 0) {
+                g_es_applied_env_prefs = 1;
+                if (g_es_env_race >= 0) es_set_race(g_es, (es_race_t)g_es_env_race);
+                if (g_es_env_mode >= 0 && g_es_host_id == g_es_peer_id) {
+                    es_update_settings(g_es, g_es_map_name, (es_game_speed_t)g_es_game_speed, (es_match_mode_t)g_es_env_mode);
                 }
             }
             snprintf(msg, sizeof(msg), "[euthersphere] Room #%u [CODE %u] '%s' (%u/%u players)",
@@ -303,8 +332,11 @@ void sc2_es_pump(void) {
         case ES_EVT_MATCH_STARTED:
             ls_reset_session();
             g_es_in_match = 1;
-            snprintf(msg, sizeof(msg), "[euthersphere] MATCH STARTED room=#%u seed=0x%08x (LOCKSTEP ACTIVE!)",
-                     ev.u.match_started.room_id, ev.u.match_started.random_seed);
+            g_es_random_seed = ev.u.match_started.random_seed;
+            snprintf(msg, sizeof(msg), "[euthersphere] MATCH STARTED room=#%u mode=%s slot=%u seed=0x%08x (LOCKSTEP ACTIVE!)",
+                     ev.u.match_started.room_id,
+                     g_es_match_mode == ES_MATCH_MELEE_1V1 ? "1v1-SKIRMISH" : "CO-OP-MIRROR",
+                     (unsigned)g_es_local_slot, g_es_random_seed);
             es_log(msg);
             break;
 
@@ -366,7 +398,7 @@ void sc2_es_maybe_hook_netsession(RecompCpu *cpu) {
             g_es_ns_vtbl = recomp_heap_alloc(cpu, 32u * 4u, 1);
             for (uint32_t i = 0; i < 32u; ++i) {
                 uint32_t orig_fn = mem_r32(cpu, ES_CLOCAL_VTBL_VA + i * 4u);
-                if (i == 8u || i == 21u || i == 22u || i == 23u) {
+                if (i == 8u || i == 21u || i == 22u || i == 23u || i == 28u) {
                     mem_w32(cpu, g_es_ns_vtbl + i * 4u, ES_NETSESSION_TRAMP_BASE + i * 4u);
                 } else {
                     mem_w32(cpu, g_es_ns_vtbl + i * 4u, orig_fn);
@@ -463,13 +495,27 @@ static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
 
     uint32_t out_msg = mem_r32(cpu, out_ptr_va);
     if (cpu->eax == 0u && out_msg >= 0x10000u && out_msg + 0x20u <= cpu->mem_size) {
-        /* Execute remote command via CGameSession::EnqueueCommand (0x00a16070) */
+        /* Execute remote command via CGameSession:
+         *  - CO-OP MIRROR: fn_00a16070(gs, out_msg) shares Player 1 control between PC & PS4.
+         *  - 1V1 SKIRMISH: stamp remote player's exact slot & playerId (slot + 1) and enqueue
+         *    via fn_00a15ee0(gs, out_msg) so P1 & P2 command separate bases & armies! */
         uint32_t gs = mem_r32(cpu, 0x01777020u);
         if (gs >= 0x10000u && gs + 0x13700u <= cpu->mem_size) {
-            push32(cpu, out_msg);
-            cpu->ecx = gs;
-            push32(cpu, RECOMP_RETURN_SENTINEL);
-            recomp_call(cpu, 0x00a16070u);
+            if (g_es_match_mode == ES_MATCH_MELEE_1V1) {
+                uint32_t cur_turn = mem_r32(cpu, gs + 0x111d4u);
+                mem_w32(cpu, out_msg + 28u, cur_turn);
+                mem_w8(cpu, out_msg + 24u, slot);
+                mem_w8(cpu, out_msg + 25u, (uint8_t)(slot + 1u));
+                push32(cpu, out_msg);
+                cpu->ecx = gs;
+                push32(cpu, RECOMP_RETURN_SENTINEL);
+                recomp_call(cpu, 0x00a15ee0u);
+            } else {
+                push32(cpu, out_msg);
+                cpu->ecx = gs;
+                push32(cpu, RECOMP_RETURN_SENTINEL);
+                recomp_call(cpu, 0x00a16070u);
+            }
         } else {
             mem_w8(cpu, out_msg + 0x18u, slot);
             push32(cpu, out_msg);
@@ -508,6 +554,21 @@ int sc2_es_is_lockstep_active(void) {
 void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
     /* If not in an active 2+ player EutherSphere lockstep match, pass straight through to CLocalNetSession! */
     int lockstep_active = sc2_es_is_lockstep_active();
+
+    if (slot == 28u) {
+        /* vtable[28]: GetLocalPlayerSlot() — returns g_es_local_slot (0=P1 host, 1=P2 guest) in 1v1 Skirmish,
+         * or 0 in Co-op Mirror / offline! */
+        if (lockstep_active && g_es_match_mode == ES_MATCH_MELEE_1V1) {
+            uint32_t session_va = cpu->ecx;
+            uint32_t act = (session_va >= 0x10000u && session_va + 12u <= cpu->mem_size)
+                         ? mem_r32(cpu, session_va + 8u) : 0u;
+            cpu->eax = act ? (uint32_t)g_es_local_slot : 0x10u;
+            cpu->esp += 4u;
+            return;
+        }
+        recomp_call(cpu, 0x00ed52e0u);
+        return;
+    }
 
     if (slot == 22u) {
         /* vtable[22]: SendGameCommands(CNetMessageQueue *list) — real gameplay orders (Move, Attack, Build, Train)!
@@ -647,8 +708,8 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
                 uint16_t clen = es_get_u16(e->cmd + off);
                 off += 2u;
                 if (off + clen > e->cmd_len) break;
-                /* Co-op Mirror mode: slot 0 so both PC & PS4 control the army together! */
-                deserialize_and_push_sc2_msg(cpu, session_va, e->cmd + off, clen, 0u);
+                uint8_t dst_slot = (g_es_match_mode == ES_MATCH_MELEE_1V1) ? e->slot : 0u;
+                deserialize_and_push_sc2_msg(cpu, session_va, e->cmd + off, clen, dst_slot);
                 off = (uint16_t)(off + clen);
             }
         }
