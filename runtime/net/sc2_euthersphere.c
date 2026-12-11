@@ -341,11 +341,12 @@ void sc2_es_pump(void) {
         int r = es_poll(g_es, &ev);
         if (r == 0) break;
         if (r < 0) {
+            if (g_es_in_match) ls_fail("CONNECTION LOST");
+            g_es_match_requested = 0;
             g_es_online = 0;
             g_es_room_id = 0;
             g_es_in_match = 0;
             g_es_room_players = 0;
-            if (g_ls_turn_sent || g_ls_tick) ls_fail("CONNECTION LOST");
             es_log("[euthersphere] Server connection closed");
             break;
         }
@@ -517,6 +518,11 @@ void sc2_es_maybe_hook_netsession(RecompCpu *cpu) {
 #endif
 
     uint32_t vtbl = mem_r32(cpu, ns);
+    if (g_es_ns_vtbl && vtbl == g_es_ns_vtbl) {
+        /* Reconnect and menu transitions can reuse an already hooked session. */
+        g_es_hooked_ns = ns;
+        return;
+    }
     if (vtbl == ES_CLOCAL_VTBL_VA) {
         if (!g_es_ns_vtbl) {
             g_es_ns_vtbl = recomp_heap_alloc(cpu, 32u * 4u, 1);
@@ -535,7 +541,6 @@ void sc2_es_maybe_hook_netsession(RecompCpu *cpu) {
         mem_w32(cpu, ns, g_es_ns_vtbl);
         if (g_es_hooked_ns != ns) {
             g_es_hooked_ns = ns;
-            ls_reset_session();
             char msg[128];
             snprintf(msg, sizeof(msg), "[euthersphere-lockstep] Hooked INetSession 0x%08x (vtbl 0x%08x)", ns, g_es_ns_vtbl);
             es_log(msg);
@@ -934,7 +939,9 @@ int sc2_es_hud_banner(char *out, size_t cap) {
 
 void sc2_es_status_line(char *out, size_t cap) {
     if (!out || !cap) return;
-    if (g_es_online && g_es_in_match) {
+    if (g_ls_error) {
+        snprintf(out, cap, "ES STOP T%u: %s", g_ls_tick, g_ls_error);
+    } else if (g_es_online && g_es_in_match) {
         snprintf(out, cap, "EUTHERSPHERE: SYNC T%u (%u/%u)",
                  g_ls_tick, g_es_room_players, g_es_room_max);
     } else if (g_es_online && g_es_room_id) {

@@ -809,7 +809,8 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
 
         /* 7 Interactive Lobby Rows */
         char r0[72], r1[72], r2[72], r3[72], r4[72], r5[72], r6[72];
-        if (lb.online) snprintf(r0, sizeof(r0), "LINK:   ONLINE (%s)  [X DISCONNECT]", lb.server_host);
+        if (lb.stopped) snprintf(r0, sizeof(r0), "LINK:   STOPPED  [X RESET]");
+        else if (lb.online) snprintf(r0, sizeof(r0), "LINK:   ONLINE (%s)  [X DISCONNECT]", lb.server_host);
         else           snprintf(r0, sizeof(r0), "LINK:   LAN AUTO-SCAN  [X CONNECT]");
         int map = ovl_room_map(&lb);
         int ready = lb.online && lb.player_count == 2 && lb.players[0].ready && lb.players[1].ready && map;

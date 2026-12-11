@@ -4,6 +4,44 @@
 #include <assert.h>
 #include <time.h>
 
+/* Mock only guest functions. Exercise the real slot 22 -> relay -> slot 8 path. */
+enum { LIST = 0x10000, MSG = 0x11000, GAME = 0x20000, STACK = 0x40000 };
+static unsigned applied;
+
+void recomp_call(RecompCpu *cpu, uint32_t target) {
+    unsigned args = 1;
+    switch (target) {
+    case 0x00ed5680u: /* pop */
+        mem_w32(cpu, mem_r32(cpu, cpu->esp + 4), MSG);
+        mem_w32(cpu, LIST, 0);
+        break;
+    case 0x00bf2100u: args = 2; break;
+    case 0x0132c780u: /* encode one byte */
+        mem_w32(cpu, cpu->ecx + 12, 8);
+        mem_w8(cpu, g_ls_guest_scratch + 0x40, (uint8_t)(g_ls_tick + g_es_local_slot));
+        break;
+    case 0x00bf20d0u: args = 0; break;
+    case 0x0132cef0u: /* decode */
+        assert(mem_r8(cpu, g_ls_guest_scratch + 0x440) == g_ls_tick + applied);
+        mem_w32(cpu, cpu->edx, MSG);
+        mem_w32(cpu, MSG + 20, 2);
+        cpu->eax = 0;
+        break;
+    case 0x00a15ee0u:
+        assert(g_es_match_mode == ES_MATCH_MELEE_1V1);
+        assert(mem_r8(cpu, MSG + 25) == applied + 1);
+        ++applied;
+        break;
+    case 0x00a16070u:
+        assert(g_es_match_mode == ES_MATCH_COOP_MIRROR);
+        ++applied;
+        break;
+    case 0x00ed5400u: args = 5; break;
+    default: assert(0);
+    }
+    cpu->esp += 4 * (1 + args);
+}
+
 static void pump(void) {
     struct timespec delay = {0, 1000000};
     nanosleep(&delay, NULL);
@@ -23,25 +61,37 @@ int main(int argc, char **argv) {
         assert(sc2_es_launch_match() == 0);
     }
     while (!g_es_in_match) pump();
+    RecompCpu cpu = {.mem_size = 0x1800000};
+    cpu.mem = calloc(1, cpu.mem_size);
+    assert(cpu.mem);
+    mem_w32(&cpu, 0x01777020u, GAME);
+    g_es_hooked_ns = 0x50000;
+    g_ls_guest_scratch = 0x60000;
     for (unsigned tick = 0; tick <= 200; ++tick) {
-        g_ls_tx_len = 3;
-        es_put_u16(g_ls_tx_buf, 1);
-        g_ls_tx_buf[2] = (uint8_t)(tick + g_es_local_slot);
+        applied = 0;
+        cpu.esp = STACK;
+        cpu.ecx = g_es_hooked_ns;
+        mem_w32(&cpu, STACK + 4, LIST);
+        mem_w32(&cpu, LIST, 1);
+        mem_w32(&cpu, MSG + 20, 2);
+        sc2_es_netsession_dispatch(&cpu, 22);
+        assert(!applied && cpu.esp == STACK + 8 && g_ls_tx_len == 3);
         if (!host && tick == 200) g_ls_digest ^= 8;
-        flush_local_turn_to_server();
-        while (!g_ls_error && g_ls_pending.type == ES_EVT_NONE) pump();
+        do {
+            cpu.esp = STACK;
+            cpu.ecx = g_es_hooked_ns;
+            sc2_es_netsession_dispatch(&cpu, 8);
+            assert(cpu.esp == STACK + 24);
+            if (g_ls_waiting_peer && !g_ls_error) pump();
+        } while (!g_ls_error && g_ls_tick == tick);
         if (tick == 200) {
             assert(g_ls_error && !strcmp(g_ls_error, "DESYNC"));
             break;
         }
-        assert(!g_ls_error && g_ls_pending.u.bundle.tick == tick);
-        for (unsigned i = 0; i < 2; ++i)
-            assert(g_ls_pending.u.bundle.entries[i].cmd[2] == tick + i);
-        g_ls_digest = ls_next_digest(g_ls_digest, &g_ls_pending);
-        g_ls_pending.type = ES_EVT_NONE;
-        ++g_ls_tick;
-        g_ls_turn_sent = 0;
+        assert(!g_ls_error && g_ls_tick == tick + 1 && applied == 2);
     }
+    assert(!applied && g_ls_cmds_recv == 200);
+    free(cpu.mem);
     printf("%s: 200 turns + deliberate desync OK\n", argv[1]);
     es_client_destroy(g_es);
 }
