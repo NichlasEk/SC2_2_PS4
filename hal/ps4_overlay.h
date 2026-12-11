@@ -14,7 +14,6 @@ static int      g_ovl_open = 0;
 static int      g_ovl_kbd_open = 0;
 static int      g_ovl_es_open = 0;      /* EutherSphere Multiplayer Lobby sub-screen */
 static int      g_ovl_es_cursor = 0;    /* 0..6 inside EutherSphere Lobby */
-static int      g_ovl_es_map_idx = 1;   /* default lobby map: 01 Liberation Day */
 static int      g_ovl_cursor = 0;
 static int      g_ovl_aspect_43 = 0;    /* kept for hal_ps4_vk.c compat */
 static int      g_ovl_cursor_speed = 1; /* 0 = Slow, 1 = Normal, 2 = Fast */
@@ -81,7 +80,7 @@ static void ovl_scan_melee_maps(void) {
     /* Slot 0: always Main Menu */
     g_sc2_maps[g_sc2_map_count++] = g_sc2_builtin_maps[0];
 
-    /* Auto-scan Melee/*.SC2Map folders & files so users can drop in any custom map! */
+    /* Auto-scan Melee for .SC2Map folders & files so users can drop in any custom map! */
     char found[SC2_MAX_MELEE_SCAN][80];
     int n_found = 0;
 #ifdef __PS4__
@@ -353,6 +352,28 @@ static void ovl_glyph(char ch, uint8_t rows[7]) {
     }
 }
 
+/* Resolve the host's map by path. Scan order can differ between machines. */
+static int ovl_room_map(const sc2_es_lobby_snapshot_t *lb) {
+    for (int i = 1; i < SC2_MAP_COUNT; ++i)
+        if (g_sc2_maps[i].arg && !strcmp(g_sc2_maps[i].arg, lb->map_name)) return i;
+    return 0;
+}
+
+static void ovl_cycle_room_map(const sc2_es_lobby_snapshot_t *lb, int dir, int mode) {
+    int i = ovl_room_map(lb);
+    for (int n = 1; n < SC2_MAP_COUNT; ++n) {
+        i += dir;
+        if (i <= 0) i = SC2_MAP_COUNT - 1;
+        if (i >= SC2_MAP_COUNT) i = 1;
+        const char *path = g_sc2_maps[i].arg;
+        if (!path || strlen(path) >= sizeof(lb->map_name)) continue;
+        if ((!strncmp(path, "Melee/", 6)) != mode) continue;
+        sc2_es_update_settings(path, lb->game_speed, (uint8_t)mode);
+        return;
+    }
+    ovl_set_status("NO COMPATIBLE MAP FOUND");
+}
+
 #define OVL_ITEM_COUNT 10
 
 static void ovl_handle_input(uint32_t prev, uint32_t curr,
@@ -447,17 +468,21 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
             g_ovl_open = 1;
             return;
         }
+        int map = ovl_room_map(&lb);
+        if (pressed & (btn_left | btn_right | btn_cross)) {
+            if (g_ovl_es_cursor && (lb.stopped || lb.starting || lb.in_match)) return;
+            if (lb.online && !lb.is_host && (g_ovl_es_cursor == 1 || g_ovl_es_cursor == 2 || g_ovl_es_cursor == 4)) {
+                if (g_ovl_es_cursor == 1 && (pressed & btn_cross) && map) ovl_save_map_arg(map);
+                else ovl_set_status("HOST CHOOSES MAP, MODE AND SPEED");
+                return;
+            }
+        }
         if (pressed & (btn_left | btn_right)) {
             int dir = (pressed & btn_right) ? 1 : -1;
             if (g_ovl_es_cursor == 1) {
-                /* Cycle lobby map (skip index 0 Main Menu -> 1..SC2_MAP_COUNT-1) */
-                int cnt = SC2_MAP_COUNT - 1;
-                g_ovl_es_map_idx = 1 + ((g_ovl_es_map_idx - 1 + cnt + dir) % cnt);
-                if (g_sc2_maps[g_ovl_es_map_idx].arg)
-                    sc2_es_update_settings(g_sc2_maps[g_ovl_es_map_idx].arg, lb.game_speed, lb.match_mode);
+                ovl_cycle_room_map(&lb, dir, lb.match_mode);
             } else if (g_ovl_es_cursor == 2) {
-                uint8_t nm = (uint8_t)((lb.match_mode + 2 + dir) % 2);
-                sc2_es_update_settings(lb.map_name, lb.game_speed, nm);
+                ovl_cycle_room_map(&lb, 1, !lb.match_mode);
             } else if (g_ovl_es_cursor == 3) {
                 uint8_t nr = (uint8_t)((lb.local_race + 4 + dir) % 4);
                 sc2_es_set_race(nr);
@@ -477,13 +502,11 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
                     break;
                 }
                 case 1:
-                    if (g_sc2_maps[g_ovl_es_map_idx].arg) {
-                        sc2_es_update_settings(g_sc2_maps[g_ovl_es_map_idx].arg, lb.game_speed, lb.match_mode);
-                        ovl_save_map_arg(g_ovl_es_map_idx);
-                    }
+                    if (map) ovl_save_map_arg(map);
+                    else ovl_set_status("MAP MISSING ON THIS PS4");
                     break;
                 case 2:
-                    sc2_es_update_settings(lb.map_name, lb.game_speed, (uint8_t)((lb.match_mode + 1) % 2));
+                    ovl_cycle_room_map(&lb, 1, !lb.match_mode);
                     break;
                 case 3:
                     sc2_es_set_race((uint8_t)((lb.local_race + 1) % 4));
@@ -492,19 +515,20 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
                     sc2_es_update_settings(lb.map_name, (uint8_t)((lb.game_speed + 1) % 3), lb.match_mode);
                     break;
                 case 5:
-                    sc2_es_toggle_ready();
+                    if (!map && !lb.local_ready) ovl_set_status("MAP MISSING ON THIS PS4");
+                    else sc2_es_toggle_ready();
                     break;
                 case 6: {
                     if (!lb.online) {
                         ovl_set_status("CONNECT TO EUTHERSPHERE FIRST!");
                     } else if (!lb.is_host) {
                         ovl_set_status("WAITING FOR HOST TO START...");
+                    } else if (!map) {
+                        ovl_set_status("MAP MISSING ON THIS PS4");
+                    } else if (sc2_es_launch_match() == 0) {
+                        ovl_save_map_arg(map);
                     } else {
-                        ovl_save_map_arg(g_ovl_es_map_idx);
-                        sc2_es_launch_match();
-                        ovl_set_status("MATCH LAUNCHED! ENTER MAP NOW");
-                        g_ovl_es_open = 0;
-                        g_ovl_open = 0;
+                        ovl_set_status("CHECK MAP AND BOTH READY FLAGS");
                     }
                     break;
                 }
@@ -676,6 +700,11 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
         if (g_ovl_es_open) {
             sc2_es_lobby_snapshot_t lb;
             sc2_es_get_lobby(&lb);
+            static sc2_es_lobby_snapshot_t last;
+            if (memcmp(&last, &lb, sizeof(lb))) {
+                last = lb;
+                g_ovl_dirty = 1;
+            }
             snprintf(cur_es, sizeof(cur_es), "%d:%u:%u:%u:%u:%u:%u:%u:%s",
                      lb.online, lb.room_code, lb.player_count, lb.in_match,
                      lb.game_speed, lb.match_mode, lb.local_race, lb.local_ready, lb.map_name);
@@ -782,24 +811,29 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
         char r0[72], r1[72], r2[72], r3[72], r4[72], r5[72], r6[72];
         if (lb.online) snprintf(r0, sizeof(r0), "LINK:   ONLINE (%s)  [X DISCONNECT]", lb.server_host);
         else           snprintf(r0, sizeof(r0), "LINK:   LAN AUTO-SCAN  [X CONNECT]");
-        snprintf(r1, sizeof(r1), "MAP:    < %s >", g_sc2_maps[g_ovl_es_map_idx % SC2_MAP_COUNT].label);
+        int map = ovl_room_map(&lb);
+        int ready = lb.online && lb.player_count == 2 && lb.players[0].ready && lb.players[1].ready && map;
+        if (map) snprintf(r1, sizeof(r1), "MAP:    < %s >", g_sc2_maps[map].label);
+        else snprintf(r1, sizeof(r1), "MISSING: %.60s", lb.map_name);
         snprintf(r2, sizeof(r2), "MODE:   < %s >", es_modes[lb.match_mode & 1]);
         snprintf(r3, sizeof(r3), "RACE:   < %s >", es_races[lb.local_race & 3]);
         snprintf(r4, sizeof(r4), "SPEED:  < %s >", es_speeds[lb.game_speed % 3]);
         snprintf(r5, sizeof(r5), "STATUS: < %s >  [X TOGGLE]", lb.local_ready ? "READY" : "NOT READY");
-        if (lb.online && lb.in_match)
-            snprintf(r6, sizeof(r6), ">>> MATCH LIVE! (PRESS O TO PLAY) <<<");
-        else if (lb.online && lb.player_count >= 2)
-            snprintf(r6, sizeof(r6), ">>> LAUNCH %s (%u/%u) <<<", es_modes[lb.match_mode & 1], lb.player_count, lb.max_players);
-        else
-            snprintf(r6, sizeof(r6), "LAUNCH MATCH (NEED 2/2 PLAYERS)");
+        if (lb.stopped) snprintf(r6, sizeof(r6), "MATCH STOPPED - RESET LINK");
+        else if (lb.in_match) snprintf(r6, sizeof(r6), "MATCH LIVE - O TO GO BACK");
+        else if (lb.starting) snprintf(r6, sizeof(r6), "WAITING FOR SERVER...");
+        else if (!map) snprintf(r6, sizeof(r6), "MAP MISSING ON THIS PS4");
+        else if (lb.player_count != 2) snprintf(r6, sizeof(r6), "NEED 2 PLAYERS");
+        else if (!ready) snprintf(r6, sizeof(r6), "BOTH PLAYERS MUST BE READY");
+        else if (!lb.is_host) snprintf(r6, sizeof(r6), "WAITING FOR HOST TO START");
+        else snprintf(r6, sizeof(r6), ">>> LAUNCH %s <<<", es_modes[lb.match_mode & 1]);
 
         const char *rows[7] = { r0, r1, r2, r3, r4, r5, r6 };
         for (int i = 0; i < 7; ++i) {
             int iy = py0 + 104 + i * 24;
             int sel = (i == g_ovl_es_cursor);
             if (sel) {
-                uint32_t bg = (i == 6 && lb.online && (lb.in_match || lb.player_count >= 2))
+                uint32_t bg = (i == 6 && ready && !lb.stopped)
                             ? ovl_pack_rgba(20, 130, 75, 240)
                             : ovl_pack_rgba(24, 110, 175, 235);
                 ovl_px_rect(rgba, w, h, px0 + 12, iy - 3, px1 - 12, iy + 15, bg);
@@ -807,7 +841,7 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
             }
             uint32_t col = sel ? ovl_pack_rgba(255, 255, 235, 255)
                          : (i == 3) ? race_cols[lb.local_race & 3]
-                         : (i == 6 && lb.online && (lb.in_match || lb.player_count >= 2)) ? ovl_pack_rgba(120, 255, 165, 255)
+                         : (i == 6 && ready && !lb.stopped) ? ovl_pack_rgba(120, 255, 165, 255)
                          : ovl_pack_rgba(205, 224, 242, 255);
             ovl_px_text(rgba, w, h, px0 + 28, iy + 2, 1, rows[i], col);
         }

@@ -21,6 +21,8 @@ typedef struct {
 typedef struct {
     int      online;
     int      in_match;
+    int      starting;
+    int      stopped;
     int      is_host;
     int      waiting_peer;
     uint32_t peer_id;

@@ -21,8 +21,6 @@ int main(int argc, char **argv) {
         fflush(stdout);
         while (g_es_room_players != 2 || !g_es_peers[1].ready) pump();
         assert(sc2_es_launch_match() == 0);
-    } else {
-        if (!g_es_local_ready) sc2_es_toggle_ready();
     }
     while (!g_es_in_match) pump();
     for (unsigned tick = 0; tick <= 200; ++tick) {

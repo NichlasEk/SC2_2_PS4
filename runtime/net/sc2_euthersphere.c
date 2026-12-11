@@ -293,6 +293,12 @@ static int connect_now(void) {
         return -1;
     }
     g_es_auto_room = 1;
+    g_es_applied_env_prefs = 0;
+    g_es_hooked_ns = 0;
+    g_es_room_players = 0;
+    g_es_room_id = g_es_host_id = g_es_room_code = 0;
+    g_es_in_match = 0;
+    memset(g_es_peers, 0, sizeof(g_es_peers));
     ls_reset_session();
     return 0;
 }
@@ -361,7 +367,7 @@ void sc2_es_pump(void) {
                 for (uint16_t i = 0; i < ev.u.room_list.count; ++i) {
                     const es_room_info_t *ri = &ev.u.room_list.rooms[i];
                     if (strcmp(ri->game_id, "sc2-wol") == 0 && !ri->in_match &&
-                        ri->player_count < ri->max_players) {
+                        ri->mode == ES_MODE_LOCKSTEP && ri->max_players == 2 && ri->player_count == 1) {
                         target_room = ri->room_id;
                         break;
                     }
@@ -378,7 +384,10 @@ void sc2_es_pump(void) {
             }
             break;
 
-        case ES_EVT_ROOM_STATE:
+        case ES_EVT_ROOM_STATE: {
+            uint8_t race = g_es_local_race, speed = g_es_game_speed, mode = g_es_match_mode;
+            int changed = g_es_room_id && (strcmp(g_es_map_name, ev.u.room_state.map_name) ||
+                speed != ev.u.room_state.game_speed || mode != ev.u.room_state.match_mode);
             if (g_es_in_match && (ev.u.room_state.player_count != 2 ||
                 ev.u.room_state.players[0].peer_id != g_es_ids[0] ||
                 ev.u.room_state.players[1].peer_id != g_es_ids[1]))
@@ -411,16 +420,34 @@ void sc2_es_pump(void) {
             }
             if (!g_es_applied_env_prefs && g_es_room_id != 0) {
                 g_es_applied_env_prefs = 1;
-                if (g_es_env_race >= 0) es_set_race(g_es, (es_race_t)g_es_env_race);
-                if (g_es_env_mode >= 0 && g_es_host_id == g_es_peer_id) {
-                    es_update_settings(g_es, g_es_map_name, (es_game_speed_t)g_es_game_speed, (es_match_mode_t)g_es_env_mode);
+                if (g_es_env_race >= 0) race = (uint8_t)g_es_env_race;
+                if (race != g_es_local_race) es_set_race(g_es, (es_race_t)race);
+                if (g_es_host_id == g_es_peer_id) {
+                    if (g_es_env_mode >= 0) mode = (uint8_t)g_es_env_mode;
+                    const char *map = g_es_map_name;
+                    if (mode == ES_MATCH_MELEE_1V1 && strncmp(map, "Melee/", 6))
+                        map = "Melee/Simple64_WoL.SC2Map";
+                    if (mode != ES_MATCH_MELEE_1V1 && !strncmp(map, "Melee/", 6))
+                        map = "Campaign/TRaynor01.SC2Map";
+                    es_update_settings(g_es, map, (es_game_speed_t)speed, (es_match_mode_t)mode);
                 }
+#ifndef __PS4__
+                /* Desktop clients have no ready button. */
+                else if (!g_es_local_ready) es_set_ready(g_es, 1);
+#endif
             }
+#ifdef __PS4__
+            if (changed && !g_es_in_match && g_es_host_id != g_es_peer_id && g_es_local_ready)
+                es_set_ready(g_es, 0);
+#else
+            (void)changed;
+#endif
             snprintf(msg, sizeof(msg), "[euthersphere] Room #%u [CODE %u] '%s' (%u/%u players)",
                      g_es_room_id, g_es_room_code, ev.u.room_state.room_name, g_es_room_players, g_es_room_max);
             es_log(msg);
             break;
 
+        }
         case ES_EVT_CHAT:
             snprintf(msg, sizeof(msg), "[euthersphere] CHAT <%s>: %s",
                      ev.u.chat.name, ev.u.chat.text);
@@ -450,6 +477,7 @@ void sc2_es_pump(void) {
             break;
 
         case ES_EVT_ERROR:
+            g_es_match_requested = 0;
             if (g_es_in_match) ls_fail("SERVER ERROR");
             snprintf(msg, sizeof(msg), "[euthersphere] ERROR %u: %s",
                      ev.u.error.code, ev.u.error.message);
@@ -482,12 +510,11 @@ void sc2_es_maybe_hook_netsession(RecompCpu *cpu) {
         return;
     }
 
-    /* If we're the host in a 2/2 room and just entered a game, auto-start the EutherSphere lockstep match! */
-    if (!g_es_in_match && !g_es_match_requested && g_es_room_players >= 2u && g_es_host_id == g_es_peer_id) {
-        g_es_match_requested = 1;
-        es_log("[euthersphere-lockstep] Host entered game with 2/2 peers -> starting LOCKSTEP match!");
-        es_start_match(g_es);
-    }
+#ifndef __PS4__
+    /* Desktop has no lobby controls. PS4 hosts explicitly launch from the overlay. */
+    if (!g_es_in_match && !g_es_match_requested && g_es_host_id == g_es_peer_id)
+        sc2_es_launch_match();
+#endif
 
     uint32_t vtbl = mem_r32(cpu, ns);
     if (vtbl == ES_CLOCAL_VTBL_VA) {
@@ -828,6 +855,8 @@ void sc2_es_get_lobby(sc2_es_lobby_snapshot_t *out) {
     memset(out, 0, sizeof(*out));
     out->online       = g_es_online;
     out->in_match     = g_es_in_match;
+    out->starting     = g_es_match_requested;
+    out->stopped      = g_ls_error != NULL;
     out->is_host      = (g_es_online && g_es_host_id == g_es_peer_id) ? 1 : 0;
     out->waiting_peer = g_ls_waiting_peer;
     out->peer_id      = g_es_peer_id;
@@ -846,17 +875,20 @@ void sc2_es_get_lobby(sc2_es_lobby_snapshot_t *out) {
 }
 
 void sc2_es_set_race(uint8_t race) {
+    if (g_es_in_match || g_es_match_requested) return;
     g_es_local_race = (uint8_t)(race & 3u);
     save_ps4_lobby_prefs();
     if (g_es && g_es_online) es_set_race(g_es, (es_race_t)g_es_local_race);
 }
 
 void sc2_es_toggle_ready(void) {
-    g_es_local_ready = !g_es_local_ready;
-    if (g_es && g_es_online) es_set_ready(g_es, g_es_local_ready);
+    if (g_es && g_es_online && g_es_room_id && !g_es_in_match && !g_es_match_requested)
+        es_set_ready(g_es, !g_es_local_ready);
 }
 
 void sc2_es_update_settings(const char *map_name, uint8_t speed, uint8_t match_mode) {
+    if (g_es_in_match || g_es_match_requested || (g_es_online && g_es_host_id != g_es_peer_id)) return;
+    if (map_name && strlen(map_name) >= sizeof(g_es_map_name)) return;
     if (map_name && *map_name) snprintf(g_es_map_name, sizeof(g_es_map_name), "%s", map_name);
     g_es_game_speed = (uint8_t)(speed & 3u);
     g_es_match_mode = (uint8_t)(match_mode & 3u);
@@ -869,8 +901,12 @@ void sc2_es_update_settings(const char *map_name, uint8_t speed, uint8_t match_m
 int sc2_es_launch_match(void) {
     if (!g_es || !g_es_online || !g_es_room_id) return -1;
     if (g_es_host_id != g_es_peer_id) return -2;
+    if (g_es_in_match || g_es_match_requested || g_ls_error) return -3;
+    if (g_es_room_players != 2 || !g_es_peers[0].ready || !g_es_peers[1].ready) return -4;
+    if ((g_es_match_mode == ES_MATCH_MELEE_1V1) != (strncmp(g_es_map_name, "Melee/", 6) == 0)) return -5;
+    if (es_start_match(g_es) != 0) return -6;
     g_es_match_requested = 1;
-    return es_start_match(g_es);
+    return 0;
 }
 
 int sc2_es_hud_banner(char *out, size_t cap) {
@@ -884,7 +920,7 @@ int sc2_es_hud_banner(char *out, size_t cap) {
     if (g_ls_waiting_peer) {
         const char *other = "FRIEND";
         for (uint8_t i = 0; i < g_es_room_players && i < 4u; ++i) {
-            if (g_es_peers[i].name[0] && strcmp(g_es_peers[i].name, g_es_name) != 0) {
+            if (g_es_peers[i].name[0] && i != g_es_local_slot) {
                 other = g_es_peers[i].name;
                 break;
             }
