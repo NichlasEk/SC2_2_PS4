@@ -1,6 +1,8 @@
 #ifndef RECOMP_PS4_OVERLAY_H
 #define RECOMP_PS4_OVERLAY_H
 
+#include <ctype.h>
+#include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,11 +30,8 @@ typedef struct {
     const char *arg; /* NULL = Main Menu (empty sc2_args.txt) */
 } Sc2MapEntry;
 
-static const Sc2MapEntry g_sc2_maps[] = {
+static const Sc2MapEntry g_sc2_builtin_maps[] = {
     { "00 MAIN MENU (NORMAL START)",   NULL                          },
-    { "1V1 SIMPLE 64 (MELEE)",         "Melee/Simple64_WoL.SC2Map"   },
-    { "1V1 SIMPLE 96 (MELEE)",         "Melee/Simple96_WoL.SC2Map"   },
-    { "1V1 SIMPLE 128 (MELEE)",        "Melee/Simple128_WoL.SC2Map"  },
     { "01 LIBERATION DAY (TRAYNOR01)", "Campaign/TRaynor01.SC2Map"   },
     { "02 THE OUTLAWS (TRAYNOR02)",    "Campaign/TRaynor02.SC2Map"   },
     { "03 ZERO HOUR (TRAYNOR03)",      "Campaign/TRaynor03.SC2Map"   },
@@ -63,7 +62,82 @@ static const Sc2MapEntry g_sc2_maps[] = {
     { "24B SHATTER SKY (TVALERIAN2B)", "Campaign/TValerian02B.SC2Map"},
     { "25 ALL IN FINAL (TVALERIAN03)", "Campaign/TValerian03.SC2Map" },
 };
-#define SC2_MAP_COUNT ((int)(sizeof(g_sc2_maps) / sizeof(g_sc2_maps[0])))
+#define SC2_BUILTIN_MAP_COUNT ((int)(sizeof(g_sc2_builtin_maps) / sizeof(g_sc2_builtin_maps[0])))
+#define SC2_MAX_MAPS 96
+#define SC2_MAX_MELEE_SCAN 48
+
+static Sc2MapEntry g_sc2_maps[SC2_MAX_MAPS];
+static int         g_sc2_map_count = 0;
+static char        g_sc2_melee_labels[SC2_MAX_MELEE_SCAN][48];
+static char        g_sc2_melee_args[SC2_MAX_MELEE_SCAN][96];
+#define SC2_MAP_COUNT (g_sc2_map_count > 0 ? g_sc2_map_count : 1)
+
+static int ovl_cmp_melee_name(const void *a, const void *b) {
+    return strcmp((const char *)a, (const char *)b);
+}
+
+static void ovl_scan_melee_maps(void) {
+    g_sc2_map_count = 0;
+    /* Slot 0: always Main Menu */
+    g_sc2_maps[g_sc2_map_count++] = g_sc2_builtin_maps[0];
+
+    /* Auto-scan Melee/*.SC2Map folders & files so users can drop in any custom map! */
+    char found[SC2_MAX_MELEE_SCAN][80];
+    int n_found = 0;
+#ifdef __PS4__
+    const char *melee_dir = "/data/sc2/Maps/Melee";
+#else
+    const char *melee_dir = "extracted/game/Maps/Melee";
+#endif
+    DIR *dp = opendir(melee_dir);
+    if (dp) {
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL && n_found < SC2_MAX_MELEE_SCAN) {
+            const char *nm = de->d_name;
+            size_t len = strlen(nm);
+            if (len > 7 && strcasecmp(nm + len - 7, ".SC2Map") == 0) {
+                snprintf(found[n_found], sizeof(found[n_found]), "%s", nm);
+                n_found++;
+            }
+        }
+        closedir(dp);
+    }
+    if (n_found > 1) {
+        qsort(found, (size_t)n_found, sizeof(found[0]), ovl_cmp_melee_name);
+    }
+
+    if (n_found == 0) {
+        /* Fallback defaults if Melee/ has not been populated yet */
+        static const char *const kDefaultMelee[3] = {
+            "Simple64_WoL.SC2Map", "Simple96_WoL.SC2Map", "Simple128_WoL.SC2Map"
+        };
+        for (int i = 0; i < 3; ++i) {
+            snprintf(found[n_found++], sizeof(found[0]), "%s", kDefaultMelee[i]);
+        }
+    }
+
+    for (int i = 0; i < n_found && g_sc2_map_count < SC2_MAX_MAPS - SC2_BUILTIN_MAP_COUNT; ++i) {
+        char stem[32];
+        size_t slen = strlen(found[i]);
+        if (slen > 7) slen -= 7; /* strip .SC2Map */
+        if (slen >= sizeof(stem)) slen = sizeof(stem) - 1;
+        for (size_t j = 0; j < slen; ++j) {
+            char c = found[i][j];
+            stem[j] = (c == '_') ? ' ' : (char)toupper((unsigned char)c);
+        }
+        stem[slen] = '\0';
+        snprintf(g_sc2_melee_labels[i], sizeof(g_sc2_melee_labels[i]), "1V1 %s (MELEE)", stem);
+        snprintf(g_sc2_melee_args[i], sizeof(g_sc2_melee_args[i]), "Melee/%s", found[i]);
+        g_sc2_maps[g_sc2_map_count].label = g_sc2_melee_labels[i];
+        g_sc2_maps[g_sc2_map_count].arg   = g_sc2_melee_args[i];
+        g_sc2_map_count++;
+    }
+
+    /* Append all built-in Wings of Liberty campaign missions */
+    for (int i = 1; i < SC2_BUILTIN_MAP_COUNT && g_sc2_map_count < SC2_MAX_MAPS; ++i) {
+        g_sc2_maps[g_sc2_map_count++] = g_sc2_builtin_maps[i];
+    }
+}
 
 /* On-screen keyboard state */
 static const char *g_kbd_rows[4] = {
@@ -90,6 +164,7 @@ static void ovl_set_status(const char *msg) {
 }
 
 static void ovl_sync_from_disk(void) {
+    ovl_scan_melee_maps();
 #ifdef __PS4__
     FILE *f = fopen("/data/sc2/sc2_args.txt", "r");
     if (f) {
