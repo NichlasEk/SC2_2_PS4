@@ -525,8 +525,9 @@ static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
         if (gs >= 0x10000u && gs + 0x13700u <= cpu->mem_size) {
             if (g_es_match_mode == ES_MATCH_MELEE_1V1) {
                 uint32_t cur_turn = mem_r32(cpu, gs + 0x111d4u);
+                uint8_t  sender_uid = (slot == g_es_local_slot) ? 0u : 1u;
                 mem_w32(cpu, out_msg + 28u, cur_turn);
-                mem_w8(cpu, out_msg + 24u, slot);
+                mem_w8(cpu, out_msg + 24u, sender_uid);
                 mem_w8(cpu, out_msg + 25u, (uint8_t)(slot + 1u));
                 push32(cpu, out_msg);
                 cpu->ecx = gs;
@@ -580,18 +581,8 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
     int lockstep_active = sc2_es_is_lockstep_active();
 
     if (slot == 28u) {
-        /* vtable[28]: GetLocalPlayerSlot() — returns g_es_local_slot (0=P1 host, 1=P2 guest) in 1v1 Skirmish,
-         * or 0 in Co-op Mirror / offline! */
-        int is_skirmish = (g_es_match_mode == ES_MATCH_MELEE_1V1) ||
-                          (g_es_env_mode == (int)ES_MATCH_MELEE_1V1);
-        if ((lockstep_active || (g_es_online && g_es_in_match)) && is_skirmish) {
-            uint32_t session_va = cpu->ecx;
-            uint32_t act = (session_va >= 0x10000u && session_va + 12u <= cpu->mem_size)
-                         ? mem_r32(cpu, session_va + 8u) : 0u;
-            cpu->eax = act ? (uint32_t)g_es_local_slot : 0x10u;
-            cpu->esp += 4u;
-            return;
-        }
+        /* vtable[28]: GetLocalUserId() — CLocalNetSession local userId is always 0.
+         * In 1v1 Skirmish, patch_slot_table() assigns userId=0 to Slot 0 (Host) or Slot 1 (Guest)! */
         recomp_call(cpu, 0x00ed52e0u);
         return;
     }
@@ -893,18 +884,20 @@ void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) {
 static void patch_slot_table(struct RecompCpu *cpu, uint32_t table_va, uint8_t local_slot) {
     if (table_va < 0x10000u || table_va + 2u * 0x34u > cpu->mem_size) return;
     /* Slot 0 = Player 1 (Host, Team 0), Slot 1 = Player 2 (Guest, Team 1).
-     * Both MUST be HUMAN (control = 2) with distinct teams (0 vs 1) so MeleeInitOptions
-     * never triggers instant Tied!/Victory and both sides control their own base! */
+     * Both MUST be HUMAN (control = 2) with distinct teams (0 vs 1).
+     * Assign userId = 0 to our local_slot (and 1 to remote) so SC2's CLocalNetSession
+     * binds local camera, HUD & controls to P1 on Host and P2 on Guest! */
     for (uint32_t i = 0; i < 2u; ++i) {
         uint32_t s = table_va + i * 0x34u;
         uint8_t old_ctrl = mem_r8(cpu, s + 0u);
         uint8_t old_team = mem_r8(cpu, s + 3u);
         uint32_t old_uid = mem_r32(cpu, s + 12u);
+        uint32_t new_uid = (i == (uint32_t)local_slot) ? 0u : 1u;
         mem_w8(cpu, s + 0u, 2u);            /* control = HUMAN (2) */
         mem_w8(cpu, s + 3u, (uint8_t)i);    /* team 0 vs team 1 */
-        mem_w32(cpu, s + 12u, i);           /* userId 0 vs 1 */
+        mem_w32(cpu, s + 12u, new_uid);     /* userId 0 = local, 1 = remote */
         fprintf(stderr, "[euthersphere-skirmish] Slot %u @ 0x%08x: ctrl %u->2, team %u->%u, uid %u->%u (local_slot=%u)\n",
-                i, s, old_ctrl, old_team, i, old_uid, i, (unsigned)local_slot);
+                i, s, old_ctrl, old_team, i, old_uid, new_uid, (unsigned)local_slot);
     }
     fflush(stderr);
 }

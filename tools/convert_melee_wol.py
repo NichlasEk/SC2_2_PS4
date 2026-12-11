@@ -306,6 +306,8 @@ def convert_map(src_path, dst_dir):
                     "    MeleeInitResources();",
                     f'    GameSetLighting("{wol_ts}", 0.0);\r\n    MeleeInitResources();',
                 )
+            # Prevent instant Victory/Tied at tick 0 before both peers are active
+            txt = txt.replace("    MeleeInitOptions();", "    // MeleeInitOptions();")
             content = txt.encode("utf-8")
         open(out_path, "wb").write(content)
     print(f"[OK] {os.path.basename(src_path)} ({orig_ts} -> {wol_ts}) => {dst_dir} ({len(names)} files)")
