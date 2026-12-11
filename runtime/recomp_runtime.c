@@ -1077,6 +1077,15 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         extern void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) __attribute__((weak));
         if (sc2_es_prepare_skirmish_launch) sc2_es_prepare_skirmish_launch(cpu);
     }
+    /* Right before StartGame(lobby) at 0x00b18329 inside fn_00b17df0: finalize 2x HUMAN + Teams! */
+    if (cpu->esp >= 0x10000u && cpu->esp + 8u <= cpu->mem_size &&
+        mem_r32(cpu, cpu->esp) == 0x00b18329u) {
+        extern void sc2_es_finalize_skirmish_lobby(struct RecompCpu *cpu, uint32_t lobby_va) __attribute__((weak));
+        if (sc2_es_finalize_skirmish_lobby) {
+            uint32_t lobby_va = mem_r32(cpu, cpu->esp + 4u);
+            sc2_es_finalize_skirmish_lobby(cpu, lobby_va);
+        }
+    }
     if (addr == 0x00b171c0u) {
         /* Offline license check (BattlenetAPI_LoadOfflineLicenses): return 1 (licensed) */
         cpu->eax = 1u;

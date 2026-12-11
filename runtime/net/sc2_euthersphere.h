@@ -58,6 +58,7 @@ int  sc2_es_is_online(void);
 
 int sc2_es_is_lockstep_active(void);
 void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu);
+void sc2_es_finalize_skirmish_lobby(struct RecompCpu *cpu, uint32_t lobby_va);
 
 #ifdef __cplusplus
 }

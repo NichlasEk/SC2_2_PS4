@@ -118,9 +118,31 @@ static void parse_host_port(const char *spec) {
     }
 }
 
+static void save_ps4_lobby_prefs(void) {
+#ifdef __PS4__
+    FILE *f = fopen("/data/sc2/sc2_es_lobby.txt", "wb");
+    if (f) {
+        fprintf(f, "mode=%u\nrace=%u\nspeed=%u\n",
+                (unsigned)g_es_match_mode, (unsigned)g_es_local_race, (unsigned)g_es_game_speed);
+        fclose(f);
+    }
+#endif
+}
+
 static void load_config(int *want_autoconnect) {
     *want_autoconnect = 0;
 #ifdef __PS4__
+    FILE *pf = fopen("/data/sc2/sc2_es_lobby.txt", "r");
+    if (pf) {
+        char line[64];
+        while (fgets(line, sizeof(line), pf)) {
+            unsigned v = 0;
+            if (sscanf(line, "mode=%u", &v) == 1)  g_es_match_mode = (uint8_t)(v & 3u);
+            if (sscanf(line, "race=%u", &v) == 1)  g_es_local_race = (uint8_t)(v & 3u);
+            if (sscanf(line, "speed=%u", &v) == 1) g_es_game_speed = (uint8_t)(v & 3u);
+        }
+        fclose(pf);
+    }
     FILE *f = fopen("/data/sc2/euthersphere.txt", "r");
     if (f) {
         char line[128];
@@ -548,7 +570,9 @@ static void flush_local_turn_to_server(void) {
 }
 
 int sc2_es_is_lockstep_active(void) {
-    return (g_es_online && g_es_in_match && g_es_room_players >= 2u) ? 1 : 0;
+    /* Wait until the map has actually created & hooked INetSession (g_es_hooked_ns != 0)
+     * so SC2 never stalls on the loading screen waiting for Battle.net LoadingComplete! */
+    return (g_es_online && g_es_in_match && g_es_room_players >= 2u && g_es_hooked_ns != 0u) ? 1 : 0;
 }
 
 void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
@@ -558,7 +582,9 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
     if (slot == 28u) {
         /* vtable[28]: GetLocalPlayerSlot() — returns g_es_local_slot (0=P1 host, 1=P2 guest) in 1v1 Skirmish,
          * or 0 in Co-op Mirror / offline! */
-        if (lockstep_active && g_es_match_mode == ES_MATCH_MELEE_1V1) {
+        int is_skirmish = (g_es_match_mode == ES_MATCH_MELEE_1V1) ||
+                          (g_es_env_mode == (int)ES_MATCH_MELEE_1V1);
+        if ((lockstep_active || (g_es_online && g_es_in_match)) && is_skirmish) {
             uint32_t session_va = cpu->ecx;
             uint32_t act = (session_va >= 0x10000u && session_va + 12u <= cpu->mem_size)
                          ? mem_r32(cpu, session_va + 8u) : 0u;
@@ -761,6 +787,7 @@ void sc2_es_get_lobby(sc2_es_lobby_snapshot_t *out) {
 
 void sc2_es_set_race(uint8_t race) {
     g_es_local_race = (uint8_t)(race & 3u);
+    save_ps4_lobby_prefs();
     if (g_es && g_es_online) es_set_race(g_es, (es_race_t)g_es_local_race);
 }
 
@@ -773,6 +800,7 @@ void sc2_es_update_settings(const char *map_name, uint8_t speed, uint8_t match_m
     if (map_name && *map_name) snprintf(g_es_map_name, sizeof(g_es_map_name), "%s", map_name);
     g_es_game_speed = (uint8_t)(speed & 3u);
     g_es_match_mode = (uint8_t)(match_mode & 3u);
+    save_ps4_lobby_prefs();
     if (g_es && g_es_online && g_es_host_id == g_es_peer_id) {
         es_update_settings(g_es, g_es_map_name, (es_game_speed_t)g_es_game_speed, (es_match_mode_t)g_es_match_mode);
     }
@@ -860,4 +888,37 @@ void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) {
     fprintf(stderr, "[euthersphere-skirmish] Injecting 1v1 Setup: P1=%s P2=%s speed=%u seed=0x%08x\n",
             kRaces[r1], kRaces[r2], sc2_speed, g_es_random_seed);
     fflush(stderr);
+}
+
+static void patch_slot_table(struct RecompCpu *cpu, uint32_t table_va, uint8_t local_slot) {
+    if (table_va < 0x10000u || table_va + 2u * 0x34u > cpu->mem_size) return;
+    /* Slot 0 = Player 1 (Host, Team 0), Slot 1 = Player 2 (Guest, Team 1).
+     * Both MUST be HUMAN (control = 2) with distinct teams (0 vs 1) so MeleeInitOptions
+     * never triggers instant Tied!/Victory and both sides control their own base! */
+    for (uint32_t i = 0; i < 2u; ++i) {
+        uint32_t s = table_va + i * 0x34u;
+        uint8_t old_ctrl = mem_r8(cpu, s + 0u);
+        uint8_t old_team = mem_r8(cpu, s + 3u);
+        uint32_t old_uid = mem_r32(cpu, s + 12u);
+        mem_w8(cpu, s + 0u, 2u);            /* control = HUMAN (2) */
+        mem_w8(cpu, s + 3u, (uint8_t)i);    /* team 0 vs team 1 */
+        mem_w32(cpu, s + 12u, i);           /* userId 0 vs 1 */
+        fprintf(stderr, "[euthersphere-skirmish] Slot %u @ 0x%08x: ctrl %u->2, team %u->%u, uid %u->%u (local_slot=%u)\n",
+                i, s, old_ctrl, old_team, i, old_uid, i, (unsigned)local_slot);
+    }
+    fflush(stderr);
+}
+
+void sc2_es_finalize_skirmish_lobby(struct RecompCpu *cpu, uint32_t lobby_va) {
+    if (!cpu || lobby_va < 0x10000u || lobby_va + 0x1800u > cpu->mem_size) return;
+    int is_skirmish = (g_es_match_mode == ES_MATCH_MELEE_1V1) ||
+                      (g_es_env_mode == (int)ES_MATCH_MELEE_1V1);
+    if (!is_skirmish) return;
+
+    /* Patch live CLobby slot table (lobby + 0x1778) AND the copy in launch_cfg + 0x1cb0 + 0x0c */
+    patch_slot_table(cpu, lobby_va + 0x1778u, g_es_local_slot);
+    uint32_t launch_cfg = mem_r32(cpu, 0x01932370u);
+    if (launch_cfg >= 0x10000u && launch_cfg + 0x1e00u <= cpu->mem_size) {
+        patch_slot_table(cpu, launch_cfg + 0x1cb0u + 0x0cu, g_es_local_slot);
+    }
 }
