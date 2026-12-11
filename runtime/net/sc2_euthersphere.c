@@ -463,13 +463,20 @@ static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
 
     uint32_t out_msg = mem_r32(cpu, out_ptr_va);
     if (cpu->eax == 0u && out_msg >= 0x10000u && out_msg + 0x20u <= cpu->mem_size) {
-        /* Stamp player slot (0 in Co-op Mirror mode so both PC & PS4 share unit control!) */
-        mem_w8(cpu, out_msg + 0x18u, slot);
-        /* Push onto CLocalNetSession rxQueue (session + 0x1cc) via fn_00ed5650 */
-        push32(cpu, out_msg);
-        cpu->ecx = session_va + 0x1ccu;
-        push32(cpu, RECOMP_RETURN_SENTINEL);
-        recomp_call(cpu, 0x00ed5650u);
+        /* Execute remote command via CGameSession::EnqueueCommand (0x00a16070) */
+        uint32_t gs = mem_r32(cpu, 0x01777020u);
+        if (gs >= 0x10000u && gs + 0x13700u <= cpu->mem_size) {
+            push32(cpu, out_msg);
+            cpu->ecx = gs;
+            push32(cpu, RECOMP_RETURN_SENTINEL);
+            recomp_call(cpu, 0x00a16070u);
+        } else {
+            mem_w8(cpu, out_msg + 0x18u, slot);
+            push32(cpu, out_msg);
+            cpu->ecx = session_va + 0x1ccu;
+            push32(cpu, RECOMP_RETURN_SENTINEL);
+            recomp_call(cpu, 0x00ed5650u);
+        }
         g_ls_cmds_recv++;
 
         /* Release local refcount from fn_0132dc00 (fn_00ed5650 took its own ref) */
@@ -536,14 +543,28 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
                             }
                         }
                     }
-                    /* Push onto local rxQueue so our own game executes it cleanly and manages refcount! */
-                    mem_w8(cpu, msg_ptr + 0x18u, 0u); /* senderSlot = 0 */
-                    uint32_t saved_ecx2 = cpu->ecx;
-                    cpu->ecx = session_va + 0x1ccu;
-                    push32(cpu, msg_ptr);
-                    push32(cpu, RECOMP_RETURN_SENTINEL);
-                    recomp_call(cpu, 0x00ed5650u); /* rxQueue::Push(msg) */
-                    cpu->ecx = saved_ecx2;
+                    /* Execute locally via CGameSession::EnqueueCommand (0x00a16070) so Marines move! */
+                    uint32_t gs = mem_r32(cpu, 0x01777020u);
+                    if (gs >= 0x10000u && gs + 0x13700u <= cpu->mem_size) {
+                        uint32_t saved_ecx2 = cpu->ecx;
+                        cpu->ecx = gs;
+                        push32(cpu, msg_ptr);
+                        push32(cpu, RECOMP_RETURN_SENTINEL);
+                        recomp_call(cpu, 0x00a16070u);
+                        cpu->ecx = saved_ecx2;
+                    }
+                    /* Release refcount held by local_list (fn_00a16070 took its own ref) */
+                    uint32_t rc = mem_r32(cpu, msg_ptr + 20u) - 1u;
+                    mem_w32(cpu, msg_ptr + 20u, rc);
+                    if (rc == 0u) {
+                        uint32_t saved_ecx3 = cpu->ecx;
+                        uint32_t rvtbl = mem_r32(cpu, msg_ptr + 16u);
+                        uint32_t dtor  = mem_r32(cpu, rvtbl + 4u);
+                        cpu->ecx = msg_ptr + 16u;
+                        push32(cpu, RECOMP_RETURN_SENTINEL);
+                        recomp_call(cpu, dtor);
+                        cpu->ecx = saved_ecx3;
+                    }
                 }
             }
         }
