@@ -411,12 +411,12 @@ static uint16_t serialize_sc2_msg(RecompCpu *cpu, uint32_t msg_ptr, uint8_t *out
     mem_w32(cpu, writer_va + 16u, buf_va);
     mem_w32(cpu, writer_va + 20u, cap);
 
-    /* Serialize: fn_0132dba0(ecx=writer, edx=msg_ptr, arg0=0) */
+    /* Serialize CGameEvent (Move/Attack/Build/Train): fn_0132c780(ecx=writer, edx=msg_ptr, arg0=0) */
     push32(cpu, 0u);
     cpu->edx = msg_ptr;
     cpu->ecx = writer_va;
     push32(cpu, RECOMP_RETURN_SENTINEL);
-    recomp_call(cpu, 0x0132dba0u);
+    recomp_call(cpu, 0x0132c780u);
 
     /* Flush bitstream: fn_00bf20d0(ecx=writer) */
     cpu->ecx = writer_va;
@@ -454,12 +454,12 @@ static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
     push32(cpu, RECOMP_RETURN_SENTINEL);
     recomp_call(cpu, 0x00bf2100u);
 
-    /* Deserialize: fn_0132dc00(ecx=reader, edx=&out_msg, arg0=0) -> eax==0 on success */
+    /* Deserialize CGameEvent: fn_0132cef0(ecx=reader, edx=&out_msg, arg0=0) -> eax==0 on success */
     push32(cpu, 0u);
     cpu->edx = out_ptr_va;
     cpu->ecx = reader_va;
     push32(cpu, RECOMP_RETURN_SENTINEL);
-    recomp_call(cpu, 0x0132dc00u);
+    recomp_call(cpu, 0x0132cef0u);
 
     uint32_t out_msg = mem_r32(cpu, out_ptr_va);
     if (cpu->eax == 0u && out_msg >= 0x10000u && out_msg + 0x20u <= cpu->mem_size) {
