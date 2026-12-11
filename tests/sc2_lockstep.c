@@ -49,5 +49,21 @@ int main(void) {
     g_ls_tx_len = 3;
     flush_local_turn_to_server();
     assert(g_ls_error && !g_ls_turn_sent && g_ls_tx_len == 3);
+    ls_reset_session();
+    uint32_t h = ls_initial_digest();
+    g_es_local_slot = 1;
+    assert(h && h == ls_initial_digest());
+    g_es_peers[1].race = 2;
+    assert(h != ls_initial_digest());
+    ev = (es_event_t){.type = ES_EVT_LOCKSTEP_BUNDLE};
+    ev.u.bundle.entries[0].cmd_len = 3;
+    ev.u.bundle.entries[0].cmd[0] = 1;
+    uint32_t next = ls_next_digest(h, &ev);
+    ev.u.bundle.entries[0].cmd[2] = 1;
+    assert(next != ls_next_digest(h, &ev));
+    g_ls_turn_sent = 1;
+    ev.u.bundle.flags = ES_BUNDLE_FLAG_DESYNC;
+    ls_receive(&ev);
+    assert(g_ls_error && g_ls_pending.type == ES_EVT_NONE);
     puts("SC2 lockstep OK");
 }

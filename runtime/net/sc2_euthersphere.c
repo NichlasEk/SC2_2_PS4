@@ -71,6 +71,32 @@ static uint32_t     g_ls_cmds_recv = 0;
 static es_event_t g_ls_pending;
 static const char *g_ls_error;
 static uint32_t g_es_ids[2];
+static uint32_t g_ls_digest;
+
+/* Hash shared settings and accepted input history, never guest pointers,
+ * local camera state or struct padding. This is not a world-state hash. */
+static uint32_t ls_initial_digest(void) {
+    uint8_t settings[8];
+    es_put_u32(settings, g_es_random_seed);
+    settings[4] = g_es_match_mode;
+    settings[5] = g_es_game_speed;
+    settings[6] = g_es_peers[0].race;
+    settings[7] = g_es_peers[1].race;
+    uint32_t h = es_fnv1a_32(settings, sizeof(settings)) ^ es_fnv1a_32(g_es_map_name, strlen(g_es_map_name));
+    return h ? h : 1;
+}
+
+static uint32_t ls_next_digest(uint32_t previous, const es_event_t *ev) {
+    uint8_t data[16];
+    es_put_u32(data, previous);
+    es_put_u32(data + 4, ev->u.bundle.tick);
+    for (unsigned i = 0; i < 2; ++i) {
+        const es_bundle_entry_t *e = &ev->u.bundle.entries[i];
+        es_put_u32(data + 8 + 4*i, es_fnv1a_32(e->cmd, e->cmd_len));
+    }
+    uint32_t h = es_fnv1a_32(data, sizeof(data));
+    return h ? h : 1;
+}
 
 /* Scratch buffer in guest arena for CBitWriter/CBitReader + wire bytes */
 static uint32_t     g_ls_guest_scratch = 0;
@@ -86,6 +112,7 @@ static void es_log(const char *msg) {
 
 static void ls_reset_session(void) {
     g_ls_tick = 0;
+    g_ls_digest = 0;
     g_ls_turn_sent = 0;
     g_ls_tx_len = 0;
     g_ls_pending.type = ES_EVT_NONE;
@@ -534,10 +561,29 @@ static uint16_t serialize_sc2_msg(RecompCpu *cpu, uint32_t msg_ptr, uint8_t *out
     return (uint16_t)byte_len;
 }
 
+static void ls_queue_order(RecompCpu *cpu, uint32_t msg_ptr) {
+    if (g_ls_error) return;
+    uint8_t wire[0x384];
+    uint16_t n = serialize_sc2_msg(cpu, msg_ptr, wire, sizeof(wire));
+    if (!n) {
+        ls_fail("ORDER ENCODE FAILED");
+        return;
+    }
+    if (g_ls_tx_len + 2u + n > sizeof(g_ls_tx_buf)) {
+        ls_fail("TURN BUFFER FULL");
+        return;
+    }
+    es_put_u16(g_ls_tx_buf + g_ls_tx_len, n);
+    memcpy(g_ls_tx_buf + g_ls_tx_len + 2u, wire, n);
+    g_ls_tx_len += 2u + n;
+    ++g_ls_cmds_sent;
+}
+
 /* Deserialize raw wire bytes via SC2's own fn_0132dc00 and push onto rxQueue (session + 0x1cc) */
-static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
+static int deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
                                          const uint8_t *in_bytes, uint16_t byte_len, uint8_t slot) {
-    if (!g_ls_guest_scratch || !in_bytes || byte_len == 0 || byte_len > 0x384u) return;
+    if (!g_ls_guest_scratch || !in_bytes || byte_len == 0 || byte_len > 0x384u) return 0;
+    int ok = 0;
     uint32_t reader_va  = g_ls_guest_scratch + 0x400u;
     uint32_t out_ptr_va = g_ls_guest_scratch + 0x430u;
     uint32_t buf_va     = g_ls_guest_scratch + 0x440u;
@@ -593,7 +639,7 @@ static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
             push32(cpu, RECOMP_RETURN_SENTINEL);
             recomp_call(cpu, 0x00ed5650u);
         }
-        g_ls_cmds_recv++;
+        ok = 1;
 
         /* Release local refcount from fn_0132dc00 (fn_00ed5650 took its own ref) */
         uint32_t rc = mem_r32(cpu, out_msg + 20u) - 1u;
@@ -608,11 +654,13 @@ static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
     }
 
     cpu->ecx = saved_ecx; cpu->edx = saved_edx; cpu->eax = saved_eax;
+    return ok;
 }
 
 static void flush_local_turn_to_server(void) {
     if (!g_es_in_match || g_ls_turn_sent || g_ls_error) return;
-    if (es_send_lockstep_turn(g_es, g_ls_tick, 0u, g_ls_tx_buf, g_ls_tx_len) != 0) {
+    if (!g_ls_tick) g_ls_digest = ls_initial_digest();
+    if (es_send_lockstep_turn(g_es, g_ls_tick, g_ls_digest, g_ls_tx_buf, g_ls_tx_len) != 0) {
         /* A partial TCP frame cannot be retried on this stream. */
         ls_fail("SEND FAILED");
         es_disconnect(g_es);
@@ -643,7 +691,6 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
     if (slot == 22u) {
         /* vtable[22]: SendGameCommands(CNetMessageQueue *list) — real gameplay orders (Move, Attack, Build, Train)!
          * Called by CGameSession when IsLocalSinglePlayer() (0x00a162c0) returns 0. */
-        uint32_t session_va = cpu->ecx;
         uint32_t list_va    = mem_r32(cpu, cpu->esp + 4u);
         if (list_va >= 0x10000u && list_va + 8u <= cpu->mem_size && g_ls_guest_scratch) {
             uint32_t out_msg_va = g_ls_guest_scratch + 0x7f0u;
@@ -658,25 +705,10 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
 
                 uint32_t msg_ptr = mem_r32(cpu, out_msg_va);
                 if (msg_ptr >= 0x10000u && msg_ptr + 0x20u <= cpu->mem_size) {
-                    if (lockstep_active) {
-                        uint8_t wire[0x384];
-                        uint16_t wlen = serialize_sc2_msg(cpu, msg_ptr, wire, (uint16_t)sizeof(wire));
-                        if (wlen > 0 && (uint32_t)g_ls_tx_len + 2u + wlen <= sizeof(g_ls_tx_buf)) {
-                            es_put_u16(g_ls_tx_buf + g_ls_tx_len, wlen);
-                            memcpy(g_ls_tx_buf + g_ls_tx_len + 2u, wire, wlen);
-                            g_ls_tx_len = (uint16_t)(g_ls_tx_len + 2u + wlen);
-                            g_ls_cmds_sent++;
-                            if (g_ls_cmds_sent <= 20u || (g_ls_cmds_sent % 50u) == 0u) {
-                                char logb[128];
-                                snprintf(logb, sizeof(logb), "[euthersphere-lockstep] TX GameCmd #%u (%u bytes) for tick %u",
-                                         g_ls_cmds_sent, wlen, g_ls_tick);
-                                es_log(logb);
-                            }
-                        }
-                    }
-                    /* Execute locally via CGameSession::EnqueueCommand (0x00a16070) so Marines move! */
+                    /* Online orders are applied once, on relay echo, in slot order. */
+                    if (lockstep_active) ls_queue_order(cpu, msg_ptr);
                     uint32_t gs = mem_r32(cpu, 0x01777020u);
-                    if (gs >= 0x10000u && gs + 0x13700u <= cpu->mem_size) {
+                    if (!lockstep_active && gs >= 0x10000u && gs + 0x13700u <= cpu->mem_size) {
                         uint32_t saved_ecx2 = cpu->ecx;
                         cpu->ecx = gs;
                         push32(cpu, msg_ptr);
@@ -712,20 +744,7 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
         }
         uint32_t msg_ptr = mem_r32(cpu, cpu->esp + 8u);
         if (msg_ptr >= 0x10000u && msg_ptr + 0x20u <= cpu->mem_size) {
-            uint8_t wire[0x384];
-            uint16_t wlen = serialize_sc2_msg(cpu, msg_ptr, wire, (uint16_t)sizeof(wire));
-            if (wlen > 0 && (uint32_t)g_ls_tx_len + 2u + wlen <= sizeof(g_ls_tx_buf)) {
-                es_put_u16(g_ls_tx_buf + g_ls_tx_len, wlen);
-                memcpy(g_ls_tx_buf + g_ls_tx_len + 2u, wire, wlen);
-                g_ls_tx_len = (uint16_t)(g_ls_tx_len + 2u + wlen);
-                g_ls_cmds_sent++;
-                if (g_ls_cmds_sent <= 10u || (g_ls_cmds_sent % 50u) == 0u) {
-                    char logb[128];
-                    snprintf(logb, sizeof(logb), "[euthersphere-lockstep] Queued SC2 cmd #%u (%u bytes) for tick %u",
-                             g_ls_cmds_sent, wlen, g_ls_tick);
-                    es_log(logb);
-                }
-            }
+            ls_queue_order(cpu, msg_ptr);
         }
         /* Pop ret + 2 stack args (thiscall) */
         cpu->esp += 12u;
@@ -748,8 +767,40 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
         sc2_es_pump();
         if (!g_ls_turn_sent) flush_local_turn_to_server();
 
-        /* Wait non-blockingly until EutherSphere delivers ES_EVT_LOCKSTEP_BUNDLE for g_ls_tick */
-        if (g_ls_error || g_ls_pending.type == ES_EVT_NONE) {
+        if (g_ls_error || g_ls_pending.type == ES_EVT_NONE) goto wait_for_turn;
+        uint32_t session_va = cpu->ecx;
+        const es_event_t *b = &g_ls_pending;
+        for (unsigned i = 0; i < 2; ++i) {
+            const es_bundle_entry_t *e = &b->u.bundle.entries[i];
+            uint8_t dst = g_es_match_mode == ES_MATCH_MELEE_1V1 ? e->slot : 0u;
+            for (size_t pos = 0; pos < e->cmd_len;) {
+                uint16_t n = es_get_u16(e->cmd + pos);
+                pos += 2;
+                if (!deserialize_and_push_sc2_msg(cpu, session_va, e->cmd + pos, n, dst)) {
+                    ls_fail("ORDER DECODE FAILED");
+                    goto wait_for_turn;
+                }
+                if (e->peer_id != g_es_peer_id) ++g_ls_cmds_recv;
+                pos += n;
+            }
+        }
+        g_ls_digest = ls_next_digest(g_ls_digest, b);
+        g_ls_pending.type = ES_EVT_NONE;
+        g_ls_waiting_peer = 0;
+        ++g_ls_tick;
+        g_ls_turn_sent = 0;
+        if (g_ls_tick == 1u || (g_ls_tick % 100u) == 0u) {
+            char logb[128];
+            snprintf(logb, sizeof(logb), "[euthersphere-lockstep] Synced tick=%u inputs=%08x (tx_cmds=%u rx_cmds=%u)",
+                     g_ls_tick, g_ls_digest, g_ls_cmds_sent, g_ls_cmds_recv);
+            es_log(logb);
+        }
+
+        /* Advance CLocalNetSession normally (returns 1) */
+        recomp_call(cpu, 0x00ed5400u);
+        return;
+
+wait_for_turn: {
             g_ls_waiting_peer = 1;
             /* Temporarily clear session->active (+8) and delegate to CLocalNetSession::AdvanceTurn
              * so all 5 out-params (bitmasks, latencies[0xc0], turn_ms) are properly initialized and
@@ -761,41 +812,6 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
             mem_w32(cpu, session_va + 8u, saved_act);
             return;
         }
-        g_ls_waiting_peer = 0;
-
-        /* Pop bundle & deserialize ALL peers' commands into rxQueue in deterministic slot order! */
-        es_event_t b = g_ls_pending;
-        g_ls_pending.type = ES_EVT_NONE;
-        uint32_t session_va = cpu->ecx;
-
-        for (uint16_t pi = 0; pi < b.u.bundle.player_count; ++pi) {
-            const es_bundle_entry_t *e = &b.u.bundle.entries[pi];
-            /* In Co-op Mirror on CLocalNetSession, our own vtable[22] command already executed locally
-             * via CGameSession; only inject REMOTE peers' commands into rxQueue so we never double-execute! */
-            if (e->peer_id == g_es_peer_id) continue;
-            uint16_t off = 0;
-            while (off + 2u <= e->cmd_len) {
-                uint16_t clen = es_get_u16(e->cmd + off);
-                off += 2u;
-                if (off + clen > e->cmd_len) break;
-                uint8_t dst_slot = (g_es_match_mode == ES_MATCH_MELEE_1V1) ? e->slot : 0u;
-                deserialize_and_push_sc2_msg(cpu, session_va, e->cmd + off, clen, dst_slot);
-                off = (uint16_t)(off + clen);
-            }
-        }
-
-        g_ls_tick = b.u.bundle.tick + 1u;
-        g_ls_turn_sent = 0;
-        if (g_ls_tick == 1u || (g_ls_tick % 100u) == 0u) {
-            char logb[128];
-            snprintf(logb, sizeof(logb), "[euthersphere-lockstep] Synced tick=%u (tx_cmds=%u rx_cmds=%u)",
-                     g_ls_tick, g_ls_cmds_sent, g_ls_cmds_recv);
-            es_log(logb);
-        }
-
-        /* Advance CLocalNetSession normally (returns 1) */
-        recomp_call(cpu, 0x00ed5400u);
-        return;
     }
 
     /* Fallback: forward any other slot to CLocalNetSession */
