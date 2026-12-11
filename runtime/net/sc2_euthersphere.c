@@ -822,3 +822,42 @@ void sc2_es_status_line(char *out, size_t cap) {
 int sc2_es_is_online(void) {
     return g_es_online;
 }
+
+static uint8_t resolve_lobby_race(uint8_t raw_race, uint32_t salt) {
+    if (raw_race <= 2u) return raw_race; /* 0=Terran, 1=Protoss, 2=Zerg */
+    uint32_t seed = g_es_random_seed ? g_es_random_seed : 0x5C215405u;
+    return (uint8_t)((seed ^ salt) % 3u);
+}
+
+void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) {
+    if (!cpu) return;
+    int is_skirmish = (g_es_match_mode == ES_MATCH_MELEE_1V1) ||
+                      (g_es_env_mode == (int)ES_MATCH_MELEE_1V1);
+    if (!is_skirmish) return;
+
+    uint32_t launch_cfg = mem_r32(cpu, 0x01932370u);
+    if (launch_cfg < 0x10000u || launch_cfg + 0x420u > cpu->mem_size) return;
+
+    uint8_t raw_p1 = (g_es_room_players >= 1u) ? g_es_peers[0].race : g_es_local_race;
+    uint8_t raw_p2 = (g_es_room_players >= 2u) ? g_es_peers[1].race : 1u;
+    uint8_t r1 = resolve_lobby_race(raw_p1, 0x11111111u);
+    uint8_t r2 = resolve_lobby_race(raw_p2, 0x9E3779B9u);
+
+    /* Enable P1 race override (0x08) + P2 race override (0x10) in fn_00b17df0 */
+    uint32_t flags = mem_r32(cpu, launch_cfg + 1024u);
+    mem_w32(cpu, launch_cfg + 1024u, flags | 0x18u);
+    mem_w8(cpu, launch_cfg + 1037u, r1);
+    mem_w8(cpu, launch_cfg + 1044u, r2);
+    /* Ensure Slot 1 (Player 2) is populated by fn_00b17df0 */
+    if (mem_r32(cpu, launch_cfg + 1040u) < 1u) {
+        mem_w32(cpu, launch_cfg + 1040u, 1u);
+    }
+    /* Apply lobby game speed (0=Normal->2, 1=Fast->3, 2=Faster->4) */
+    uint32_t sc2_speed = (g_es_game_speed == 2u) ? 4u : (g_es_game_speed == 1u ? 3u : 2u);
+    mem_w32(cpu, launch_cfg + 1032u, sc2_speed);
+
+    static const char *const kRaces[3] = { "Terran", "Protoss", "Zerg" };
+    fprintf(stderr, "[euthersphere-skirmish] Injecting 1v1 Setup: P1=%s P2=%s speed=%u seed=0x%08x\n",
+            kRaces[r1], kRaces[r2], sc2_speed, g_es_random_seed);
+    fflush(stderr);
+}

@@ -1072,6 +1072,11 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
             return;
         }
     }
+    if (addr == 0x00b17df0u) {
+        /* Launch-from-args lobby setup: inject EutherSphere 1v1 Skirmish Races, P2 slot & Speed */
+        extern void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) __attribute__((weak));
+        if (sc2_es_prepare_skirmish_launch) sc2_es_prepare_skirmish_launch(cpu);
+    }
     if (addr == 0x00b171c0u) {
         /* Offline license check (BattlenetAPI_LoadOfflineLicenses): return 1 (licensed) */
         cpu->eax = 1u;

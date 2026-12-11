@@ -30,9 +30,9 @@ typedef struct {
 
 static const Sc2MapEntry g_sc2_maps[] = {
     { "00 MAIN MENU (NORMAL START)",   NULL                          },
-    { "1V1 LOST TEMPLE (MELEE)",       "Melee/LostTemple.SC2Map"     },
-    { "1V1 STEPPES OF WAR (MELEE)",    "Melee/SteppesOfWar.SC2Map"   },
-    { "1V1 BLISTERING SANDS (MELEE)",  "Melee/BlisteringSands.SC2Map"},
+    { "1V1 SIMPLE 64 (MELEE)",         "Melee/Simple64_WoL.SC2Map"   },
+    { "1V1 SIMPLE 96 (MELEE)",         "Melee/Simple96_WoL.SC2Map"   },
+    { "1V1 SIMPLE 128 (MELEE)",        "Melee/Simple128_WoL.SC2Map"  },
     { "01 LIBERATION DAY (TRAYNOR01)", "Campaign/TRaynor01.SC2Map"   },
     { "02 THE OUTLAWS (TRAYNOR02)",    "Campaign/TRaynor02.SC2Map"   },
     { "03 ZERO HOUR (TRAYNOR03)",      "Campaign/TRaynor03.SC2Map"   },

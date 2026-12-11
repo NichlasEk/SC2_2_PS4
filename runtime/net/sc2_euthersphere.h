@@ -57,6 +57,7 @@ int  sc2_es_hud_banner(char *out, size_t cap); /* returns 0=none, 1=synced, 2=wa
 int  sc2_es_is_online(void);
 
 int sc2_es_is_lockstep_active(void);
+void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu);
 
 #ifdef __cplusplus
 }
