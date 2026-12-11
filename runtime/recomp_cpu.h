@@ -180,8 +180,8 @@ static inline void mem_wf32(RecompCpu *cpu, uint32_t addr, float v) {
 static inline void mem_wf64(RecompCpu *cpu, uint32_t addr, double v) {
     (void)cpu; memcpy(g_recomp_mem + addr, &v, 8);
 }
-#elif defined(__PS4__)
-/* x86-64 Jaguar supports unaligned loads/stores natively; volatile prevents cross-thread hoisting/UB */
+#elif defined(__PS4__) || defined(__x86_64__)
+/* x86-64 supports unaligned loads/stores natively; volatile prevents cross-thread hoisting/UB on both PS4 and PC */
 static inline uint8_t mem_r8(const RecompCpu *cpu, uint32_t addr) {
     return *(const volatile uint8_t *)(cpu->mem + addr);
 }

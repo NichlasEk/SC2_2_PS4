@@ -51,8 +51,8 @@ if(CMAKE_CROSSCOMPILING)
             -funroll-loops -fvectorize -fslp-vectorize -ffp-contract=off)
     endif()
 else()
-    # Keep -O1 on lifted x86 chunks (prevents spinloop hoisting); runtime/d3d9/audio stay at -O3
-    target_compile_options(sc2_lifted PRIVATE -O1 -march=native -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
+    # Keep -O1 -fno-strict-aliasing on lifted x86 chunks (prevents TBAA/spinloop bugs); runtime/d3d9/audio stay at -O3
+    target_compile_options(sc2_lifted PRIVATE -O1 -fno-strict-aliasing -fno-math-errno -fno-trapping-math -Wno-unused-label -Wno-unused-variable -Wno-unused-parameter)
 endif()
 
 set(RECOMP_RUNTIME_SOURCES
