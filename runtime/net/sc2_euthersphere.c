@@ -525,9 +525,8 @@ static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
         if (gs >= 0x10000u && gs + 0x13700u <= cpu->mem_size) {
             if (g_es_match_mode == ES_MATCH_MELEE_1V1) {
                 uint32_t cur_turn = mem_r32(cpu, gs + 0x111d4u);
-                uint8_t  sender_uid = (slot == g_es_local_slot) ? 0u : 1u;
                 mem_w32(cpu, out_msg + 28u, cur_turn);
-                mem_w8(cpu, out_msg + 24u, sender_uid);
+                mem_w8(cpu, out_msg + 24u, 0u);
                 mem_w8(cpu, out_msg + 25u, (uint8_t)(slot + 1u));
                 push32(cpu, out_msg);
                 cpu->ecx = gs;
@@ -884,20 +883,19 @@ void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) {
 static void patch_slot_table(struct RecompCpu *cpu, uint32_t table_va, uint8_t local_slot) {
     if (table_va < 0x10000u || table_va + 2u * 0x34u > cpu->mem_size) return;
     /* Slot 0 = Player 1 (Host, Team 0), Slot 1 = Player 2 (Guest, Team 1).
-     * Both MUST be HUMAN (control = 2) with distinct teams (0 vs 1).
-     * Assign userId = 0 to our local_slot (and 1 to remote) so SC2's CLocalNetSession
-     * binds local camera, HUD & controls to P1 on Host and P2 on Guest! */
+     * Our local_slot is HUMAN (2, uid=0) so SC2 binds camera, HUD & full unit control to our base
+     * with ZERO "Tied!" disconnect check; the remote peer's slot is passive AI (3, uid=0,
+     * MeleeInitAI disabled) and receives all remote commands via EutherSphere lockstep! */
     for (uint32_t i = 0; i < 2u; ++i) {
         uint32_t s = table_va + i * 0x34u;
         uint8_t old_ctrl = mem_r8(cpu, s + 0u);
         uint8_t old_team = mem_r8(cpu, s + 3u);
-        uint32_t old_uid = mem_r32(cpu, s + 12u);
-        uint32_t new_uid = (i == (uint32_t)local_slot) ? 0u : 1u;
-        mem_w8(cpu, s + 0u, 2u);            /* control = HUMAN (2) */
+        uint8_t new_ctrl = (i == (uint32_t)local_slot) ? 2u : 3u;
+        mem_w8(cpu, s + 0u, new_ctrl);      /* 2=HUMAN (local), 3=passive remote */
         mem_w8(cpu, s + 3u, (uint8_t)i);    /* team 0 vs team 1 */
-        mem_w32(cpu, s + 12u, new_uid);     /* userId 0 = local, 1 = remote */
-        fprintf(stderr, "[euthersphere-skirmish] Slot %u @ 0x%08x: ctrl %u->2, team %u->%u, uid %u->%u (local_slot=%u)\n",
-                i, s, old_ctrl, old_team, i, old_uid, new_uid, (unsigned)local_slot);
+        mem_w32(cpu, s + 12u, 0u);          /* uid=0 (CLocalNetSession local user) */
+        fprintf(stderr, "[euthersphere-skirmish] Slot %u @ 0x%08x: ctrl %u->%u, team %u->%u (local_slot=%u)\n",
+                i, s, old_ctrl, (unsigned)new_ctrl, old_team, i, (unsigned)local_slot);
     }
     fflush(stderr);
 }
