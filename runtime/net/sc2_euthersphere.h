@@ -8,22 +8,52 @@
 extern "C" {
 #endif
 
-/* Initialize EutherSphere bridge (auto-connects if EUTHERSPHERE_HOST is set on PC
- * or /data/sc2/euthersphere.txt has "autoconnect=1" on PS4). */
+struct RecompCpu;
+
+typedef struct {
+    char     name[32];
+    uint8_t  platform; /* 1=PC, 2=PS4, 3=Linux */
+    uint8_t  race;     /* 0=Terran, 1=Protoss, 2=Zerg, 3=Random */
+    uint8_t  ready;
+    uint8_t  is_host;
+} sc2_es_peer_view_t;
+
+typedef struct {
+    int      online;
+    int      in_match;
+    int      is_host;
+    int      waiting_peer;
+    uint32_t peer_id;
+    uint32_t room_id;
+    uint16_t room_code;
+    uint32_t tick;
+    uint8_t  player_count;
+    uint8_t  max_players;
+    uint8_t  game_speed;  /* 0=Normal, 1=Fast, 2=Faster */
+    uint8_t  match_mode;  /* 0=Co-op Mirror, 1=1v1 Melee */
+    uint8_t  local_race;
+    uint8_t  local_ready;
+    char     server_host[48];
+    char     map_name[64];
+    sc2_es_peer_view_t players[4];
+} sc2_es_lobby_snapshot_t;
+
 void sc2_es_init(void);
-
-/* Non-blocking per-frame pump called from SC2's EventDispatcher::Pump (0x00bc3130).
- * Zero overhead when disconnected. */
 void sc2_es_pump(void);
+void sc2_es_maybe_hook_netsession(struct RecompCpu *cpu);
+void sc2_es_netsession_dispatch(struct RecompCpu *cpu, uint32_t slot);
 
-/* Toggle connection from PS4 L3+R3 overlay (Connect <-> Disconnect).
- * When connected, automatically lists rooms and joins/creates an sc2-wol room. */
+/* Interactive Multiplayer Lobby controls (used by PS4 overlay) */
 int  sc2_es_toggle_connect(void);
+void sc2_es_get_lobby(sc2_es_lobby_snapshot_t *out);
+void sc2_es_set_race(uint8_t race);
+void sc2_es_toggle_ready(void);
+void sc2_es_update_settings(const char *map_name, uint8_t speed, uint8_t match_mode);
+int  sc2_es_launch_match(void);
 
-/* Format short uppercase status for the PS4 overlay menu. */
+/* Compact status & on-screen waiting/sync HUD banner */
 void sc2_es_status_line(char *out, size_t cap);
-
-/* Returns 1 if connected to an EutherSphere server. */
+int  sc2_es_hud_banner(char *out, size_t cap); /* returns 0=none, 1=synced, 2=waiting */
 int  sc2_es_is_online(void);
 
 #ifdef __cplusplus

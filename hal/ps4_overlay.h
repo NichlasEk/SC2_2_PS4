@@ -6,9 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "../runtime/net/sc2_euthersphere.h"
 
 static int      g_ovl_open = 0;
 static int      g_ovl_kbd_open = 0;
+static int      g_ovl_es_open = 0;      /* EutherSphere Multiplayer Lobby sub-screen */
+static int      g_ovl_es_cursor = 0;    /* 0..6 inside EutherSphere Lobby */
+static int      g_ovl_es_map_idx = 1;   /* default lobby map: 01 Liberation Day */
 static int      g_ovl_cursor = 0;
 static int      g_ovl_aspect_43 = 0;    /* kept for hal_ps4_vk.c compat */
 static int      g_ovl_cursor_speed = 1; /* 0 = Slow, 1 = Normal, 2 = Fast */
@@ -286,8 +290,9 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
 
     /* L3+R3 toggles full StarCraft II PS4 Menu */
     if (curr_combo && !prev_combo) {
-        if (g_ovl_kbd_open) {
+        if (g_ovl_kbd_open || g_ovl_es_open) {
             g_ovl_kbd_open = 0;
+            g_ovl_es_open = 0;
             g_ovl_open = 0;
         } else {
             g_ovl_open = !g_ovl_open;
@@ -301,7 +306,7 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
     }
 
     /* Single-click L3 (without R3) directly toggles Virtual Keyboard */
-    if ((pressed & btn_l3) && !(curr & btn_r3) && !g_ovl_open) {
+    if ((pressed & btn_l3) && !(curr & btn_r3) && !g_ovl_open && !g_ovl_es_open) {
         g_ovl_kbd_open = !g_ovl_kbd_open;
         if (g_ovl_kbd_open) {
             g_kbd_preview_len = 0;
@@ -353,6 +358,83 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
         return;
     }
 
+    if (g_ovl_es_open) {
+        if (pressed) g_ovl_dirty = 1;
+        sc2_es_lobby_snapshot_t lb;
+        sc2_es_get_lobby(&lb);
+        if (pressed & btn_up)   g_ovl_es_cursor = (g_ovl_es_cursor + 7 - 1) % 7;
+        if (pressed & btn_down) g_ovl_es_cursor = (g_ovl_es_cursor + 1) % 7;
+        if (pressed & btn_circle) {
+            g_ovl_es_open = 0;
+            g_ovl_open = 1;
+            return;
+        }
+        if (pressed & (btn_left | btn_right)) {
+            int dir = (pressed & btn_right) ? 1 : -1;
+            if (g_ovl_es_cursor == 1) {
+                /* Cycle lobby map (skip index 0 Main Menu -> 1..SC2_MAP_COUNT-1) */
+                int cnt = SC2_MAP_COUNT - 1;
+                g_ovl_es_map_idx = 1 + ((g_ovl_es_map_idx - 1 + cnt + dir) % cnt);
+                if (g_sc2_maps[g_ovl_es_map_idx].arg)
+                    sc2_es_update_settings(g_sc2_maps[g_ovl_es_map_idx].arg, lb.game_speed, lb.match_mode);
+            } else if (g_ovl_es_cursor == 2) {
+                uint8_t nm = (uint8_t)((lb.match_mode + 2 + dir) % 2);
+                sc2_es_update_settings(lb.map_name, lb.game_speed, nm);
+            } else if (g_ovl_es_cursor == 3) {
+                uint8_t nr = (uint8_t)((lb.local_race + 4 + dir) % 4);
+                sc2_es_set_race(nr);
+            } else if (g_ovl_es_cursor == 4) {
+                uint8_t ns = (uint8_t)((lb.game_speed + 3 + dir) % 3);
+                sc2_es_update_settings(lb.map_name, ns, lb.match_mode);
+            }
+            return;
+        }
+        if (pressed & btn_cross) {
+            switch (g_ovl_es_cursor) {
+                case 0: {
+                    int rc = sc2_es_toggle_connect();
+                    if (rc > 0) ovl_set_status("SCANNING LAN FOR EUTHERSPHERE...");
+                    else if (rc == 0) ovl_set_status("DISCONNECTED FROM EUTHERSPHERE");
+                    else ovl_set_status("NO EUTHERSPHERE SERVER FOUND");
+                    break;
+                }
+                case 1:
+                    if (g_sc2_maps[g_ovl_es_map_idx].arg) {
+                        sc2_es_update_settings(g_sc2_maps[g_ovl_es_map_idx].arg, lb.game_speed, lb.match_mode);
+                        ovl_save_map_arg(g_ovl_es_map_idx);
+                    }
+                    break;
+                case 2:
+                    sc2_es_update_settings(lb.map_name, lb.game_speed, (uint8_t)((lb.match_mode + 1) % 2));
+                    break;
+                case 3:
+                    sc2_es_set_race((uint8_t)((lb.local_race + 1) % 4));
+                    break;
+                case 4:
+                    sc2_es_update_settings(lb.map_name, (uint8_t)((lb.game_speed + 1) % 3), lb.match_mode);
+                    break;
+                case 5:
+                    sc2_es_toggle_ready();
+                    break;
+                case 6: {
+                    if (!lb.online) {
+                        ovl_set_status("CONNECT TO EUTHERSPHERE FIRST!");
+                    } else if (!lb.is_host) {
+                        ovl_set_status("WAITING FOR HOST TO START...");
+                    } else {
+                        ovl_save_map_arg(g_ovl_es_map_idx);
+                        sc2_es_launch_match();
+                        ovl_set_status("MATCH LAUNCHED! ENTER MAP NOW");
+                        g_ovl_es_open = 0;
+                        g_ovl_open = 0;
+                    }
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
     if (!g_ovl_open) return;
 
     if (pressed) g_ovl_dirty = 1;
@@ -400,13 +482,9 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
             case 5: ovl_queue_text("\nterribledamage\n"); g_ovl_open = 0; break;
             case 6: ovl_queue_text("\nmoredotsmoredots\n"); g_ovl_open = 0; break;
             case 7:
-                {
-                    extern int sc2_es_toggle_connect(void);
-                    int rc = sc2_es_toggle_connect();
-                    if (rc > 0) ovl_set_status("EUTHERSPHERE: CONNECTING...");
-                    else if (rc == 0) ovl_set_status("EUTHERSPHERE: DISCONNECTED");
-                    else ovl_set_status("EUTHERSPHERE: SERVER UNREACHABLE");
-                }
+                g_ovl_open = 0;
+                g_ovl_es_open = 1;
+                g_ovl_es_cursor = 0;
                 break;
             case 8:
                 ovl_save_map_arg(g_ovl_map_idx);
@@ -491,8 +569,10 @@ static void ovl_px_text(uint32_t *buf, int w, int h, int x, int y, int scale, co
 }
 
 static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
-    int want_menu = g_ovl_open || g_ovl_kbd_open;
-    int want_hud  = g_ovl_fps_hud != 0;
+    char es_banner[96] = "";
+    int es_hud_mode = sc2_es_hud_banner(es_banner, sizeof(es_banner));
+    int want_menu = g_ovl_open || g_ovl_kbd_open || g_ovl_es_open;
+    int want_hud  = (g_ovl_fps_hud != 0) || (es_hud_mode > 0);
     if (!want_menu && !want_hud) {
         g_ovl_dirty = 1;
         return 0;
@@ -501,7 +581,8 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
     static int s_last_fps10 = -1;
     static int s_last_mode  = -1;
     int fps10 = (int)(fps * 10.0f + 0.5f);
-    int mode  = (g_ovl_open ? 1 : 0) | (g_ovl_kbd_open ? 2 : 0) | (want_hud ? 4 : 0);
+    int mode  = (g_ovl_open ? 1 : 0) | (g_ovl_kbd_open ? 2 : 0) | (want_hud ? 4 : 0)
+              | (g_ovl_es_open ? 8 : 0) | ((es_hud_mode & 3) << 4);
 
     if (g_ovl_status_ttl > 0) {
         g_ovl_status_ttl--;
@@ -511,17 +592,26 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
         }
     }
 
-    static char s_last_es_line[64] = "";
-    if (g_ovl_open) {
-        extern void sc2_es_status_line(char *out, size_t cap);
-        char cur_es[64];
-        sc2_es_status_line(cur_es, sizeof(cur_es));
+    static char s_last_es_line[96] = "";
+    if (g_ovl_open || g_ovl_es_open || es_hud_mode > 0) {
+        char cur_es[96];
+        if (g_ovl_es_open) {
+            sc2_es_lobby_snapshot_t lb;
+            sc2_es_get_lobby(&lb);
+            snprintf(cur_es, sizeof(cur_es), "%d:%u:%u:%u:%u:%u:%u:%u:%s",
+                     lb.online, lb.room_code, lb.player_count, lb.in_match,
+                     lb.game_speed, lb.match_mode, lb.local_race, lb.local_ready, lb.map_name);
+        } else if (es_hud_mode > 0) {
+            snprintf(cur_es, sizeof(cur_es), "%s", es_banner);
+        } else {
+            sc2_es_status_line(cur_es, sizeof(cur_es));
+        }
         if (strcmp(cur_es, s_last_es_line) != 0) {
             snprintf(s_last_es_line, sizeof(s_last_es_line), "%s", cur_es);
             g_ovl_dirty = 1;
         }
     }
-    int need_redraw = g_ovl_dirty || (mode != s_last_mode) || (want_hud && fps10 != s_last_fps10);
+    int need_redraw = g_ovl_dirty || (mode != s_last_mode) || (g_ovl_fps_hud && fps10 != s_last_fps10);
     if (!need_redraw) return 1;
 
     g_ovl_dirty = 0;
@@ -532,7 +622,7 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
     memset(rgba, 0, (size_t)w * (size_t)h * 4u);
 
     /* Compact Live FPS HUD (top-left) */
-    if (want_hud) {
+    if (g_ovl_fps_hud) {
         char hud[48];
         snprintf(hud, sizeof(hud), "%4.1f FPS  %4.1f MS", (double)fps, (double)ms);
         ovl_px_rect(rgba, w, h, 8, 8, 134, 24, ovl_pack_rgba(8, 14, 24, 185));
@@ -542,6 +632,106 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
                       : (fps >= 15.0f) ? ovl_pack_rgba(255, 230, 100, 255)
                                        : ovl_pack_rgba(255, 120, 100, 255);
         ovl_px_text(rgba, w, h, 14, 12, 1, hud, fcol);
+    }
+
+    /* Live EutherSphere On-Screen Banner (WAITING FOR FRIEND or SYNCED pill) */
+    if (es_hud_mode == 2) {
+        /* Centered prominent waiting banner so screen is NEVER mysteriously black! */
+        ovl_px_rect(rgba, w, h, 118, 28, 522, 54, ovl_pack_rgba(255, 190, 45, 240));
+        ovl_px_rect(rgba, w, h, 120, 30, 520, 52, ovl_pack_rgba(14, 20, 34, 238));
+        ovl_px_text(rgba, w, h, 132, 37, 1, es_banner, ovl_pack_rgba(255, 225, 110, 255));
+    } else if (es_hud_mode == 1) {
+        ovl_px_rect(rgba, w, h, 140, 8, 284, 24, ovl_pack_rgba(8, 24, 18, 195));
+        ovl_px_rect(rgba, w, h, 140, 8, 284, 9,  ovl_pack_rgba(60, 240, 140, 230));
+        ovl_px_rect(rgba, w, h, 140, 23, 284, 24, ovl_pack_rgba(60, 240, 140, 230));
+        ovl_px_text(rgba, w, h, 146, 12, 1, es_banner, ovl_pack_rgba(110, 255, 165, 255));
+    }
+
+    if (g_ovl_es_open) {
+        sc2_es_lobby_snapshot_t lb;
+        sc2_es_get_lobby(&lb);
+        static const char *es_races[4]  = { "TERRAN", "PROTOSS", "ZERG", "RANDOM" };
+        static const char *es_speeds[3] = { "NORMAL", "FAST", "FASTER" };
+        static const char *es_modes[2]  = { "CO-OP MIRROR", "1V1 MELEE" };
+
+        int px0 = 64, py0 = 26, px1 = 576, py1 = 336;
+        ovl_px_rect(rgba, w, h, px0 - 2, py0 - 2, px1 + 2, py1 + 2, ovl_pack_rgba(40, 210, 255, 245));
+        ovl_px_rect(rgba, w, h, px0, py0, px1, py1, ovl_pack_rgba(8, 13, 24, 242));
+
+        /* Title + Status Pill */
+        ovl_px_text(rgba, w, h, px0 + 14, py0 + 10, 2, "EUTHERSPHERE", ovl_pack_rgba(65, 220, 255, 255));
+        ovl_px_text(rgba, w, h, px0 + 168, py0 + 16, 1, "MULTIPLAYER LOBBY", ovl_pack_rgba(160, 210, 240, 255));
+        if (lb.online && lb.room_code) {
+            char cbadge[24];
+            snprintf(cbadge, sizeof(cbadge), "CODE %u", lb.room_code);
+            ovl_px_rect(rgba, w, h, px1 - 102, py0 + 9, px1 - 14, py0 + 27, ovl_pack_rgba(18, 95, 58, 240));
+            ovl_px_text(rgba, w, h, px1 - 92, py0 + 14, 1, cbadge, ovl_pack_rgba(130, 255, 175, 255));
+        } else {
+            ovl_px_rect(rgba, w, h, px1 - 88, py0 + 9, px1 - 14, py0 + 27, ovl_pack_rgba(35, 50, 75, 240));
+            ovl_px_text(rgba, w, h, px1 - 76, py0 + 14, 1, "OFFLINE", ovl_pack_rgba(160, 195, 220, 255));
+        }
+        ovl_px_rect(rgba, w, h, px0 + 12, py0 + 31, px1 - 12, py0 + 33, ovl_pack_rgba(40, 155, 215, 220));
+
+        /* Live Player Roster Panel (2 slots) */
+        ovl_px_rect(rgba, w, h, px0 + 12, py0 + 39, px1 - 12, py0 + 95, ovl_pack_rgba(14, 23, 40, 240));
+        ovl_px_text(rgba, w, h, px0 + 20, py0 + 44, 1, "COMMANDERS IN ROOM:", ovl_pack_rgba(120, 190, 230, 255));
+        for (int s = 0; s < 2; ++s) {
+            int sy = py0 + 58 + s * 17;
+            char prow[80];
+            if (lb.online && s < (int)lb.player_count) {
+                const char *plat = (lb.players[s].platform == 2) ? "PS4"
+                                 : (lb.players[s].platform == 1) ? "PC" : "LNX";
+                snprintf(prow, sizeof(prow), "P%d  %-14s [%s]  %-7s  %s",
+                         s + 1, lb.players[s].name, plat,
+                         es_races[lb.players[s].race & 3],
+                         lb.players[s].ready ? "READY" : "WAIT");
+                uint32_t pcol = lb.players[s].ready ? ovl_pack_rgba(125, 255, 170, 255)
+                                                    : ovl_pack_rgba(255, 230, 130, 255);
+                ovl_px_text(rgba, w, h, px0 + 20, sy, 1, prow, pcol);
+            } else {
+                snprintf(prow, sizeof(prow), "P%d  WAITING FOR COMMANDER...", s + 1);
+                ovl_px_text(rgba, w, h, px0 + 20, sy, 1, prow, ovl_pack_rgba(120, 140, 165, 255));
+            }
+        }
+
+        /* 7 Interactive Lobby Rows */
+        char r0[72], r1[72], r2[72], r3[72], r4[72], r5[72], r6[72];
+        if (lb.online) snprintf(r0, sizeof(r0), "LINK:   ONLINE (%s)  [X DISCONNECT]", lb.server_host);
+        else           snprintf(r0, sizeof(r0), "LINK:   LAN AUTO-SCAN  [X CONNECT]");
+        snprintf(r1, sizeof(r1), "MAP:    < %s >", g_sc2_maps[g_ovl_es_map_idx % SC2_MAP_COUNT].label);
+        snprintf(r2, sizeof(r2), "MODE:   < %s >", es_modes[lb.match_mode & 1]);
+        snprintf(r3, sizeof(r3), "RACE:   < %s >", es_races[lb.local_race & 3]);
+        snprintf(r4, sizeof(r4), "SPEED:  < %s >", es_speeds[lb.game_speed % 3]);
+        snprintf(r5, sizeof(r5), "STATUS: < %s >  [X TOGGLE]", lb.local_ready ? "READY" : "NOT READY");
+        if (lb.online && lb.player_count >= 2)
+            snprintf(r6, sizeof(r6), ">>> LAUNCH MATCH (%u/%u READY) <<<", lb.player_count, lb.max_players);
+        else
+            snprintf(r6, sizeof(r6), "LAUNCH MATCH (NEED 2/2 PLAYERS)");
+
+        const char *rows[7] = { r0, r1, r2, r3, r4, r5, r6 };
+        for (int i = 0; i < 7; ++i) {
+            int iy = py0 + 104 + i * 24;
+            int sel = (i == g_ovl_es_cursor);
+            if (sel) {
+                uint32_t bg = (i == 6 && lb.online && lb.player_count >= 2)
+                            ? ovl_pack_rgba(20, 130, 75, 240)
+                            : ovl_pack_rgba(24, 110, 175, 235);
+                ovl_px_rect(rgba, w, h, px0 + 12, iy - 3, px1 - 12, iy + 15, bg);
+                ovl_px_text(rgba, w, h, px0 + 18, iy + 2, 1, ">", ovl_pack_rgba(255, 240, 120, 255));
+            }
+            uint32_t col = sel ? ovl_pack_rgba(255, 255, 235, 255)
+                         : (i == 6 && lb.online && lb.player_count >= 2) ? ovl_pack_rgba(120, 255, 165, 255)
+                         : ovl_pack_rgba(205, 224, 242, 255);
+            ovl_px_text(rgba, w, h, px0 + 28, iy + 2, 1, rows[i], col);
+        }
+
+        if (g_ovl_status[0]) {
+            ovl_px_rect(rgba, w, h, px0 + 12, py1 - 36, px1 - 12, py1 - 20, ovl_pack_rgba(18, 70, 48, 240));
+            ovl_px_text(rgba, w, h, px0 + 20, py1 - 32, 1, g_ovl_status, ovl_pack_rgba(130, 255, 170, 255));
+        }
+        ovl_px_text(rgba, w, h, px0 + 16, py1 - 14, 1,
+                    "UP/DN:NAV  LT/RT:CHANGE  X:SELECT  O:BACK", ovl_pack_rgba(145, 195, 225, 255));
+        return 2;
     }
 
     if (g_ovl_kbd_open) {

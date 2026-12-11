@@ -928,6 +928,13 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         return;
     }
 
+    /* EutherSphere INetSession lockstep vtable trampoline (0xF20F0200..0xF20F0280) */
+    if (addr >= 0xF20F0200u && addr < 0xF20F0280u) {
+        extern void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot);
+        sc2_es_netsession_dispatch(cpu, (addr - 0xF20F0200u) >> 2);
+        return;
+    }
+
     /* COM vtable trampoline (SC2 D3D9 COM objects live in 0xF2000000..0xF2100000) */
     if (addr >= 0xF2000000u && addr < 0xF2100000u) {
         extern void sc2_set_active_cpu(RecompCpu *cpu);
@@ -976,10 +983,12 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         return;
     }
     if (addr == 0x00bc3130u) {
-        /* Pump EutherSphere cross-play relay (non-blocking, 0ms when offline). */
+        /* Pump EutherSphere cross-play relay & hook INetSession when online (0ms when offline). */
         {
             extern void sc2_es_pump(void);
+            extern void sc2_es_maybe_hook_netsession(RecompCpu *cpu);
             sc2_es_pump();
+            sc2_es_maybe_hook_netsession(cpu);
         }
         /* Per-frame Battle.net EventDispatcher::Pump hook.
          * Without Battle.net.dll, normal start (no -run) plays ScreenMovie and then lands

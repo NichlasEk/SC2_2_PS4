@@ -504,11 +504,11 @@ void hal_poll_input(HalInput *out) {
     /* Ensure pending fade-in frames (e.g. briefing intro text/planet) and
      * the L3+R3 menu / Virtual Keyboard always redraw at 60Hz even when the
      * game is idle waiting for user input! */
-    if ((g_fb_dirty || g_ovl_open || g_ovl_kbd_open) && (now - g_last_present_ms) >= 16u) {
+    if ((g_fb_dirty || g_ovl_open || g_ovl_kbd_open || g_ovl_es_open) && (now - g_last_present_ms) >= 16u) {
         hal_present();
     }
 
-    if (g_ovl_open || g_ovl_kbd_open) {
+    if (g_ovl_open || g_ovl_kbd_open || g_ovl_es_open) {
         g_prev_buttons = b;
         return;
     }
@@ -747,7 +747,7 @@ int hal_present(void) {
         }
     }
 
-    if (g_ovl_open || g_ovl_kbd_open) {
+    if (g_ovl_open || g_ovl_kbd_open || g_ovl_es_open) {
         g_cur_scanout = dst_base;
         ovl_render_menu(ovl_draw_rect_1080p);
         g_cur_scanout = NULL;

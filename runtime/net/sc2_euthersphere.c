@@ -1,18 +1,26 @@
 /*
- * SC2_2_PS4 <-> EutherSphere Bridge (v0.1)
+ * SC2_2_PS4 <-> EutherSphere Bridge + Lockstep INetSession Hook (v0.2)
  *
- * Connects StarCraft II (PC & PS4) to an EutherSphere relay/lockstep server.
- * Configured via:
- *   - PS4: /data/sc2/euthersphere.txt  (line 1: host[:port], line 2: player name)
- *   - PC : EUTHERSPHERE_HOST=host[:port], EUTHERSPHERE_NAME=name
+ * Connects StarCraft II (PC & PS4) to an EutherSphere relay/lockstep server
+ * and hooks SC2's INetSession (0x02f77054) vtable slots [8, 21, 23] to
+ * serialize real SC2 CNetMessage player orders via fn_0132dba0, exchange
+ * lockstep bundles via EutherSphere, and deserialize via fn_0132dc00!
  */
 
 #include "sc2_euthersphere.h"
 #include "euthersphere.h"
+#include "../recomp_cpu.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+extern void     recomp_call(RecompCpu *cpu, uint32_t target);
+extern uint32_t recomp_heap_alloc(RecompCpu *cpu, uint32_t size, int zero);
+
+#define ES_NETSESSION_TRAMP_BASE 0xF20F0200u
+#define ES_CLOCAL_VTBL_VA        0x014a0db8u
+#define ES_BUNDLE_RING_SZ        16u
 
 static es_client_t *g_es = NULL;
 static int          g_es_inited = 0;
@@ -20,11 +28,19 @@ static int          g_es_online = 0;
 static int          g_es_auto_room = 0;
 static uint32_t     g_es_peer_id = 0;
 static uint32_t     g_es_room_id = 0;
+static uint32_t     g_es_host_id = 0;
 static uint16_t     g_es_room_code = 0;
 static uint8_t      g_es_room_players = 0;
 static uint8_t      g_es_room_max = 0;
 static uint8_t      g_es_in_match = 0;
-static uint32_t     g_es_tick = 0;
+static uint8_t      g_es_game_speed = 0;
+static uint8_t      g_es_match_mode = 0;
+static uint8_t      g_es_local_race = 0;
+static uint8_t      g_es_local_ready = 1;
+static char         g_es_map_name[64] = "Campaign/TRaynor01.SC2Map";
+static sc2_es_peer_view_t g_es_peers[4];
+static int          g_es_match_requested = 0;
+static int          g_ls_waiting_peer = 0;
 static int          g_es_has_manual_host = 0;
 static char         g_es_host[64] = "";
 static uint16_t     g_es_port = (uint16_t)ES_DEFAULT_TCP_PORT;
@@ -35,6 +51,24 @@ static char         g_es_name[ES_MAX_NAME] =
     "PC_Commander";
 #endif
 
+/* Lockstep state for active INetSession */
+static uint32_t     g_es_ns_vtbl = 0;
+static uint32_t     g_es_hooked_ns = 0;
+static uint32_t     g_ls_tick = 0;
+static int          g_ls_turn_sent = 0;
+static uint8_t      g_ls_tx_buf[1024];
+static uint16_t     g_ls_tx_len = 0;
+static uint32_t     g_ls_cmds_sent = 0;
+static uint32_t     g_ls_cmds_recv = 0;
+
+/* Ring buffer of incoming ES_EVT_LOCKSTEP_BUNDLE events */
+static es_event_t   g_ls_ring[ES_BUNDLE_RING_SZ];
+static uint32_t     g_ls_ring_head = 0;
+static uint32_t     g_ls_ring_tail = 0;
+
+/* Scratch buffer in guest arena for CBitWriter/CBitReader + wire bytes */
+static uint32_t     g_ls_guest_scratch = 0;
+
 static void es_log(const char *msg) {
 #ifdef __PS4__
     extern void ps4_trace(const char *msg);
@@ -44,11 +78,22 @@ static void es_log(const char *msg) {
 #endif
 }
 
+static void ls_reset_session(void) {
+    g_ls_tick = 0;
+    g_ls_turn_sent = 0;
+    g_ls_tx_len = 0;
+    g_ls_ring_head = 0;
+    g_ls_ring_tail = 0;
+    g_ls_cmds_sent = 0;
+    g_ls_cmds_recv = 0;
+    g_ls_waiting_peer = 0;
+    g_es_match_requested = 0;
+}
+
 static void parse_host_port(const char *spec) {
     if (!spec || !*spec) return;
     char tmp[96];
     snprintf(tmp, sizeof(tmp), "%s", spec);
-    /* trim newline/CR/spaces */
     size_t len = strlen(tmp);
     while (len > 0 && (tmp[len - 1] == '\n' || tmp[len - 1] == '\r' || tmp[len - 1] == ' '))
         tmp[--len] = '\0';
@@ -101,7 +146,6 @@ static int connect_now(void) {
     if (!g_es) g_es = es_client_create();
     if (!g_es) return -1;
 
-    /* If no manual Internet/LAN host was set, auto-discover on LAN (UDP :24802)! */
     if (!g_es_has_manual_host || !g_es_host[0]) {
         es_log("[euthersphere] Auto-scanning LAN for EutherSphere server (UDP :24802)...");
         es_server_info_t found[2];
@@ -114,7 +158,7 @@ static int connect_now(void) {
                      found[0].server_name, g_es_host, g_es_port);
             es_log(dbuf);
         } else {
-            es_log("[euthersphere] No LAN server found (put host:port in /data/sc2/euthersphere.txt for Internet)");
+            es_log("[euthersphere] No LAN server found");
             return -1;
         }
     }
@@ -137,6 +181,7 @@ static int connect_now(void) {
         return -1;
     }
     g_es_auto_room = 1;
+    ls_reset_session();
     return 0;
 }
 
@@ -155,9 +200,11 @@ int sc2_es_toggle_connect(void) {
         g_es_online = 0;
         g_es_peer_id = 0;
         g_es_room_id = 0;
+        g_es_host_id = 0;
         g_es_room_code = 0;
         g_es_room_players = 0;
         g_es_in_match = 0;
+        ls_reset_session();
         es_log("[euthersphere] Disconnected");
         return 0;
     }
@@ -172,13 +219,14 @@ void sc2_es_pump(void) {
 
     es_event_t ev;
     int drained = 0;
-    while (drained++ < 8) {
+    while (drained++ < 16) {
         int r = es_poll(g_es, &ev);
         if (r == 0) break;
         if (r < 0) {
             g_es_online = 0;
             g_es_room_id = 0;
             g_es_in_match = 0;
+            ls_reset_session();
             es_log("[euthersphere] Server connection closed");
             break;
         }
@@ -211,7 +259,7 @@ void sc2_es_pump(void) {
                     es_join_room(g_es, target_room, NULL);
                 } else {
                     es_log("[euthersphere] Creating new SC2 room 'SC2 PS4-PC Lobby'");
-                    es_create_room(g_es, "SC2 PS4-PC Lobby", "sc2-wol", "LostTemple.SC2Map",
+                    es_create_room(g_es, "SC2 PS4-PC Lobby", "sc2-wol", g_es_map_name,
                                    NULL, ES_MODE_LOCKSTEP, 2, 16);
                 }
             }
@@ -219,10 +267,28 @@ void sc2_es_pump(void) {
 
         case ES_EVT_ROOM_STATE:
             g_es_room_id      = ev.u.room_state.room_id;
+            g_es_host_id      = ev.u.room_state.host_peer_id;
             g_es_room_code    = ev.u.room_state.room_code;
             g_es_room_players = ev.u.room_state.player_count;
             g_es_room_max     = ev.u.room_state.max_players;
             g_es_in_match     = ev.u.room_state.in_match;
+            g_es_game_speed   = ev.u.room_state.game_speed;
+            g_es_match_mode   = ev.u.room_state.match_mode;
+            if (ev.u.room_state.map_name[0]) {
+                snprintf(g_es_map_name, sizeof(g_es_map_name), "%s", ev.u.room_state.map_name);
+            }
+            memset(g_es_peers, 0, sizeof(g_es_peers));
+            for (uint8_t i = 0; i < g_es_room_players && i < 4u; ++i) {
+                snprintf(g_es_peers[i].name, sizeof(g_es_peers[i].name), "%s", ev.u.room_state.players[i].name);
+                g_es_peers[i].platform = ev.u.room_state.players[i].platform;
+                g_es_peers[i].race     = ev.u.room_state.players[i].race;
+                g_es_peers[i].ready    = ev.u.room_state.players[i].ready;
+                g_es_peers[i].is_host  = ev.u.room_state.players[i].is_host;
+                if (ev.u.room_state.players[i].peer_id == g_es_peer_id) {
+                    g_es_local_race  = ev.u.room_state.players[i].race;
+                    g_es_local_ready = ev.u.room_state.players[i].ready;
+                }
+            }
             snprintf(msg, sizeof(msg), "[euthersphere] Room #%u [CODE %u] '%s' (%u/%u players)",
                      g_es_room_id, g_es_room_code, ev.u.room_state.room_name, g_es_room_players, g_es_room_max);
             es_log(msg);
@@ -235,15 +301,18 @@ void sc2_es_pump(void) {
             break;
 
         case ES_EVT_MATCH_STARTED:
+            ls_reset_session();
             g_es_in_match = 1;
-            g_es_tick = 0;
-            snprintf(msg, sizeof(msg), "[euthersphere] MATCH STARTED room=#%u seed=0x%08x",
+            snprintf(msg, sizeof(msg), "[euthersphere] MATCH STARTED room=#%u seed=0x%08x (LOCKSTEP ACTIVE!)",
                      ev.u.match_started.room_id, ev.u.match_started.random_seed);
             es_log(msg);
             break;
 
         case ES_EVT_LOCKSTEP_BUNDLE:
-            g_es_tick = ev.u.bundle.tick + 1u;
+            if (((g_ls_ring_head + 1u) % ES_BUNDLE_RING_SZ) != g_ls_ring_tail) {
+                g_ls_ring[g_ls_ring_head] = ev;
+                g_ls_ring_head = (g_ls_ring_head + 1u) % ES_BUNDLE_RING_SZ;
+            }
             break;
 
         case ES_EVT_DESYNC:
@@ -264,15 +333,350 @@ void sc2_es_pump(void) {
     }
 }
 
+void sc2_es_maybe_hook_netsession(RecompCpu *cpu) {
+    if (!g_es_online || g_es_room_id == 0) return;
+
+    /* NEVER hook the Main Menu 3D background's INetSession!
+     * GlueUI (0x019322a0) flags bit 0 (0x1) is 1 in menus/loading and 0 once in-game. */
+    uint32_t glue = mem_r32(cpu, 0x019322a0u);
+    if (glue >= 0x10000u && glue + 480u <= cpu->mem_size) {
+        uint32_t gflags = mem_r32(cpu, glue + 472u);
+        if ((gflags & 0x1u) != 0u) {
+            g_es_hooked_ns = 0;
+            return;
+        }
+    }
+
+    uint32_t ns = mem_r32(cpu, 0x02f77054u);
+    if (ns < 0x10000u || ns + 0x1e4u > cpu->mem_size) {
+        g_es_hooked_ns = 0;
+        return;
+    }
+
+    /* If we're the host in a 2/2 room and just entered a game, auto-start the EutherSphere lockstep match! */
+    if (!g_es_in_match && !g_es_match_requested && g_es_room_players >= 2u && g_es_host_id == g_es_peer_id) {
+        g_es_match_requested = 1;
+        es_log("[euthersphere-lockstep] Host entered game with 2/2 peers -> starting LOCKSTEP match!");
+        es_start_match(g_es);
+    }
+
+    uint32_t vtbl = mem_r32(cpu, ns);
+    if (vtbl == ES_CLOCAL_VTBL_VA) {
+        if (!g_es_ns_vtbl) {
+            g_es_ns_vtbl = recomp_heap_alloc(cpu, 32u * 4u, 1);
+            for (uint32_t i = 0; i < 32u; ++i) {
+                uint32_t orig_fn = mem_r32(cpu, ES_CLOCAL_VTBL_VA + i * 4u);
+                if (i == 8u || i == 21u || i == 23u) {
+                    mem_w32(cpu, g_es_ns_vtbl + i * 4u, ES_NETSESSION_TRAMP_BASE + i * 4u);
+                } else {
+                    mem_w32(cpu, g_es_ns_vtbl + i * 4u, orig_fn);
+                }
+            }
+        }
+        if (!g_ls_guest_scratch) {
+            g_ls_guest_scratch = recomp_heap_alloc(cpu, 0x800u, 1); /* writer/reader + 900B wire buf */
+        }
+        mem_w32(cpu, ns, g_es_ns_vtbl);
+        if (g_es_hooked_ns != ns) {
+            g_es_hooked_ns = ns;
+            ls_reset_session();
+            char msg[128];
+            snprintf(msg, sizeof(msg), "[euthersphere-lockstep] Hooked INetSession 0x%08x (vtbl 0x%08x)", ns, g_es_ns_vtbl);
+            es_log(msg);
+        }
+    }
+}
+
+/* Serialize an SC2 CNetMessage into out_bytes[max_len] using SC2's own fn_0132dba0 */
+static uint16_t serialize_sc2_msg(RecompCpu *cpu, uint32_t msg_ptr, uint8_t *out_bytes, uint16_t max_len) {
+    if (!g_ls_guest_scratch || !msg_ptr || max_len < 4u) return 0;
+    uint32_t writer_va = g_ls_guest_scratch;
+    uint32_t buf_va    = g_ls_guest_scratch + 0x40u;
+    uint32_t cap       = max_len > 0x384u ? 0x384u : max_len;
+
+    memset(cpu->mem + writer_va, 0, 0x40u);
+    memset(cpu->mem + buf_va, 0, cap);
+
+    uint32_t saved_ecx = cpu->ecx, saved_edx = cpu->edx, saved_eax = cpu->eax;
+
+    /* CBitWriter init: vtbl=0x0148ca24 -> fn_00bf2100(writer, buf, cap) */
+    mem_w32(cpu, writer_va, 0x0148ca24u);
+    push32(cpu, cap);
+    push32(cpu, buf_va);
+    cpu->ecx = writer_va;
+    push32(cpu, RECOMP_RETURN_SENTINEL);
+    recomp_call(cpu, 0x00bf2100u);
+
+    mem_w32(cpu, writer_va + 0u,  0x014a0ca8u);
+    mem_w32(cpu, writer_va + 16u, buf_va);
+    mem_w32(cpu, writer_va + 20u, cap);
+
+    /* Serialize: fn_0132dba0(ecx=writer, edx=msg_ptr, arg0=0) */
+    push32(cpu, 0u);
+    cpu->edx = msg_ptr;
+    cpu->ecx = writer_va;
+    push32(cpu, RECOMP_RETURN_SENTINEL);
+    recomp_call(cpu, 0x0132dba0u);
+
+    /* Flush bitstream: fn_00bf20d0(ecx=writer) */
+    cpu->ecx = writer_va;
+    push32(cpu, RECOMP_RETURN_SENTINEL);
+    recomp_call(cpu, 0x00bf20d0u);
+
+    uint32_t bit_len = mem_r32(cpu, writer_va + 12u);
+    uint32_t byte_len = (bit_len + 7u) >> 3;
+    if (byte_len > cap) byte_len = 0;
+    if (byte_len > 0) memcpy(out_bytes, cpu->mem + buf_va, byte_len);
+
+    cpu->ecx = saved_ecx; cpu->edx = saved_edx; cpu->eax = saved_eax;
+    return (uint16_t)byte_len;
+}
+
+/* Deserialize raw wire bytes via SC2's own fn_0132dc00 and push onto rxQueue (session + 0x1cc) */
+static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
+                                         const uint8_t *in_bytes, uint16_t byte_len, uint8_t slot) {
+    if (!g_ls_guest_scratch || !in_bytes || byte_len == 0 || byte_len > 0x384u) return;
+    uint32_t reader_va  = g_ls_guest_scratch + 0x400u;
+    uint32_t out_ptr_va = g_ls_guest_scratch + 0x430u;
+    uint32_t buf_va     = g_ls_guest_scratch + 0x440u;
+
+    memset(cpu->mem + reader_va, 0, 0x40u);
+    memcpy(cpu->mem + buf_va, in_bytes, byte_len);
+
+    uint32_t saved_ecx = cpu->ecx, saved_edx = cpu->edx, saved_eax = cpu->eax;
+
+    /* CBitReader init: vtbl=0x0148ca38 -> fn_00bf2100(reader, buf, byte_len) */
+    mem_w32(cpu, reader_va, 0x0148ca38u);
+    mem_w32(cpu, out_ptr_va, 0u);
+    push32(cpu, (uint32_t)byte_len);
+    push32(cpu, buf_va);
+    cpu->ecx = reader_va;
+    push32(cpu, RECOMP_RETURN_SENTINEL);
+    recomp_call(cpu, 0x00bf2100u);
+
+    /* Deserialize: fn_0132dc00(ecx=reader, edx=&out_msg, arg0=0) -> eax==0 on success */
+    push32(cpu, 0u);
+    cpu->edx = out_ptr_va;
+    cpu->ecx = reader_va;
+    push32(cpu, RECOMP_RETURN_SENTINEL);
+    recomp_call(cpu, 0x0132dc00u);
+
+    uint32_t out_msg = mem_r32(cpu, out_ptr_va);
+    if (cpu->eax == 0u && out_msg >= 0x10000u && out_msg + 0x20u <= cpu->mem_size) {
+        /* Stamp player slot (0 in Co-op Mirror mode so both PC & PS4 share unit control!) */
+        mem_w8(cpu, out_msg + 0x18u, slot);
+        /* Push onto CLocalNetSession rxQueue (session + 0x1cc) via fn_00ed5650 */
+        push32(cpu, out_msg);
+        cpu->ecx = session_va + 0x1ccu;
+        push32(cpu, RECOMP_RETURN_SENTINEL);
+        recomp_call(cpu, 0x00ed5650u);
+        g_ls_cmds_recv++;
+
+        /* Release local refcount from fn_0132dc00 (fn_00ed5650 took its own ref) */
+        uint32_t rc = mem_r32(cpu, out_msg + 20u) - 1u;
+        mem_w32(cpu, out_msg + 20u, rc);
+        if (rc == 0u) {
+            uint32_t rvtbl = mem_r32(cpu, out_msg + 16u);
+            uint32_t dtor  = mem_r32(cpu, rvtbl + 4u);
+            cpu->ecx = out_msg + 16u;
+            push32(cpu, RECOMP_RETURN_SENTINEL);
+            recomp_call(cpu, dtor);
+        }
+    }
+
+    cpu->ecx = saved_ecx; cpu->edx = saved_edx; cpu->eax = saved_eax;
+}
+
+static void flush_local_turn_to_server(void) {
+    if (!g_es_in_match || g_ls_turn_sent) return;
+    es_send_lockstep_turn(g_es, g_ls_tick, 0u, g_ls_tx_buf, g_ls_tx_len);
+    g_ls_tx_len = 0;
+    g_ls_turn_sent = 1;
+}
+
+void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
+    /* If not in an active 2+ player EutherSphere lockstep match, pass straight through to CLocalNetSession! */
+    int lockstep_active = (g_es_online && g_es_in_match && g_es_room_players >= 2u);
+
+    if (slot == 23u) {
+        /* vtable[23]: SendCommand(BitMask *targets, CNetMessage *msg) */
+        if (!lockstep_active) {
+            recomp_call(cpu, 0x00ed5340u);
+            return;
+        }
+        uint32_t msg_ptr = mem_r32(cpu, cpu->esp + 8u);
+        if (msg_ptr >= 0x10000u && msg_ptr + 0x20u <= cpu->mem_size) {
+            uint8_t wire[0x384];
+            uint16_t wlen = serialize_sc2_msg(cpu, msg_ptr, wire, (uint16_t)sizeof(wire));
+            if (wlen > 0 && (uint32_t)g_ls_tx_len + 2u + wlen <= sizeof(g_ls_tx_buf)) {
+                es_put_u16(g_ls_tx_buf + g_ls_tx_len, wlen);
+                memcpy(g_ls_tx_buf + g_ls_tx_len + 2u, wire, wlen);
+                g_ls_tx_len = (uint16_t)(g_ls_tx_len + 2u + wlen);
+                g_ls_cmds_sent++;
+                if (g_ls_cmds_sent <= 10u || (g_ls_cmds_sent % 50u) == 0u) {
+                    char logb[128];
+                    snprintf(logb, sizeof(logb), "[euthersphere-lockstep] Queued SC2 cmd #%u (%u bytes) for tick %u",
+                             g_ls_cmds_sent, wlen, g_ls_tick);
+                    es_log(logb);
+                }
+            }
+        }
+        /* Pop ret + 2 stack args (thiscall) */
+        cpu->esp += 12u;
+        return;
+    }
+
+    if (slot == 21u) {
+        /* vtable[21]: CommitLocalTurn(arg0) */
+        if (lockstep_active) flush_local_turn_to_server();
+        recomp_call(cpu, 0x00ed52d0u);
+        return;
+    }
+
+    if (slot == 8u) {
+        /* vtable[8]: AdvanceTurn(activeMask, readyMask, syncMask, latencies, out_turn_ms) */
+        if (!lockstep_active) {
+            recomp_call(cpu, 0x00ed5400u);
+            return;
+        }
+        sc2_es_pump();
+        if (!g_ls_turn_sent) flush_local_turn_to_server();
+
+        /* Wait non-blockingly until EutherSphere delivers ES_EVT_LOCKSTEP_BUNDLE for g_ls_tick */
+        if (g_ls_ring_head == g_ls_ring_tail) {
+            g_ls_waiting_peer = 1;
+            /* Temporarily clear session->active (+8) and delegate to CLocalNetSession::AdvanceTurn
+             * so all 5 out-params (bitmasks, latencies[0xc0], turn_ms) are properly initialized and
+             * eax=0 is returned with exact stack cleanup! */
+            uint32_t session_va = cpu->ecx;
+            uint32_t saved_act = mem_r32(cpu, session_va + 8u);
+            mem_w32(cpu, session_va + 8u, 0u);
+            recomp_call(cpu, 0x00ed5400u);
+            mem_w32(cpu, session_va + 8u, saved_act);
+            return;
+        }
+        g_ls_waiting_peer = 0;
+
+        /* Pop bundle & deserialize ALL peers' commands into rxQueue in deterministic slot order! */
+        es_event_t b = g_ls_ring[g_ls_ring_tail];
+        g_ls_ring_tail = (g_ls_ring_tail + 1u) % ES_BUNDLE_RING_SZ;
+        uint32_t session_va = cpu->ecx;
+
+        for (uint16_t pi = 0; pi < b.u.bundle.player_count; ++pi) {
+            const es_bundle_entry_t *e = &b.u.bundle.entries[pi];
+            uint16_t off = 0;
+            while (off + 2u <= e->cmd_len) {
+                uint16_t clen = es_get_u16(e->cmd + off);
+                off += 2u;
+                if (off + clen > e->cmd_len) break;
+                /* Co-op Mirror mode: slot 0 so both PC & PS4 control the army together! */
+                deserialize_and_push_sc2_msg(cpu, session_va, e->cmd + off, clen, 0u);
+                off = (uint16_t)(off + clen);
+            }
+        }
+
+        g_ls_tick = b.u.bundle.tick + 1u;
+        g_ls_turn_sent = 0;
+        if (g_ls_tick == 1u || (g_ls_tick % 100u) == 0u) {
+            char logb[128];
+            snprintf(logb, sizeof(logb), "[euthersphere-lockstep] Synced tick=%u (tx_cmds=%u rx_cmds=%u)",
+                     g_ls_tick, g_ls_cmds_sent, g_ls_cmds_recv);
+            es_log(logb);
+        }
+
+        /* Advance CLocalNetSession normally (returns 1) */
+        recomp_call(cpu, 0x00ed5400u);
+        return;
+    }
+
+    /* Fallback: forward any other slot to CLocalNetSession */
+    if (slot < 32u) {
+        uint32_t orig_fn = mem_r32(cpu, ES_CLOCAL_VTBL_VA + slot * 4u);
+        recomp_call(cpu, orig_fn);
+    } else {
+        cpu->esp += 4u;
+    }
+}
+
+void sc2_es_get_lobby(sc2_es_lobby_snapshot_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->online       = g_es_online;
+    out->in_match     = g_es_in_match;
+    out->is_host      = (g_es_online && g_es_host_id == g_es_peer_id) ? 1 : 0;
+    out->waiting_peer = g_ls_waiting_peer;
+    out->peer_id      = g_es_peer_id;
+    out->room_id      = g_es_room_id;
+    out->room_code    = g_es_room_code;
+    out->tick         = g_ls_tick;
+    out->player_count = g_es_room_players;
+    out->max_players  = g_es_room_max ? g_es_room_max : 2u;
+    out->game_speed   = g_es_game_speed;
+    out->match_mode   = g_es_match_mode;
+    out->local_race   = g_es_local_race;
+    out->local_ready  = g_es_local_ready;
+    snprintf(out->server_host, sizeof(out->server_host), "%s", g_es_host[0] ? g_es_host : "AUTO LAN");
+    snprintf(out->map_name, sizeof(out->map_name), "%s", g_es_map_name);
+    memcpy(out->players, g_es_peers, sizeof(out->players));
+}
+
+void sc2_es_set_race(uint8_t race) {
+    g_es_local_race = (uint8_t)(race & 3u);
+    if (g_es && g_es_online) es_set_race(g_es, (es_race_t)g_es_local_race);
+}
+
+void sc2_es_toggle_ready(void) {
+    g_es_local_ready = !g_es_local_ready;
+    if (g_es && g_es_online) es_set_ready(g_es, g_es_local_ready);
+}
+
+void sc2_es_update_settings(const char *map_name, uint8_t speed, uint8_t match_mode) {
+    if (map_name && *map_name) snprintf(g_es_map_name, sizeof(g_es_map_name), "%s", map_name);
+    g_es_game_speed = (uint8_t)(speed & 3u);
+    g_es_match_mode = (uint8_t)(match_mode & 3u);
+    if (g_es && g_es_online && g_es_host_id == g_es_peer_id) {
+        es_update_settings(g_es, g_es_map_name, (es_game_speed_t)g_es_game_speed, (es_match_mode_t)g_es_match_mode);
+    }
+}
+
+int sc2_es_launch_match(void) {
+    if (!g_es || !g_es_online || !g_es_room_id) return -1;
+    if (g_es_host_id != g_es_peer_id) return -2;
+    g_es_match_requested = 1;
+    return es_start_match(g_es);
+}
+
+int sc2_es_hud_banner(char *out, size_t cap) {
+    if (!out || !cap) return 0;
+    out[0] = '\0';
+    if (!g_es_online || !g_es_in_match) return 0;
+    if (g_ls_waiting_peer) {
+        const char *other = "FRIEND";
+        for (uint8_t i = 0; i < g_es_room_players && i < 4u; ++i) {
+            if (g_es_peers[i].name[0] && strcmp(g_es_peers[i].name, g_es_name) != 0) {
+                other = g_es_peers[i].name;
+                break;
+            }
+        }
+        snprintf(out, cap, "EUTHERSPHERE: WAITING FOR %s (TICK %u)...", other, g_ls_tick);
+        return 2;
+    }
+    snprintf(out, cap, "ES SYNC T%u (%u/%u)", g_ls_tick, g_es_room_players, g_es_room_max);
+    return 1;
+}
+
 void sc2_es_status_line(char *out, size_t cap) {
     if (!out || !cap) return;
-    if (g_es_online && g_es_room_id) {
-        snprintf(out, cap, "EUTHERSPHERE: ON  CODE %u (%u/%u)",
+    if (g_es_online && g_es_in_match) {
+        snprintf(out, cap, "EUTHERSPHERE: SYNC T%u (%u/%u)",
+                 g_ls_tick, g_es_room_players, g_es_room_max);
+    } else if (g_es_online && g_es_room_id) {
+        snprintf(out, cap, "EUTHERSPHERE LOBBY: CODE %u (%u/%u)",
                  g_es_room_code, g_es_room_players, g_es_room_max);
     } else if (g_es_online) {
-        snprintf(out, cap, "EUTHERSPHERE: ONLINE #%u (LOBBY)", g_es_peer_id);
+        snprintf(out, cap, "EUTHERSPHERE LOBBY: ONLINE #%u", g_es_peer_id);
     } else {
-        snprintf(out, cap, "EUTHERSPHERE: LAN AUTO-SCAN (X)");
+        snprintf(out, cap, "EUTHERSPHERE MULTIPLAYER LOBBY");
     }
 }
 
