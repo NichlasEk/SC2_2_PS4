@@ -123,7 +123,11 @@ int hal_init(int width, int height, const char *title, int headless, const char 
         return -1;
     }
     /* StarCraft II uses a Win32/D3D9 hardware cursor, so keep the host OS cursor visible */
-    if (!headless) SDL_ShowCursor(SDL_ENABLE);
+    if (!headless) {
+        SDL_ShowCursor(SDL_ENABLE);
+        SDL_Cursor *cur = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+        if (cur) SDL_SetCursor(cur);
+    }
     g_ctx = SDL_GL_CreateContext(g_win);
     if (!g_ctx) {
         fprintf(stderr, "[hal] SDL_GL_CreateContext failed: %s\n", SDL_GetError());
@@ -1115,6 +1119,24 @@ void hal_sc2_pump_and_present(void) {
         glLoadIdentity();
         g_frame_had_3d = 0;
         hal_draw_backbuffer_2d(g_sc2_gl_tex);
+        /* Draw a crisp software arrow cursor so PC XWayland/Wayland always shows the pointer */
+        {
+            float cx = (float)g_sc2_mouse_x, cy = (float)g_sc2_mouse_y;
+            glDisable(GL_TEXTURE_2D);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBegin(GL_TRIANGLES);
+            glColor4f(0.02f, 0.08f, 0.05f, 0.95f);
+            glVertex2f(cx - 1.0f, cy - 1.0f);
+            glVertex2f(cx - 1.0f, cy + 21.0f);
+            glVertex2f(cx + 15.0f, cy + 14.0f);
+            glColor4f(0.25f, 1.0f, 0.55f, 1.0f);
+            glVertex2f(cx, cy);
+            glVertex2f(cx, cy + 18.0f);
+            glVertex2f(cx + 13.0f, cy + 12.0f);
+            glEnd();
+            glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        }
         SDL_GL_SwapWindow(g_win);
     }
 }

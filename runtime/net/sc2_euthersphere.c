@@ -366,7 +366,7 @@ void sc2_es_maybe_hook_netsession(RecompCpu *cpu) {
             g_es_ns_vtbl = recomp_heap_alloc(cpu, 32u * 4u, 1);
             for (uint32_t i = 0; i < 32u; ++i) {
                 uint32_t orig_fn = mem_r32(cpu, ES_CLOCAL_VTBL_VA + i * 4u);
-                if (i == 8u || i == 21u || i == 23u) {
+                if (i == 8u || i == 21u || i == 22u || i == 23u) {
                     mem_w32(cpu, g_es_ns_vtbl + i * 4u, ES_NETSESSION_TRAMP_BASE + i * 4u);
                 } else {
                     mem_w32(cpu, g_es_ns_vtbl + i * 4u, orig_fn);
@@ -494,9 +494,63 @@ static void flush_local_turn_to_server(void) {
     g_ls_turn_sent = 1;
 }
 
+int sc2_es_is_lockstep_active(void) {
+    return (g_es_online && g_es_in_match && g_es_room_players >= 2u) ? 1 : 0;
+}
+
 void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
     /* If not in an active 2+ player EutherSphere lockstep match, pass straight through to CLocalNetSession! */
-    int lockstep_active = (g_es_online && g_es_in_match && g_es_room_players >= 2u);
+    int lockstep_active = sc2_es_is_lockstep_active();
+
+    if (slot == 22u) {
+        /* vtable[22]: SendGameCommands(CNetMessageQueue *list) — real gameplay orders (Move, Attack, Build, Train)!
+         * Called by CGameSession when IsLocalSinglePlayer() (0x00a162c0) returns 0. */
+        uint32_t session_va = cpu->ecx;
+        uint32_t list_va    = mem_r32(cpu, cpu->esp + 4u);
+        if (list_va >= 0x10000u && list_va + 8u <= cpu->mem_size && g_ls_guest_scratch) {
+            uint32_t out_msg_va = g_ls_guest_scratch + 0x7f0u;
+            for (int iter = 0; iter < 64 && mem_r32(cpu, list_va) != 0u; ++iter) {
+                mem_w32(cpu, out_msg_va, 0u);
+                uint32_t saved_ecx = cpu->ecx;
+                cpu->ecx = list_va;
+                push32(cpu, out_msg_va);
+                push32(cpu, RECOMP_RETURN_SENTINEL);
+                recomp_call(cpu, 0x00ed5680u); /* CNetMessageQueue::Pop(&out_msg) */
+                cpu->ecx = saved_ecx;
+
+                uint32_t msg_ptr = mem_r32(cpu, out_msg_va);
+                if (msg_ptr >= 0x10000u && msg_ptr + 0x20u <= cpu->mem_size) {
+                    if (lockstep_active) {
+                        uint8_t wire[0x384];
+                        uint16_t wlen = serialize_sc2_msg(cpu, msg_ptr, wire, (uint16_t)sizeof(wire));
+                        if (wlen > 0 && (uint32_t)g_ls_tx_len + 2u + wlen <= sizeof(g_ls_tx_buf)) {
+                            es_put_u16(g_ls_tx_buf + g_ls_tx_len, wlen);
+                            memcpy(g_ls_tx_buf + g_ls_tx_len + 2u, wire, wlen);
+                            g_ls_tx_len = (uint16_t)(g_ls_tx_len + 2u + wlen);
+                            g_ls_cmds_sent++;
+                            if (g_ls_cmds_sent <= 20u || (g_ls_cmds_sent % 50u) == 0u) {
+                                char logb[128];
+                                snprintf(logb, sizeof(logb), "[euthersphere-lockstep] TX GameCmd #%u (%u bytes) for tick %u",
+                                         g_ls_cmds_sent, wlen, g_ls_tick);
+                                es_log(logb);
+                            }
+                        }
+                    }
+                    /* Push onto local rxQueue so our own game executes it cleanly and manages refcount! */
+                    mem_w8(cpu, msg_ptr + 0x18u, 0u); /* senderSlot = 0 */
+                    uint32_t saved_ecx2 = cpu->ecx;
+                    cpu->ecx = session_va + 0x1ccu;
+                    push32(cpu, msg_ptr);
+                    push32(cpu, RECOMP_RETURN_SENTINEL);
+                    recomp_call(cpu, 0x00ed5650u); /* rxQueue::Push(msg) */
+                    cpu->ecx = saved_ecx2;
+                }
+            }
+        }
+        /* Pop ret + 1 stack arg (thiscall ret 4) */
+        cpu->esp += 8u;
+        return;
+    }
 
     if (slot == 23u) {
         /* vtable[23]: SendCommand(BitMask *targets, CNetMessage *msg) */
@@ -564,6 +618,9 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
 
         for (uint16_t pi = 0; pi < b.u.bundle.player_count; ++pi) {
             const es_bundle_entry_t *e = &b.u.bundle.entries[pi];
+            /* In Co-op Mirror on CLocalNetSession, our own vtable[22] command already executed locally
+             * via CGameSession; only inject REMOTE peers' commands into rxQueue so we never double-execute! */
+            if (e->peer_id == g_es_peer_id) continue;
             uint16_t off = 0;
             while (off + 2u <= e->cmd_len) {
                 uint16_t clen = es_get_u16(e->cmd + off);

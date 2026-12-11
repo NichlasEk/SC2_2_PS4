@@ -821,7 +821,7 @@ static uint32_t native_dlm_realloc(RecompCpu *cpu, uint32_t ptr, uint32_t new_sz
     if (!allow_move) return 0u; /* realloc_in_place: cannot grow in place, keep ptr live! */
     /* Geometric over-allocation for growing large buffers (avoids O(N^2) arena blowup on +1KB realloc loops!) */
     uint32_t alloc_sz = new_sz;
-    if (old_usable >= 4096u && new_sz < old_usable * 2u && old_usable <= 32u * 1024u * 1024u) {
+    if (old_usable >= 4096u && new_sz < old_usable * 2u && old_usable <= 256u * 1024u * 1024u) {
         alloc_sz = old_usable * 2u;
     }
     uint32_t nptr = native_dlm_alloc(cpu, alloc_sz);
@@ -1061,6 +1061,17 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         }
     }
 
+    if (addr == 0x00a162c0u) {
+        /* CGameSession::IsLocalSinglePlayer() — return 0 during active EutherSphere lockstep
+         * so CGameSession routes every Move/Attack/Build order through INetSession::vtable[22]! */
+        slot = NULL;
+        extern int sc2_es_is_lockstep_active(void) __attribute__((weak));
+        if (sc2_es_is_lockstep_active && sc2_es_is_lockstep_active()) {
+            cpu->eax = 0u;
+            cpu->esp += 4u;
+            return;
+        }
+    }
     if (addr == 0x00b171c0u) {
         /* Offline license check (BattlenetAPI_LoadOfflineLicenses): return 1 (licensed) */
         cpu->eax = 1u;
