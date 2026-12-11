@@ -45,10 +45,14 @@ struct es_client {
 static int cli_send_all(es_sock_t fd, const uint8_t *buf, size_t len) {
     size_t sent = 0;
     while (sent < len) {
-        ssize_t n = send(fd, (const char *)(buf + sent), len - sent, 0);
+        int flags = 0;
+#ifdef MSG_NOSIGNAL
+        flags = MSG_NOSIGNAL;
+#endif
+        ssize_t n = send(fd, (const char *)(buf + sent), len - sent, flags);
         if (n < 0) {
 #ifndef _WIN32
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            if (errno == EINTR) continue;
 #endif
             return -1;
         }
@@ -295,26 +299,35 @@ int es_poll(es_client_t *c, es_event_t *out_evt) {
         break;
 
     case ES_MSG_LOCKSTEP_BUNDLE:
-        if (plen >= 8) {
+        if (plen < 8) goto invalid_bundle;
+        {
             out_evt->type = ES_EVT_LOCKSTEP_BUNDLE;
             out_evt->u.bundle.tick         = es_get_u32(p + 0);
             out_evt->u.bundle.player_count = es_get_u16(p + 4);
             out_evt->u.bundle.flags        = es_get_u16(p + 6);
             if (out_evt->u.bundle.player_count > ES_MAX_ROOM_PLAYERS)
-                out_evt->u.bundle.player_count = ES_MAX_ROOM_PLAYERS;
+                goto invalid_bundle;
             size_t off = 8;
-            for (uint16_t i = 0; i < out_evt->u.bundle.player_count && off + 12 <= plen; ++i) {
+            for (uint16_t i = 0; i < out_evt->u.bundle.player_count; ++i) {
+                if (off + 12 > plen) goto invalid_bundle;
                 es_bundle_entry_t *e = &out_evt->u.bundle.entries[i];
                 e->slot       = p[off + 0];
                 e->cmd_len    = es_get_u16(p + off + 2);
                 e->peer_id    = es_get_u32(p + off + 4);
                 e->state_hash = es_get_u32(p + off + 8);
-                if (e->cmd_len > sizeof(e->cmd)) e->cmd_len = (uint16_t)sizeof(e->cmd);
-                if (off + 12 + e->cmd_len > plen) break;
+                if (e->cmd_len > sizeof(e->cmd) || off + 12 + e->cmd_len > plen)
+                    goto invalid_bundle;
                 if (e->cmd_len > 0) memcpy(e->cmd, p + off + 12, e->cmd_len);
                 off += 12 + e->cmd_len;
             }
+            if (off != plen) goto invalid_bundle;
         }
+        break;
+
+    invalid_bundle:
+        out_evt->type = ES_EVT_ERROR;
+        out_evt->u.error.code = ES_ERR_BAD_PACKET;
+        strcpy(out_evt->u.error.message, "Invalid turn bundle");
         break;
 
     case ES_MSG_DESYNC:

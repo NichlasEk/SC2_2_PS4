@@ -20,7 +20,6 @@ extern uint32_t recomp_heap_alloc(RecompCpu *cpu, uint32_t size, int zero);
 
 #define ES_NETSESSION_TRAMP_BASE 0xF20F0200u
 #define ES_CLOCAL_VTBL_VA        0x014a0db8u
-#define ES_BUNDLE_RING_SZ        16u
 #define ES_MATCH_COOP_MIRROR     0u
 #define ES_MATCH_MELEE_1V1       1u
 
@@ -68,10 +67,10 @@ static uint16_t     g_ls_tx_len = 0;
 static uint32_t     g_ls_cmds_sent = 0;
 static uint32_t     g_ls_cmds_recv = 0;
 
-/* Ring buffer of incoming ES_EVT_LOCKSTEP_BUNDLE events */
-static es_event_t   g_ls_ring[ES_BUNDLE_RING_SZ];
-static uint32_t     g_ls_ring_head = 0;
-static uint32_t     g_ls_ring_tail = 0;
+/* The relay accepts exactly one outstanding turn per player. */
+static es_event_t g_ls_pending;
+static const char *g_ls_error;
+static uint32_t g_es_ids[2];
 
 /* Scratch buffer in guest arena for CBitWriter/CBitReader + wire bytes */
 static uint32_t     g_ls_guest_scratch = 0;
@@ -89,12 +88,55 @@ static void ls_reset_session(void) {
     g_ls_tick = 0;
     g_ls_turn_sent = 0;
     g_ls_tx_len = 0;
-    g_ls_ring_head = 0;
-    g_ls_ring_tail = 0;
+    g_ls_pending.type = ES_EVT_NONE;
+    g_ls_error = NULL;
     g_ls_cmds_sent = 0;
     g_ls_cmds_recv = 0;
     g_ls_waiting_peer = 0;
     g_es_match_requested = 0;
+}
+
+static void ls_fail(const char *reason) {
+    if (g_ls_error) return;
+    g_ls_error = reason;
+    char line[128];
+    snprintf(line, sizeof(line), "[euthersphere] STOP tick=%u %s", g_ls_tick, reason);
+    es_log(line);
+}
+
+static void ls_receive(const es_event_t *ev) {
+    if (!g_es_in_match || g_ls_error || ev->u.bundle.tick < g_ls_tick) return;
+    if (ev->u.bundle.tick != g_ls_tick || !g_ls_turn_sent) {
+        ls_fail("UNEXPECTED TURN");
+        return;
+    }
+    if (g_ls_pending.type != ES_EVT_NONE) return;
+    if (ev->u.bundle.flags & ES_BUNDLE_FLAG_DESYNC) {
+        ls_fail("DESYNC");
+        return;
+    }
+    if (ev->u.bundle.player_count != 2) {
+        ls_fail("PLAYER LEFT");
+        return;
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        const es_bundle_entry_t *e = &ev->u.bundle.entries[i];
+        if (e->slot != i || !g_es_ids[i] || e->peer_id != g_es_ids[i]) {
+            ls_fail("PLAYER CHANGED");
+            return;
+        }
+        for (size_t pos = 0; pos < e->cmd_len;) {
+            if (pos + 2 > e->cmd_len) goto invalid;
+            unsigned n = es_get_u16(e->cmd + pos);
+            pos += 2;
+            if (!n || n > 0x384u || pos + n > e->cmd_len) goto invalid;
+            pos += n;
+        }
+    }
+    g_ls_pending = *ev;
+    return;
+invalid:
+    ls_fail("INVALID ORDER");
 }
 
 static void parse_host_port(const char *spec) {
@@ -238,7 +280,7 @@ void sc2_es_init(void) {
 
 int sc2_es_toggle_connect(void) {
     if (!g_es_inited) sc2_es_init();
-    if (g_es && es_is_connected(g_es)) {
+    if (g_ls_error || (g_es && es_is_connected(g_es))) {
         es_disconnect(g_es);
         g_es_online = 0;
         g_es_peer_id = 0;
@@ -269,7 +311,8 @@ void sc2_es_pump(void) {
             g_es_online = 0;
             g_es_room_id = 0;
             g_es_in_match = 0;
-            ls_reset_session();
+            g_es_room_players = 0;
+            if (g_ls_turn_sent || g_ls_tick) ls_fail("CONNECTION LOST");
             es_log("[euthersphere] Server connection closed");
             break;
         }
@@ -309,6 +352,12 @@ void sc2_es_pump(void) {
             break;
 
         case ES_EVT_ROOM_STATE:
+            if (g_es_in_match && (ev.u.room_state.player_count != 2 ||
+                ev.u.room_state.players[0].peer_id != g_es_ids[0] ||
+                ev.u.room_state.players[1].peer_id != g_es_ids[1]))
+                ls_fail("PLAYER LEFT");
+            for (unsigned i = 0; i < 2; ++i)
+                g_es_ids[i] = ev.u.room_state.players[i].peer_id;
             g_es_room_id      = ev.u.room_state.room_id;
             g_es_host_id      = ev.u.room_state.host_peer_id;
             g_es_room_code    = ev.u.room_state.room_code;
@@ -363,19 +412,18 @@ void sc2_es_pump(void) {
             break;
 
         case ES_EVT_LOCKSTEP_BUNDLE:
-            if (((g_ls_ring_head + 1u) % ES_BUNDLE_RING_SZ) != g_ls_ring_tail) {
-                g_ls_ring[g_ls_ring_head] = ev;
-                g_ls_ring_head = (g_ls_ring_head + 1u) % ES_BUNDLE_RING_SZ;
-            }
+            ls_receive(&ev);
             break;
 
         case ES_EVT_DESYNC:
+            ls_fail("DESYNC");
             snprintf(msg, sizeof(msg), "[euthersphere] DESYNC at tick=%u (bad peer=#%u)",
                      ev.u.desync.tick, ev.u.desync.bad_peer_id);
             es_log(msg);
             break;
 
         case ES_EVT_ERROR:
+            if (g_es_in_match) ls_fail("SERVER ERROR");
             snprintf(msg, sizeof(msg), "[euthersphere] ERROR %u: %s",
                      ev.u.error.code, ev.u.error.message);
             es_log(msg);
@@ -563,8 +611,14 @@ static void deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
 }
 
 static void flush_local_turn_to_server(void) {
-    if (!g_es_in_match || g_ls_turn_sent) return;
-    es_send_lockstep_turn(g_es, g_ls_tick, 0u, g_ls_tx_buf, g_ls_tx_len);
+    if (!g_es_in_match || g_ls_turn_sent || g_ls_error) return;
+    if (es_send_lockstep_turn(g_es, g_ls_tick, 0u, g_ls_tx_buf, g_ls_tx_len) != 0) {
+        /* A partial TCP frame cannot be retried on this stream. */
+        ls_fail("SEND FAILED");
+        es_disconnect(g_es);
+        g_es_online = 0;
+        return;
+    }
     g_ls_tx_len = 0;
     g_ls_turn_sent = 1;
 }
@@ -572,7 +626,7 @@ static void flush_local_turn_to_server(void) {
 int sc2_es_is_lockstep_active(void) {
     /* Wait until the map has actually created & hooked INetSession (g_es_hooked_ns != 0)
      * so SC2 never stalls on the loading screen waiting for Battle.net LoadingComplete! */
-    return (g_es_online && g_es_in_match && g_es_room_players >= 2u && g_es_hooked_ns != 0u) ? 1 : 0;
+    return g_es_hooked_ns && (g_ls_error || (g_es_online && g_es_in_match && g_es_room_players == 2u));
 }
 
 void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
@@ -695,7 +749,7 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
         if (!g_ls_turn_sent) flush_local_turn_to_server();
 
         /* Wait non-blockingly until EutherSphere delivers ES_EVT_LOCKSTEP_BUNDLE for g_ls_tick */
-        if (g_ls_ring_head == g_ls_ring_tail) {
+        if (g_ls_error || g_ls_pending.type == ES_EVT_NONE) {
             g_ls_waiting_peer = 1;
             /* Temporarily clear session->active (+8) and delegate to CLocalNetSession::AdvanceTurn
              * so all 5 out-params (bitmasks, latencies[0xc0], turn_ms) are properly initialized and
@@ -710,8 +764,8 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
         g_ls_waiting_peer = 0;
 
         /* Pop bundle & deserialize ALL peers' commands into rxQueue in deterministic slot order! */
-        es_event_t b = g_ls_ring[g_ls_ring_tail];
-        g_ls_ring_tail = (g_ls_ring_tail + 1u) % ES_BUNDLE_RING_SZ;
+        es_event_t b = g_ls_pending;
+        g_ls_pending.type = ES_EVT_NONE;
         uint32_t session_va = cpu->ecx;
 
         for (uint16_t pi = 0; pi < b.u.bundle.player_count; ++pi) {
@@ -806,6 +860,10 @@ int sc2_es_launch_match(void) {
 int sc2_es_hud_banner(char *out, size_t cap) {
     if (!out || !cap) return 0;
     out[0] = '\0';
+    if (g_ls_error) {
+        snprintf(out, cap, "ES STOP T%u: %s - DISCONNECT", g_ls_tick, g_ls_error);
+        return 2;
+    }
     if (!g_es_online || !g_es_in_match) return 0;
     if (g_ls_waiting_peer) {
         const char *other = "FRIEND";
