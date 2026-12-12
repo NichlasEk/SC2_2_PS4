@@ -225,6 +225,23 @@ static const uint32_t    g_out_rate = 48000u;
 
 /* Lock-protected 48 kHz stereo PCM ring buffer for SC2 FMOD Ex output */
 static Sc2Pcm g_pcm;
+static FILE *g_audio_stats;
+static uint32_t g_stats_ms;
+
+/* Called from input polling. Never do diagnostic file I/O on AudioOut. */
+static void audio_stats_poll(uint32_t now) {
+    if (!g_audio_stats || now - g_stats_ms < 5000u) return;
+    g_stats_ms = now;
+    extern uint32_t sc2_ps4_clipped_samples;
+    scePthreadMutexLock(&g_audio_mutex);
+    uint32_t fill = g_pcm.write - g_pcm.read, rate = g_pcm.rate;
+    uint32_t gaps = g_pcm.underruns, shortfall = g_pcm.missing, drops = g_pcm.dropped;
+    scePthreadMutexUnlock(&g_audio_mutex);
+    fprintf(g_audio_stats, "ms=%u rate=%u queued=%u underruns=%u shortfall_frames=%u dropped=%u clipped_samples=%u\n",
+            now, rate, fill, gaps, shortfall, drops,
+            __atomic_load_n(&sc2_ps4_clipped_samples, __ATOMIC_RELAXED));
+    fflush(g_audio_stats);
+}
 
 static void update_gains(HalAudioBuf *b) {
     float vl = b->vol_linear;
@@ -246,8 +263,7 @@ static void *ps4_audio_thread_fn(void *arg) {
     int16_t out[512 * 2];
     float mix[512 * 2];
     int reported_pcm = 0;
-    uint32_t blocks = 0, missing = 0, underruns = 0;
-    int starved = 0;
+
 
     for (;;) {
         scePthreadMutexLock(&g_audio_mutex);
@@ -299,26 +315,7 @@ static void *ps4_audio_thread_fn(void *arg) {
                 b->play_pos += step;
             }
         }
-        int fmod_signal = 0;
-        uint32_t available = g_pcm.write - g_pcm.read;
-        uint32_t dropped = g_pcm.dropped;
-        if (reported_pcm && available < 512) {
-            missing += 512 - available;
-            if (!starved || available) ++underruns;
-            starved = 1;
-        } else {
-            starved = 0;
-        }
-        /* Mix SC2 FMOD Ex 48 kHz stereo ring buffer */
-        for (int i = 0; i < 512; ++i) {
-            if (g_pcm.read != g_pcm.write) {
-                uint32_t idx = (g_pcm.read & (SC2_PCM_RING_FRAMES - 1u)) * 2u;
-                if (!reported_pcm && (g_pcm.samples[idx] || g_pcm.samples[idx + 1])) fmod_signal = 1;
-                mix[i * 2 + 0] += g_pcm.samples[idx + 0] / 32768.0f;
-                mix[i * 2 + 1] += g_pcm.samples[idx + 1] / 32768.0f;
-                g_pcm.read++;
-            }
-        }
+        int fmod_signal = sc2_pcm_mix(&g_pcm, mix) && !reported_pcm;
         scePthreadMutexUnlock(&g_audio_mutex);
 
         for (int i = 0; i < 512 * 2; ++i) {
@@ -333,13 +330,6 @@ static void *ps4_audio_thread_fn(void *arg) {
             snprintf(msg, sizeof msg, "[audio-ERR] sceAudioOutOutput=0x%x", (unsigned)rc);
             ps4_trace(msg);
             break;
-        }
-        if (ps4_debug_enabled && reported_pcm && ++blocks == 938) {
-            char msg[144];
-            snprintf(msg, sizeof msg, "[audio] cumulative underruns=%u silent_fill_frames=%u dropped_frames=%u",
-                     underruns, missing, dropped);
-            ps4_trace(msg);
-            blocks = 0;
         }
         if (fmod_signal) {
             for (unsigned i = 0; i < 512 * 2; ++i) {
@@ -385,6 +375,8 @@ static void ps4_audio_init(void) {
     g_audio_stop = 0;
     if (scePthreadCreate(&g_audio_thread, NULL, ps4_audio_thread_fn, NULL, "recomp_audio") == 0) {
         g_audio_running = 1;
+        if (ps4_debug_enabled || access("/data/sc2/audio-sample.flag", F_OK) == 0)
+            g_audio_stats = fopen("/data/sc2/audio-sample.log", "w");
         sc2_audio_sortie_definir(hal_sc2_audio_cb, NULL);
         snprintf(msg, sizeof(msg), "  [audio] OK port=%d (48kHz stereo, vol=0dB)", g_audio_port);
         ps4_trace(msg);
@@ -435,6 +427,10 @@ void hal_shutdown(void) {
     sc2_audio_worker_stop();
 #endif
     if (g_audio_running) {
+        if (g_audio_stats) {
+            fclose(g_audio_stats);
+            g_audio_stats = NULL;
+        }
         sc2_audio_sortie_definir(NULL, NULL);
         scePthreadMutexLock(&g_audio_mutex);
         g_audio_stop = 1;
@@ -498,6 +494,7 @@ void hal_poll_input(HalInput *out) {
     if (dt_ms < 8u) return;
     if (dt_ms > 50u) dt_ms = 50u;
     g_last_poll_ms = now;
+    audio_stats_poll(now);
 
     OrbisPadData pad;
     memset(&pad, 0, sizeof(pad));

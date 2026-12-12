@@ -41,4 +41,32 @@ int main(void)
     sc2_pcm_push(&split, tone, 12000, 48000);
     assert(split.write - split.read == SC2_PCM_RING_FRAMES);
     assert(split.dropped == 24000 - SC2_PCM_RING_FRAMES);
+
+    /* Alternate 16 and 48 ms producer intervals against 512-frame output.
+     * Without a reserve the first long interval would run dry. */
+    memset(&split, 0, sizeof split);
+    float mix[1024];
+    unsigned next = 0, interval = 0, old_fill = 0, old_gaps = 0;
+    for (unsigned tick = 0; tick < 600; ++tick) {
+        if (tick * 512 >= next) {
+            unsigned frames = interval++ % 2 ? 2304 : 768;
+            sc2_pcm_push(&split, tone, frames, 48000);
+            old_fill += frames;
+            next += frames == 768 ? 2304 : 768;
+        }
+        if (old_fill < 512) ++old_gaps;
+        old_fill = old_fill < 512 ? 0 : old_fill - 512;
+        memset(mix, 0, sizeof mix);
+        sc2_pcm_mix(&split, mix);
+    }
+    assert(old_gaps && split.playing && !split.underruns && !split.dropped);
+
+    /* A stall drains the queue once. A short isolated sound still resumes. */
+    for (int i = 0; i < 16; ++i) sc2_pcm_mix(&split, mix);
+    assert(!split.playing && split.underruns == 1 && split.read == split.write);
+    sc2_pcm_push(&split, tone, 200, 48000);
+    memset(mix, 0, sizeof mix);
+    for (int i = 0; i < 4; ++i) assert(!sc2_pcm_mix(&split, mix));
+    assert(sc2_pcm_mix(&split, mix));
+    assert(split.underruns == 2 && mix[398] == 0 && mix[399] == 0);
 }

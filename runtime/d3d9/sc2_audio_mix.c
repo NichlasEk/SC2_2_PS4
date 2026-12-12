@@ -670,6 +670,9 @@ static void canal_3d(CPU *c, canal_t *ch, float *gain, float *pan)
 #ifdef SC2_AUDIO_THREAD
 static void publish_mixed_channels(unsigned count);
 #endif
+#ifdef __PS4__
+uint32_t sc2_ps4_clipped_samples;
+#endif
 enum { MAX_MIX_FRAMES = 11025 };
 static void mixer(CPU *c, uint32_t n)
 {
@@ -748,14 +751,23 @@ static void mixer(CPU *c, uint32_t n)
     if (!c) publish_mixed_channels(MAX_CANAUX);
 #endif
     if (c) { pthread_mutex_unlock(&X.mu); sc2_dsp_effets(c, acc, n); pthread_mutex_lock(&X.mu); }   /* passe 7w6 : effets addDSP */
+#ifdef __PS4__
+    uint32_t clipped = 0;
+#endif
     for (uint32_t i = 0; i < 2 * n; i++) {
         float v = acc[i];
+#ifdef __PS4__
+        clipped += fabsf(v) > 1.f;
+#endif
         if (fabsf(v) > X.crete) X.crete = fabsf(v);
         v = v > 1.f ? 1.f : v < -1.f ? -1.f : v;
         out[i] = (int16_t)lrintf(v * 32767.f);
         if (out[i]) { X.frames_non_nulles++; X.fen_nn++; }
         X.fen_sq += (double)v * v;
     }
+#ifdef __PS4__
+    __atomic_fetch_add(&sc2_ps4_clipped_samples, clipped, __ATOMIC_RELAXED);
+#endif
     X.frames_mixees += n; X.horloge += n; X.fen_n += 2 * n;
     if (X.horloge - X.fen_debut >= (uint64_t)X.freq * 10) {    /* passe 7v : activité par fenêtre de 10 s mixées */
         char noms[700] = ""; size_t o = 0; int actifs = 0;
@@ -1005,7 +1017,15 @@ static uint32_t m_update(CPU *c, const uint32_t *a)
         if (!X.t0ok) { X.t0 = t; X.t0ok = 1; }
         double dt = (double)(t.tv_sec - X.t0.tv_sec) + (double)(t.tv_nsec - X.t0.tv_nsec) * 1e-9;
         X.t0 = t;
+#ifdef __PS4__
+        /* Retain fractional frames instead of losing up to one per update. */
+        static double remainder;
+        double frames = dt * X.freq + remainder;
+        uint32_t n = (uint32_t)frames;
+        remainder = frames - n;
+#else
         uint32_t n = (uint32_t)(dt * X.freq);
+#endif
         if (n > (uint32_t)X.freq / 4) n = (uint32_t)X.freq / 4;
         /* Passe 5g : SC2_AUDIO_PAS=<frames> — horloge DÉTERMINISTE, n frames par System::update (banc
          * reproductible au md5 près ; 735 = 44 100 / 60). Absent : temps réel (passe 5e, défaut). */
