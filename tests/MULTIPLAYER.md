@@ -164,3 +164,15 @@ regular LAN relay had no peers. Linux logged turn 300 with digest
 reported zero desyncs and the PS4 crash log matched the pre-join copy.
 TLS covered the bridge-to-server connections. Testing over separate
 internet connections remains open.
+
+## Public Online check
+
+With matching EutherSphere tools and Python websockets 17.x installed,
+`python3 tests/sc2_rematch.py --public` starts two local Linux clients
+and connects through a loopback bridge to the live WSS gateway at
+apothictech.se. The test creates temporary public rooms.
+
+On 2026-12-12 all three games reached turn 100 with matching input digests
+(e0ac7f09, 8c304b51, f773d0c6). Both clients returned to interactive menus.
+The clients shared a computer. Physical PS4 and separate internet connections
+remain to be checked on the public endpoint.

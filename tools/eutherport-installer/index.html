@@ -238,7 +238,7 @@
       <div class="row">
         <div class="field">
           <label for="remoteHost">Server name or name:port</label>
-          <input id="remoteHost" type="text" placeholder="play.example.org" maxlength="259" spellcheck="false">
+          <input id="remoteHost" type="text" placeholder="apothictech.se" maxlength="259" spellcheck="false">
         </div>
         <button type="button" class="btn btn-primary" id="bridgeButton" disabled>Start</button>
       </div>
@@ -511,7 +511,7 @@ document.getElementById("volSlider").oninput = (e) => {
 const element = id => document.getElementById(id);
 let bridgeBusy = false, bridgeRunning = false, bridgeError = "";
 const remote = element("remoteHost");
-remote.value = localStorage.getItem("esRemote") || "";
+remote.value = localStorage.getItem("esRemote") || "apothictech.se";
 async function updateBridge(action = "") {
   if (bridgeBusy) return;
   bridgeBusy = true;
@@ -548,7 +548,7 @@ async function updateBridge(action = "") {
     info.textContent = bridgeRunning
       ? "Keep EutherPort running. In Multiplayer or Co-op, press Square on PS4 or N on PC to select Online. Use the same map and room code."
       : bridgeError || (state.exited ? "Bridge exited. Check the server and restart." :
-        "Enter the server shared by your host. Default port 24443. No FTP transfer needed.");
+        "Use apothictech.se for public play over WSS (443). Private TLS servers default to port 24443.");
   } catch {
     status.textContent = "OFFLINE";
     info.textContent = "Cannot reach EutherPort. Check the local installer.";

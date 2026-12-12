@@ -47,7 +47,7 @@ def main():
     bridge = Bridge()
     try:
         if args.mode in ("online", "bridge"):
-            remote = args.remote or input("Serverns DNS-namn eller namn:port ").strip()
+            remote = args.remote or "apothictech.se"
             try:
                 child = bridge.start(remote, lan=not play, ca=args.ca)
             except ValueError as error:

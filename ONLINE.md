@@ -64,21 +64,29 @@ Use the D-pad or arrow keys to select and change values. Cross or Enter confirms
 
 Discovery uses UDP 24802 and game traffic uses TCP 24800. A saved manual address in /data/sc2/euthersphere.txt overrides discovery. Set its first line to auto for discovery. A room code only works on the same relay.
 
-## Internet pilot
+## Public Online alpha
 
-An operator runs the [TLS server](https://github.com/NichlasEk/EutherSphere/blob/main/online/README.md)
-with a certificate for the server name. Every player uses the same server.
-Replace play.example.org with the actual address. The default TLS port is 24443.
+Use **apothictech.se** for public play. No account or invitation key is
+required. A four-digit room code selects a room and offers no privacy
+guarantee. Use a nickname. The bridge connects over WSS on port 443
+through the site's HTTPS proxy. PS4 Alpha 5b already supports this setup.
+Update the PC tools and the adjacent EutherSphere checkout. With Python
+3.11 or newer, run the following in a virtual environment.
 
-1. On a PC on the PS4 network, open EutherPort. Enter the server name or
-   name:port under **Online bridge** and click **Start**. The browser remembers
+```sh
+python3 -m pip install -r ../EutherSphere/online/requirements.txt
+python3 tools/eutherport-installer/server.py
+```
+
+1. On a PC on the PS4 network, open EutherPort. Select **apothictech.se**
+   under **Online bridge** and click **Start**. The browser remembers
    the last successful address. Leave the installer process running. Starting
    the bridge requires no file transfer. The CLI equivalent is
-   `python3 tools/play-online.py bridge --remote play.example.org`.
+   `python3 tools/play-online.py bridge --remote apothictech.se`.
 2. In the console lobby select **Online**. A PC on that LAN can use
    `python3 tools/play-online.py lan --menu` and select Online with N.
    A Linux player without a shared bridge can instead run
-   `python3 tools/play-online.py online --remote play.example.org --menu`.
+   `python3 tools/play-online.py online --remote apothictech.se --menu`.
    This starts a private bridge on loopback and selects Online automatically.
 3. Choose matching maps or missions, share a room code and confirm Ready.
    Stop the bridge only after all players have finished. Running status shows
@@ -90,8 +98,9 @@ Keep those ports private. Use one shared bridge per LAN. A regular LAN relay
 can run alongside it. The private PC bridge uses loopback TCP 24811.
 ES_REMOTE supplies the CLI address. ES_CA supplies a pilot CA file to either
 launcher. The bridge verifies the server certificate. The console-to-bridge
-leg is plaintext and the upstream connection uses TLS. Room codes provide
-no strong authentication. Use invited testers.
+leg is plaintext and the upstream connection uses TLS. For a private
+[direct TLS server](https://github.com/NichlasEk/EutherSphere/blob/main/online/README.md)
+use its own host name and port (default 24443).
 
 ## Verification and release gates
 

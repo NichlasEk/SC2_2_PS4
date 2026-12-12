@@ -1,4 +1,5 @@
 """Lifecycle for one EutherSphere TLS bridge owned by this launcher."""
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -17,7 +18,7 @@ def endpoint(value):
         raise ValueError("Enter a server name without a URL, path or credentials.")
     if sep and (not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535):
         raise ValueError("Port must be between 1 and 65535.")
-    return host, int(port) if sep else 24443
+    return host, int(port) if sep else (443 if host.lower() == "apothictech.se" else 24443)
 
 
 class Bridge:
@@ -33,9 +34,12 @@ class Bridge:
 
     def start(self, remote, *, lan=True, ca=None):
         host, port = endpoint(remote)
-        script = ES / "online/relay.py"
+        public = host.lower() == "apothictech.se" and port == 443
+        script = ES / "online" / ("wss.py" if public else "relay.py")
+        if public and importlib.util.find_spec("websockets") is None:
+            raise ValueError("Install Python websockets 17.x for the public server.")
         if not script.is_file():
-            raise ValueError("Missing EutherSphere/online/relay.py. Check EUTHERSPHERE_DIR.")
+            raise ValueError(f"Missing EutherSphere/online/{script.name}. Check EUTHERSPHERE_DIR.")
         cmd = [sys.executable, script, "bridge", "--remote", host, "--port", str(port),
                "--local-port", "24810" if lan else "24811"]
         if lan:

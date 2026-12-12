@@ -132,9 +132,15 @@ def tls_relay(stack, work, port):
     return relay
 
 
-def run(work, stack, online):
+def run(work, stack, online, public=False):
     port = 31000 + os.getpid() % 10000
-    if online:
+    if public:
+        relay = launch(stack, sys.executable, ROOT.parent / "EutherSphere/online/wss.py",
+                       "bridge", "--remote", "apothictech.se", "--local-port", str(port),
+                       stdout=subprocess.PIPE)
+        if not select.select([relay.stdout], [], [], 15)[0] or not relay.stdout.readline().startswith(b"READY bridge "):
+            raise RuntimeError("Public WSS bridge unavailable")
+    elif online:
         relay = tls_relay(stack, work, port)
     else:
         relay = launch(stack, RELAY, "--tcp-port", str(port), "--udp-port", str(port+1),
@@ -198,10 +204,12 @@ def run(work, stack, online):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--online", action="store_true", help="Use a temporary TLS relay and both Alpha 5 bridges")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--public", action="store_true", help="Run two local clients through the live apothictech.se WSS relay")
+    mode.add_argument("--online", action="store_true", help="Use a temporary TLS relay and both Alpha 5 bridges")
     args = parser.parse_args()
     for path in (GAME, RELAY, PACK, DATA / "Maps/Melee/Simple64_WoL.SC2Map/MapInfo"):
         if not path.is_file():
             raise SystemExit(f"Missing test prerequisite: {path}")
     with tempfile.TemporaryDirectory(prefix="sc2-rematch-") as directory, ExitStack() as stack:
-        run(Path(directory), stack, args.online)
+        run(Path(directory), stack, args.online, args.public)
