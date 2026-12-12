@@ -1,0 +1,44 @@
+/* cc -std=c11 tests/ps4_pcm.c -lm -o /tmp/ps4_pcm && /tmp/ps4_pcm */
+#include "../hal/ps4_pcm.h"
+#include <assert.h>
+#include <math.h>
+#include <string.h>
+
+static int16_t tone[2 * 12001];
+static Sc2Pcm whole, split;
+
+int main(void)
+{
+    for (unsigned i = 0; i <= 12000; ++i) {
+        tone[2*i] = (int16_t)(28000 * sin(i * 0.35));
+        tone[2*i+1] = -tone[2*i];
+    }
+    const unsigned rates[] = {8000, 22050, 44100, 48000, 96000};
+    for (unsigned r = 0; r < sizeof rates / sizeof rates[0]; ++r) {
+        unsigned rate = rates[r], count = rate / 8 + 1;
+        memset(&whole, 0, sizeof whole);
+        memset(&split, 0, sizeof split);
+        sc2_pcm_push(&whole, tone, count, rate);
+        for (unsigned i = 0; i < count;) {
+            unsigned n = (i * 13 % 509) + 1;
+            if (n > count - i) n = count - i;
+            sc2_pcm_push(&split, tone + 2*i, n, rate);
+            i += n;
+        }
+        assert(whole.write == 6000 && split.write == 6000 && !split.dropped);
+        assert(!memcmp(whole.samples, split.samples, 12000 * sizeof(int16_t)));
+        for (unsigned i = 0; i < split.write; ++i) {
+            double pos = i * (double)rate / 48000;
+            unsigned j = (unsigned)pos;
+            double v = tone[2*j] + (pos-j) * (tone[2*j+2]-tone[2*j]);
+            assert(fabs(split.samples[2*i] - v) < 1.01);
+            assert(split.samples[2*i] == -split.samples[2*i+1]);
+        }
+    }
+    split.read = split.write = UINT32_MAX - 1;
+    sc2_pcm_push(&split, tone, 12001, 48000);
+    assert(split.write - split.read == 12000 && !split.dropped);
+    sc2_pcm_push(&split, tone, 12000, 48000);
+    assert(split.write - split.read == SC2_PCM_RING_FRAMES);
+    assert(split.dropped == 24000 - SC2_PCM_RING_FRAMES);
+}

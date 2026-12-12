@@ -2,6 +2,7 @@
 #include "lobby.h"
 #include "ps4_diagnostics.h"
 #include "ps4_overlay.h"
+#include "ps4_pcm.h"
 #include "sc2_audio_sortie.h"
 
 #include <math.h>
@@ -223,10 +224,7 @@ static int               g_audio_stop = 0;
 static const uint32_t    g_out_rate = 48000u;
 
 /* Lock-protected 48 kHz stereo PCM ring buffer for SC2 FMOD Ex output */
-#define SC2_PCM_RING_FRAMES 16384u
-static int16_t           g_sc2_pcm_ring[SC2_PCM_RING_FRAMES * 2u];
-static uint32_t          g_sc2_pcm_r = 0;
-static uint32_t          g_sc2_pcm_w = 0;
+static Sc2Pcm g_pcm;
 
 static void update_gains(HalAudioBuf *b) {
     float vl = b->vol_linear;
@@ -248,6 +246,8 @@ static void *ps4_audio_thread_fn(void *arg) {
     int16_t out[512 * 2];
     float mix[512 * 2];
     int reported_pcm = 0;
+    uint32_t blocks = 0, missing = 0, underruns = 0;
+    int starved = 0;
 
     for (;;) {
         scePthreadMutexLock(&g_audio_mutex);
@@ -300,14 +300,23 @@ static void *ps4_audio_thread_fn(void *arg) {
             }
         }
         int fmod_signal = 0;
+        uint32_t available = g_pcm.write - g_pcm.read;
+        uint32_t dropped = g_pcm.dropped;
+        if (reported_pcm && available < 512) {
+            missing += 512 - available;
+            if (!starved || available) ++underruns;
+            starved = 1;
+        } else {
+            starved = 0;
+        }
         /* Mix SC2 FMOD Ex 48 kHz stereo ring buffer */
         for (int i = 0; i < 512; ++i) {
-            if (g_sc2_pcm_r != g_sc2_pcm_w) {
-                uint32_t idx = (g_sc2_pcm_r & (SC2_PCM_RING_FRAMES - 1u)) * 2u;
-                if (!reported_pcm && (g_sc2_pcm_ring[idx] || g_sc2_pcm_ring[idx + 1])) fmod_signal = 1;
-                mix[i * 2 + 0] += g_sc2_pcm_ring[idx + 0] / 32768.0f;
-                mix[i * 2 + 1] += g_sc2_pcm_ring[idx + 1] / 32768.0f;
-                g_sc2_pcm_r++;
+            if (g_pcm.read != g_pcm.write) {
+                uint32_t idx = (g_pcm.read & (SC2_PCM_RING_FRAMES - 1u)) * 2u;
+                if (!reported_pcm && (g_pcm.samples[idx] || g_pcm.samples[idx + 1])) fmod_signal = 1;
+                mix[i * 2 + 0] += g_pcm.samples[idx + 0] / 32768.0f;
+                mix[i * 2 + 1] += g_pcm.samples[idx + 1] / 32768.0f;
+                g_pcm.read++;
             }
         }
         scePthreadMutexUnlock(&g_audio_mutex);
@@ -324,6 +333,13 @@ static void *ps4_audio_thread_fn(void *arg) {
             snprintf(msg, sizeof msg, "[audio-ERR] sceAudioOutOutput=0x%x", (unsigned)rc);
             ps4_trace(msg);
             break;
+        }
+        if (ps4_debug_enabled && reported_pcm && ++blocks == 938) {
+            char msg[144];
+            snprintf(msg, sizeof msg, "[audio] cumulative underruns=%u silent_fill_frames=%u dropped_frames=%u",
+                     underruns, missing, dropped);
+            ps4_trace(msg);
+            blocks = 0;
         }
         if (fmod_signal) {
             for (unsigned i = 0; i < 512 * 2; ++i) {
@@ -365,6 +381,7 @@ static void ps4_audio_init(void) {
         g_audio_port = -1;
         return;
     }
+    memset(&g_pcm, 0, sizeof g_pcm);
     g_audio_stop = 0;
     if (scePthreadCreate(&g_audio_thread, NULL, ps4_audio_thread_fn, NULL, "recomp_audio") == 0) {
         g_audio_running = 1;
@@ -1079,26 +1096,8 @@ static void hal_sc2_audio_cb(const int16_t *pcm, size_t n_frames, void *ctx) {
     int freq = sc2_audio_sortie_frequence();
     if (freq < 8000 || freq > 96000) freq = 44100;
 
-    /* Linearly resample stereo S16 from freq -> 48000 Hz into g_sc2_pcm_ring */
-    double step = (double)freq / (double)g_out_rate;
-    size_t out_frames = (size_t)((double)n_frames / step + 0.5);
-    if (out_frames == 0) return;
-
     scePthreadMutexLock(&g_audio_mutex);
-    for (size_t i = 0; i < out_frames; ++i) {
-        if ((g_sc2_pcm_w - g_sc2_pcm_r) >= (SC2_PCM_RING_FRAMES - 1u)) break;
-        double pos = (double)i * step;
-        size_t i0 = (size_t)pos;
-        if (i0 >= n_frames) i0 = n_frames - 1;
-        size_t i1 = (i0 + 1 < n_frames) ? (i0 + 1) : i0;
-        float frac = (float)(pos - (double)i0);
-        float l = (float)pcm[i0 * 2 + 0] * (1.0f - frac) + (float)pcm[i1 * 2 + 0] * frac;
-        float r = (float)pcm[i0 * 2 + 1] * (1.0f - frac) + (float)pcm[i1 * 2 + 1] * frac;
-        uint32_t idx = (g_sc2_pcm_w & (SC2_PCM_RING_FRAMES - 1u)) * 2u;
-        g_sc2_pcm_ring[idx + 0] = (int16_t)l;
-        g_sc2_pcm_ring[idx + 1] = (int16_t)r;
-        g_sc2_pcm_w++;
-    }
+    sc2_pcm_push(&g_pcm, pcm, n_frames, (uint32_t)freq);
     scePthreadMutexUnlock(&g_audio_mutex);
 }
 
