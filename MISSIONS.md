@@ -48,7 +48,7 @@ entries separately from mission completion.
 | 18 | Maw of the Void | `Campaign/TTychus05.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Maw of the Void ran well on PS4. |
 | 19 | Whispers of Doom (Protoss) | `Campaign/TZeratul01.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the PS4 progress bar appeared without background art. The player confirmed that gameplay ran well. Local loading-zeratul01.dds and loading-terran05.dds both decode as opaque 2048×1160 DXT5 images. Verify which texture the console requests. |
 | 20 | A Sinister Turn (Protoss) | `Campaign/TZeratul02.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the PS4 showed a Protoss progress bar over Terran background art. The player confirmed that the mission started and ran well. |
-| 21 | Echoes of the Future (Protoss) | `Campaign/TZeratul03.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Echoes of the Future ran well on PS4. |
+| 21 | Echoes of the Future (Protoss) | `Campaign/TZeratul03.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Echoes of the Future ran well on PS4. The loading screen showed Terran artwork where the player expected Protoss artwork. |
 | 22 | In Utter Darkness (Protoss/Zerg) | `Campaign/TZeratul04.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss last stand vs Zerg |
 | 23 | Gates of Hell | `Campaign/TValerian01.SC2Map` | ⬜ Not tested | — | — | — | — | Char invasion |
 | 24A | Belly of the Beast | `Campaign/TValerian02A.SC2Map` | ⬜ Not tested | — | — | — | — | Char tunnels |
