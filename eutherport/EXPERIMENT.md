@@ -117,7 +117,20 @@ the 3,489,271,027-byte campaign archive. The first run preceded the added
 disc hash and read-ahead cache. A separate Firefox resume run against the
 native receiver preloaded eight large files via the block protocol. It
 verified all 42 outputs, including an independent final SHA-256 pass over
-9,498,416,351 bytes. Physical installation and launch remain open.
+9,498,416,351 bytes.
+
+### Physical single-ISO transfer · 2026-12-12
+
+The private receiver ran on a second PS4 with no existing `/data/sc2`.
+The previous data was backed up outside the target directory. The receiver
+reported verification at 17:18 and both large archives passed the staged
+file check. At 17:44 all 39 disc files were present and unpacking of the
+private shader packs had begun. By 17:46 the HTTP listener had closed as
+expected after completion. FTP confirmed 42 matching file sizes, no pending
+inventory items and the newly created Users and Temp directories. Independent
+SHA-256 readback covered the game PKG only. The observed interval was about
+28 minutes. Installation via Package Installer, boot, campaign and multiplayer
+on this installation still require testing.
 
 ## Public installer work · compare locally generated outputs
 

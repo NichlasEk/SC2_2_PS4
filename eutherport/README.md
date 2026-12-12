@@ -12,8 +12,9 @@ The intended flow follows [the EutherPort guide](https://github.com/NichlasEk/Or
 
 The browser can reconstruct the retail files from the US disc. A public
 release still needs browser compilation, graphics generation and package
-assembly from the player's files. Chrome and a physical PS4-hosted ISO
-installation remain unverified.
+assembly from the player's files. The private PS4 receiver completed a single-ISO
+transfer on hardware. Chrome and game launch from this installation
+remain unverified.
 
 ## Private single-ISO test · EPRT00007
 
@@ -201,5 +202,6 @@ remains available for development.
 Firefox on Linux transferred the full inventory to the host build of the
 receiver. The synthetic host test exercises an incomplete install, a corrupt
 same-size replacement, verified resume and save preservation. Package
-validation and FTP readback check delivery. Booting the receiver on PS4 and
-testing a fresh install on a separate console are still pending.
+validation and FTP readback check delivery. The private ISO receiver ran on a
+separate PS4 with an empty game data directory. All 42 expected files
+were present with matching sizes and the game PKG passed SHA-256 readback.
