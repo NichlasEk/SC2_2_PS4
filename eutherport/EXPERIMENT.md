@@ -118,3 +118,25 @@ disc hash and read-ahead cache. A separate Firefox resume run against the
 native receiver preloaded eight large files via the block protocol. It
 verified all 42 outputs, including an independent final SHA-256 pass over
 9,498,416,351 bytes. Physical installation and launch remain open.
+
+## Public installer work · compare locally generated outputs
+
+A private xdelta3 trial with the original DVD executable as source and
+the local game PKG as target produced 118,928,394 bytes for a 119,144,448
+byte target (`-1 -D -S none`). Decoding reproduced the target SHA-256.
+That particular delta saves less than 0.2%. Keep it private. The result
+does not measure a delta between two native builds.
+
+Run the disc test with an optional reference pack to compare the browser
+shader selection against the native index.
+
+```sh
+python3 tests/eutherport_browser_disc.py "/path/to/US-DVD.iso" \
+    build-ps4/eutherport-local/release/Local/sc2/sc2-spirv.pak
+```
+
+Firefox matched all 75,798 stage keys, types and positions, including three
+synthetic UI stages. The browser index holds views into the verified cache.
+The comparison covers selection and ordering only. Shader translation,
+SPIR-V and GCN compilation, executable generation and final package assembly
+are still required for the public single-ISO flow.
