@@ -6,6 +6,15 @@ Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`
 Verification covers the gameplay described in each row. Full playthroughs are
 recorded separately where confirmed.
 
+## Alpha 5l retained playtest build
+
+The player reported smooth gameplay in All In on 2026-12-12. The installed
+package matched the retained Alpha 5l SHA-256. At frame 1,770 the queue had
+discarded zero stereo frames and counted 33 underruns including loading.
+The adaptive target returned to 4,096 frames after rising under load.
+Keep this package as the EutherPort test baseline. A repeatable fresh
+installation and a full campaign playthrough remain separate tests.
+
 ## Alpha 5k All In audio retest
 
 On 2026-12-12 All In reached gameplay on physical PS4 with Alpha 5k.

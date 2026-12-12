@@ -40,10 +40,9 @@ def detect_defaults():
         REPO_DIR / "extracted/sc2-gcn-ps4-full.pak",
         REPO_DIR / "extracted/sc2-gcn.pak",
     ]
-    # Prefer the named package unless a newer generic build exists.
-    named = REPO_DIR / "build-ps4/dist/StarCraft2-PS4-Online-Alpha5d.pkg"
-    if named.is_file() and (not pkg_cands[0].is_file() or
-                            named.stat().st_mtime_ns >= pkg_cands[0].stat().st_mtime_ns):
+    # Prefer the retained hardware build even when a test build is newer.
+    named = REPO_DIR / "build-ps4/dist/StarCraft2-PS4-Online-Alpha5l.pkg"
+    if named.is_file():
         pkg_cands.insert(0, named)
     game_dir = REPO_DIR / "extracted/game"
     return {
