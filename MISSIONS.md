@@ -39,7 +39,7 @@ entries separately from mission completion.
 | 11A | Safe Haven | `Campaign/THanson03A.SC2Map` | ✅ Verified | **High** | **28.10 fps** (`28.7–30.1` steady) | **31.28 fps** | ~670 | 95 gameplay windows / 3,050 frames, 30 fps steady on High, 0 crashes |
 | 11B | Haven's Fall | `Campaign/THanson03B.SC2Map` | ✅ Verified | **High** | **10.49 fps** (`9.1–12.6` heavy) | **18.36 fps** | ~1,082 | Heavy creep/infestation/fire (`out=80-95ms`, `rt=41-57ms`), 36w / 1,900 frames, 0 crashes |
 | 12A | Ghost of a Chance | `Campaign/TTosh03A.SC2Map` | ✅ Verified | — | — | — | — | Player confirmed PS4 launch on 2026-12-12. Full mission completion and FPS unconfirmed. |
-| 12B | Breakout | `Campaign/TTosh03B.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 12B | Breakout | `Campaign/TTosh03B.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Breakout launched on PS4 and that launching from the menu worked again after returning to it. |
 | 13 | Engine of Destruction | `Campaign/THorner03.SC2Map` | ⬜ Not tested | — | — | — | — | |
 | 14 | Media Blitz | `Campaign/THorner04.SC2Map` | ⬜ Not tested | — | — | — | — | |
 | 15 | Piercing the Shroud (Secret) | `Campaign/THorner05S.SC2Map` | ⬜ Not tested | — | — | — | — | |
