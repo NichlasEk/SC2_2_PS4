@@ -146,3 +146,10 @@ with one command sent and two received. At turn 234 the relay still
 reported zero desyncs and the PS4 crash log was unchanged. This covers
 three LAN starts with two consecutive host-initiated rematches in one
 session. Repeated cold starts remain to be checked on hardware.
+
+After closing and relaunching the PS4 application, the host created LAN
+room 1419 on Simple64. A freshly launched Linux client joined by code.
+At turn 500 the PC logged digest 734ee0fd with one command sent and four
+received. The relay reached turn 540 with zero desyncs. The PS4 crash log
+was byte-identical to the pre-join snapshot. This verifies one application
+restart during the Alpha 5b test session.
