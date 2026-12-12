@@ -34,6 +34,8 @@ static void *fiber(void *unused) {
 int main(void) {
     pthread_t t;
     uint32_t err;
+    assert(!guest_mutex_handle(0x45000001u)); /* file search */
+    assert(!guest_mutex_handle(0x450007d1u)); /* _beginthreadex */
     h = guest_mutex_create(1, NULL, &err);
     assert(guest_mutex_handle(h) && !err);
     uint32_t other = guest_mutex_create(0, NULL, &err);

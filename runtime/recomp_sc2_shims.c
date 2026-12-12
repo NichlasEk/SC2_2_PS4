@@ -1,3 +1,4 @@
+#include "guest_thread.h"
 #ifdef __PS4__
 #include "ps4_guest_profile.h"
 #include "ps4_diagnostics.h"
@@ -29,6 +30,7 @@ typedef struct Win32Fiber {
     int             is_main;
     int             started;
     int             active;
+    GuestThreadIdentity identity;
     uint32_t        handle;
     uint32_t        start_va;
     uint32_t        param_va;
@@ -43,8 +45,6 @@ typedef struct Win32Fiber {
 static Win32Fiber g_fibers[MAX_WIN32_FIBERS];
 static pthread_mutex_t g_fiber_alloc_mtx = PTHREAD_MUTEX_INITIALIZER;
 static __thread Win32Fiber *g_cur_fiber = NULL;
-extern __thread uint32_t g_recomp_tid_override;
-static uint32_t g_main_fiber_tid = 0;
 
 static void *fiber_thread_entry(void *arg) {
 #ifdef __PS4__
@@ -54,9 +54,9 @@ static void *fiber_thread_entry(void *arg) {
 #endif
     Win32Fiber *f = (Win32Fiber *)arg;
     g_cur_fiber = f;
-    if (g_main_fiber_tid) g_recomp_tid_override = g_main_fiber_tid;
     pthread_mutex_lock(&f->mtx);
     while (!f->active) pthread_cond_wait(&f->cv, &f->mtx);
+    guest_thread_resume(f->identity);
     pthread_mutex_unlock(&f->mtx);
 
     fprintf(stderr, "[fiber 0x%08x] Entering start=0x%08x param=0x%08x stack=0x%08x\n",
@@ -99,7 +99,6 @@ static uint32_t fiber_convert_thread(RecompCpu *cpu, uint32_t param) {
             pthread_mutex_init(&f->mtx, NULL);
             pthread_cond_init(&f->cv, NULL);
             g_cur_fiber = f;
-            g_main_fiber_tid = (uint32_t)((uintptr_t)pthread_self() & 0x7FFFFFFFu) | 1u;
             mem_w32(cpu, cpu->fs_teb + 0x10u, f->handle);
             pthread_mutex_unlock(&g_fiber_alloc_mtx);
             return f->handle;
@@ -157,6 +156,7 @@ static void fiber_switch(RecompCpu *cpu, uint32_t target_h) {
     }
     mem_w32(cpu, cpu->fs_teb + 0x10u, dst->handle);
     pthread_mutex_lock(&dst->mtx);
+    dst->identity = guest_thread_identity();
     dst->active = 1;
     pthread_cond_signal(&dst->cv);
     pthread_mutex_unlock(&dst->mtx);
@@ -180,6 +180,7 @@ static void fiber_switch(RecompCpu *cpu, uint32_t target_h) {
                 pthread_cond_wait(&src->cv, &src->mtx);
             }
         }
+        guest_thread_resume(src->identity);
         pthread_mutex_unlock(&src->mtx);
         mem_w32(cpu, cpu->fs_teb + 0x10u, src->handle);
     }

@@ -36,7 +36,7 @@ uint32_t guest_mutex_create(int owned, const char *name, uint32_t *error) {
     uint32_t h = 0;
     *error = 8;
     if (m) {
-        h = 0x45000000u | ((m->handle + 1024u) & 0x00fffc00u) | (uint32_t)(m - pool);
+        h = GUEST_MUTEX_BASE | ((m->handle + 1024u) & 0x00fffc00u) | (uint32_t)(m - pool);
         m->handle = h;
         m->refs = 1;
         m->depth = owned ? 1 : 0;

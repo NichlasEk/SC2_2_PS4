@@ -1,3 +1,4 @@
+#include "guest_thread.h"
 #include "guest_mutex.h"
 #ifdef __PS4__
 #include "ps4_guest_profile.h"
@@ -260,6 +261,15 @@ static inline uint32_t sc_my_cs_tid(void) {
     return t;
 }
 
+GuestThreadIdentity guest_thread_identity(void) {
+    return (GuestThreadIdentity){ recomp_cur_tid(), sc_my_cs_tid() };
+}
+
+void guest_thread_resume(GuestThreadIdentity id) {
+    g_recomp_tid_override = id.tid;
+    g_my_cs_tid = id.cs_owner;
+}
+
 static inline uint32_t sc_cs_hash(uint32_t va) {
     return ((va >> 2) * 2654435761u) & WIN32_CS_MASK;
 }
@@ -342,7 +352,17 @@ void recomp_cs_enter(uint32_t cs_va) {
         cs->depth = 1u;
         return;
     }
+#ifdef __PS4__
+    extern __thread int ps4_game_fiber;
+    extern uint64_t ps4_fiber_cs_wait;
+    if (ps4_game_fiber)
+        __atomic_store_n(&ps4_fiber_cs_wait, ((uint64_t)cs_va << 32) | tid, __ATOMIC_RELAXED);
+#endif
     sc_cs_enter_slow(cs, tid);
+#ifdef __PS4__
+    if (ps4_game_fiber)
+        __atomic_store_n(&ps4_fiber_cs_wait, 0, __ATOMIC_RELAXED);
+#endif
 }
 
 void recomp_cs_leave(uint32_t cs_va) {

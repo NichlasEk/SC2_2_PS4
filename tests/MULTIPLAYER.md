@@ -108,3 +108,22 @@ with PC Protoss, check advancing turns on both screens, then repeat with
 a rematch and a fresh launch. Check only newly appended log entries for
 `[alpha5a]` and `[UNKNOWN-TARGET]`. A clean run without the marker does
 not establish that the guard ran.
+
+## Alpha 5b loading and lock ownership
+
+In PS4 LAN room 1701, the installed Alpha 5a hash matched the local build.
+Both players joined, but the relay stayed at turn zero. The console reported
+frame 41 stalled for 24 seconds in guest_after_present. The last recorded
+main thread wait (45000406 at 011fed6f) had already returned. No new
+Alpha 5a list rejection or unknown target was recorded. A later log read
+showed fputs as the last fiber import at 00f015b8. The root cause
+of the stall remains open.
+
+Run `sh tests/guest_mutex.sh` and `sh tests/guest_fiber.sh`. Alpha 5b uses
+a separate mutex handle range and passes the guest thread ID and critical
+section ownership token together on fiber switches. The host test checks
+recursive acquisition across pthreads and exclusion before the handoff.
+Repeat the Simple64 hardware check above. If it stalls, save the new
+watchdog line before restarting. The fiber field is the last observed
+import, and a nonzero cs_wait indicates a fiber in slow acquisition of
+a critical section. Neither field alone establishes deadlock.

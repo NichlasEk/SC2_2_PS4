@@ -29,6 +29,7 @@ void ps4_log_memory(const char *event)
 }
 __thread int ps4_game_fiber;
 uint64_t ps4_last_fiber_import;
+uint64_t ps4_fiber_cs_wait;
 volatile int g_ps4_draw_stage = 0;
 volatile uint64_t g_ps4_wd_frame = 0;
 const char *volatile g_ps4_wd_phase = "boot";
@@ -79,19 +80,16 @@ static void *ps4_hang_watchdog_thread(void *arg) {
                 char m[256];
                 const char *ph = g_ps4_wd_phase;
                 const char *fl = g_ps4_wd_flip_stage;
-                snprintf(m, sizeof(m),
-                         "[WATCHDOG] HANG frame=%llu stalled=%ds phase=%s flip=%s draw_stage=%d detail=0x%08x ret=0x%08x",
-                         (unsigned long long)cur, stalled_sec, ph ? ph : "?", fl ? fl : "?",
-                         g_ps4_draw_stage, (unsigned)g_ps4_wd_detail, (unsigned)g_ps4_wd_ret);
-                ps4_fault(m);
                 uint64_t last = __atomic_load_n(&ps4_last_fiber_import, __ATOMIC_RELAXED);
-                if (last) {
-                    extern const char *recomp_import_name(uint32_t idx);
-                    const char *name = recomp_import_name((uint32_t)(last >> 32));
-                    snprintf(m, sizeof(m), "[WATCHDOG-FIBER] last_import=%.80s ret=%08x",
-                             name ? name : "?", (uint32_t)last);
-                    ps4_fault(m);
-                }
+                uint64_t cs = __atomic_load_n(&ps4_fiber_cs_wait, __ATOMIC_RELAXED);
+                extern const char *recomp_import_name(uint32_t idx);
+                const char *name = last ? recomp_import_name((uint32_t)(last >> 32)) : NULL;
+                snprintf(m, sizeof(m),
+                         "[WATCHDOG] HANG frame=%llu stalled=%ds phase=%.32s flip=%.12s draw_stage=%d last_wait=%08x/%08x fiber=%.36s/%08x cs_wait=%08x tid=%u",
+                         (unsigned long long)cur, stalled_sec, ph ? ph : "?", fl ? fl : "?",
+                         g_ps4_draw_stage, (unsigned)g_ps4_wd_detail, (unsigned)g_ps4_wd_ret,
+                         name ? name : "?", (uint32_t)last, (uint32_t)(cs >> 32), (uint32_t)cs);
+                ps4_fault(m);
                 if (stalled_sec == 24) {
                     pthread_kill(g_recomp_main_thread, SIGUSR1);
                 }
