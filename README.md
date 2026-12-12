@@ -6,6 +6,17 @@ Play the *Wings of Liberty* campaign with a controller, share command of an army
 
 **[Download EutherPort 1.0](https://github.com/NichlasEk/SC2_2_PS4/releases/tag/v1.0.0)** · [Installation](eutherport/README.md) · [Network guide](ONLINE.md) · [Melee maps](MELEE_MAPS.md) · [Campaign tests](MISSIONS.md)
 
+## PS4 screenshots
+
+| Simple64 · Terran base | EutherSphere · 1v1 lobby |
+|:---:|:---:|
+| [![Terran workers gathering minerals on Simple64][game]][game] | [![Terran host and Protoss guest in the online lobby][lobby]][lobby] |
+
+Both screenshots were captured on the host PS4 during a match between two consoles. Select either image for the full resolution.
+
+[game]: https://raw.githubusercontent.com/NichlasEk/SC2_2_PS4/main/docs/media/simple64-ps4.jpg
+[lobby]: https://raw.githubusercontent.com/NichlasEk/SC2_2_PS4/main/docs/media/ps4-lobby.png
+
 ## Start from a DVD
 
 Bring your own **US Wings of Liberty 1.0 DVD ISO** (enUS, 7,506,198,528 bytes). The game, shaders and maps are built locally. The current Battle.net client and other disc editions are unsupported. Version 1.0 covers the installer. The game port and online service remain experimental. See the [distribution inventory and notices](THIRD_PARTY_NOTICES.md).
