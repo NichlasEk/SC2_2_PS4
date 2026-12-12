@@ -343,7 +343,9 @@ int sc2_es_toggle_connect(void) {
         g_es_in_match = 0;
         ls_reset_session();
         g_boot_role = BOOT_NONE;
-        g_invite = g_join_code = g_manual_ready = 0;
+        g_es_env_mode = g_es_env_race = -1;
+    g_es_match_mode = g_es_match_requested = 0;
+    g_invite = g_join_code = g_manual_ready = 0;
         g_boot_confirmed = g_boot_poll_rooms = 0;
         strcpy(g_game_id, "sc2-wol");
         es_log("[euthersphere] Disconnected");
@@ -590,6 +592,9 @@ int sc2_es_boot_match(const char *root) {
     load_config(&autoconnect);
 #ifdef __PS4__
     if (g_es_match_mode != ES_MATCH_MELEE_1V1) return 0;
+    FILE *legacy = fopen("/data/sc2/legacy_lockstep.flag", "rb");
+    if (!legacy) return 2;  /* Interactive lobby after HAL startup. */
+    fclose(legacy);
     g_boot_role = BOOT_HOST;
 #else
     const char *role = getenv("EUTHERSPHERE_ROLE");
@@ -638,12 +643,13 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
     es_log("[euthersphere] Waiting for matching 1v1 before loading map");
     struct timespec delay = {0, 10000000};
     unsigned limit = !wait && g_boot_role == BOOT_HOST ? 1500 : 90000;
-    uint32_t last_ping = lobby_ms() - 1500;
+    uint32_t began = lobby_ms(), last_ping = began - 1500;
     for (unsigned i = 0; i < limit; ++i) {
         sc2_es_pump();
         if (g_pair_error || !es_is_connected(g_es) || g_ls_error || strcmp(map, g_es_map_name)) goto failed;
         if (wait && !g_boot_confirmed) {
             uint32_t now = lobby_ms();
+            if (!g_es_online && now - began > 8000) { g_pair_error = "RELAY TIMEOUT"; goto failed; }
             if (g_es_online && now - last_ping >= 1500) {
                 if (es_ping(g_es, now)) goto failed;
                 last_ping = now;
@@ -677,6 +683,8 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
     }
 failed:
     if (!g_pair_error) g_pair_error = "PAIRING ENDED - TRY AGAIN";
+    g_es_env_mode = g_es_env_race = -1;
+    g_es_match_mode = g_es_match_requested = 0;
     g_invite = g_join_code = g_manual_ready = 0;
     es_log("[euthersphere] 1v1 start cancelled - no matching pair");
     if (g_es) es_disconnect(g_es);

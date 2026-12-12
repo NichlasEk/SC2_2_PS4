@@ -1,6 +1,7 @@
 #include "recomp_cpu.h"
 #include "recomp_hal.h"
 #include "net/sc2_euthersphere.h"
+#include "lobby.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -205,10 +206,14 @@ int main(int argc, char **argv) {
 #endif
     const char *screenshot = NULL;
     int headless = 0;
+    const char *args = getenv("SC2_ARGS");
+    int lobby = args && !strcmp(args, "-lobby");
     int max_frames = 0;
 
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--headless") == 0) {
+        if (!strcmp(argv[i], "--lobby")) {
+            lobby = 1;
+        } else if (strcmp(argv[i], "--headless") == 0) {
             headless = 1;
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             screenshot = argv[++i];
@@ -236,7 +241,10 @@ int main(int argc, char **argv) {
         }
     }
 #endif
-    if (sc2_es_boot_match(root_dir) < 0) {
+    int boot = lobby ? 2 : sc2_es_boot_match(root_dir);
+    lobby = boot == 2;
+    if (lobby && headless) return 1;
+    if (boot < 0) {
 #ifdef __PS4__
         /* Keep the saved launch selection for the next attempt. */
         setenv("SC2_ARGS", "", 1);
@@ -247,6 +255,13 @@ int main(int argc, char **argv) {
     if (hal_init(1280, 720, "StarCraft II (Static Recomp)", headless, screenshot, max_frames) != 0) {
         fprintf(stderr, "[recomp] HAL init failed\n");
         return 1;
+    }
+
+    if (lobby) {
+        if (sc2_run_lobby(root_dir) < 0) {
+            hal_shutdown();
+            return 1;
+        }
     }
 
     RecompCpu cpu;

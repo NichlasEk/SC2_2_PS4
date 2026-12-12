@@ -1,5 +1,6 @@
 #define GL_GLEXT_PROTOTYPES
 #include "recomp_hal.h"
+#include "lobby.h"
 
 #include <SDL2/SDL.h>
 #include <GL/gl.h>
@@ -1177,3 +1178,37 @@ void hal_sc2_audio_cb(const int16_t *pcm, size_t n_frames, void *ctx) {
         SDL_QueueAudio(g_sc2_fmod_dev, pcm, (uint32_t)(n_frames * 4u));
     }
 }
+
+static uint32_t lobby_texture;
+int hal_lobby_begin(void) {
+    lobby_texture = hal_alloc_texture_id();
+    return lobby_texture ? 0 : -1;
+}
+
+int hal_lobby_frame(const uint32_t *pixels) {
+    if (pixels) {
+        SDL_GL_GetDrawableSize(g_win, &g_win_w, &g_win_h);
+        glViewport(0, 0, g_win_w, g_win_h);
+        hal_upload_texture(lobby_texture, LB_W, LB_H, (const uint8_t *)pixels);
+        hal_draw_backbuffer_2d(lobby_texture);
+        SDL_GL_SwapWindow(g_win);
+    }
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_QUIT) return LB_QUIT;
+        if (e.type != SDL_KEYDOWN || e.key.repeat) continue;
+        int key = e.key.keysym.sym;
+        if (key >= SDLK_0 && key <= SDLK_9) return LB_DIGIT + key - SDLK_0;
+        switch (key) {
+        case SDLK_UP: return LB_UP;
+        case SDLK_DOWN: return LB_DOWN;
+        case SDLK_LEFT: return LB_LEFT;
+        case SDLK_RIGHT: return LB_RIGHT;
+        case SDLK_KP_ENTER: case SDLK_RETURN: return LB_OK;
+        case SDLK_ESCAPE: return LB_BACK;
+        }
+    }
+    return LB_NONE;
+}
+
+void hal_lobby_end(void) { hal_free_texture_id(lobby_texture); }

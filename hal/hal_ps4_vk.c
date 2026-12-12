@@ -1,4 +1,5 @@
 #include "recomp_hal.h"
+#include "lobby.h"
 #include "ps4_overlay.h"
 #include "sc2_audio_sortie.h"
 
@@ -30,6 +31,7 @@ static off_t             g_vo_dm_off = -1;
 static void             *g_vo_base = NULL;
 static uint32_t         *g_vo_scanout[VO_BUFFERS];
 static size_t            g_vo_mem_size = 0;
+static int               g_in_lobby;
 static int64_t           g_vo_flips = 0;
 static int               g_vo_registered = 0;
 static int               g_vo_last_aspect = -1;
@@ -751,7 +753,7 @@ int hal_present(void) {
         g_cur_scanout = dst_base;
         ovl_render_menu(ovl_draw_rect_1080p);
         g_cur_scanout = NULL;
-    } else {
+    } else if (!g_in_lobby) {
         /* Draw crisp Terran-green RTS arrow cursor on PS4 1080p scanout */
         static const uint16_t k_cur_mask[16] = {
             0x8000,0xC000,0xE000,0xF000,0xF800,0xFC00,0xFE00,0xFF00,
@@ -786,7 +788,7 @@ int hal_present(void) {
     g_vo_flips++;
     g_fb_dirty = 0;
 
-    hal_poll_input(NULL);
+    if (!g_in_lobby) hal_poll_input(NULL);
     s_in_present = 0;
     if (g_max_frames > 0 && g_frame_count >= g_max_frames) return 1;
     return 0;
@@ -1236,3 +1238,50 @@ void __wrap_vk_ps4_log(const char *fmt, ...) {
     ps4_trace(message);
 }
 void __wrap_vk_ps4_log_raw(const char *msg) { (void)msg; }
+
+/* Release the temporary scanout before Vulkan opens its swapchain. */
+int hal_lobby_begin(void) {
+    if (ps4_video_init() < 0 || !g_fb || g_pad_handle < 0) {
+        ps4_video_shutdown();
+        return -1;
+    }
+    g_in_lobby = 1;
+    g_fb_w = LB_W;
+    g_fb_h = LB_H;
+    rebuild_scale_luts(g_fb_w, g_fb_h);
+    return 0;
+}
+
+int hal_lobby_frame(const uint32_t *pixels) {
+    OrbisPadData pad = {0};
+    uint32_t buttons = 0;
+    if (scePadReadState(g_pad_handle, &pad) >= 0 && pad.connected) buttons = pad.buttons;
+    uint32_t edge = buttons & ~g_prev_buttons;
+    g_prev_buttons = buttons;
+    if (pixels) {
+        for (int i = 0; i < LB_W * LB_H; ++i) {
+            uint32_t p = pixels[i];
+            g_fb[i] = (p & 0xff00ff00u) | ((p & 255) << 16) | ((p >> 16) & 255);
+        }
+        hal_present();
+    }
+    if (edge & ORBIS_PAD_BUTTON_CIRCLE) return LB_BACK;
+    if (edge & ORBIS_PAD_BUTTON_CROSS) return LB_OK;
+    if (edge & ORBIS_PAD_BUTTON_UP) return LB_UP;
+    if (edge & ORBIS_PAD_BUTTON_DOWN) return LB_DOWN;
+    if (edge & ORBIS_PAD_BUTTON_LEFT) return LB_LEFT;
+    if (edge & ORBIS_PAD_BUTTON_RIGHT) return LB_RIGHT;
+    return LB_NONE;
+}
+
+void hal_lobby_end(void) {
+    /* Let the last submitted flip reach the display. */
+    for (int i = 0; i < 50; ++i) {
+        OrbisVideoOutFlipStatus status;
+        if (sceVideoOutGetFlipStatus(g_vo_handle, &status) < 0 || status.flipArg >= g_vo_flips) break;
+        sceKernelUsleep(10000);
+    }
+    ps4_video_shutdown();
+    g_in_lobby = 0;
+    g_vo_flips = g_frame_count = 0;
+}
