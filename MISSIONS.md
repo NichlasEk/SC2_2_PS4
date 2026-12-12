@@ -47,7 +47,7 @@ entries separately from mission completion.
 | 17 | Supernova | `Campaign/TTychus04.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Supernova ran very well on PS4. |
 | 18 | Maw of the Void | `Campaign/TTychus05.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Maw of the Void ran well on PS4. |
 | 19 | Whispers of Doom (Protoss) | `Campaign/TZeratul01.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the PS4 progress bar appeared without background art. The player confirmed that gameplay ran well. Local loading-zeratul01.dds and loading-terran05.dds both decode as opaque 2048×1160 DXT5 images. Verify which texture the console requests. |
-| 20 | A Sinister Turn (Protoss) | `Campaign/TZeratul02.SC2Map` | 🟡 Loading observed | — | — | — | — | On 2026-12-12 the PS4 showed a Protoss progress bar over Terran background art. Gameplay pending. |
+| 20 | A Sinister Turn (Protoss) | `Campaign/TZeratul02.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the PS4 showed a Protoss progress bar over Terran background art. The player confirmed that the mission started and ran well. |
 | 21 | Echoes of the Future (Protoss) | `Campaign/TZeratul03.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss mini-campaign |
 | 22 | In Utter Darkness (Protoss/Zerg) | `Campaign/TZeratul04.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss last stand vs Zerg |
 | 23 | Gates of Hell | `Campaign/TValerian01.SC2Map` | ⬜ Not tested | — | — | — | — | Char invasion |
