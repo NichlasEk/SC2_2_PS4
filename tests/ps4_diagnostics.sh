@@ -29,6 +29,12 @@ int main(int argc, char **argv) {
     ps4_trace("routine");
     ps4_fps_sample(250, 1000000);
     ps4_fps_sample(500, 6000000);
+    if (argc > 4) {
+        extern const char *ps4_campaign_label;
+        ps4_campaign_label = "11B HAVENS FALL";
+        ps4_fault("callback rejected");
+        return 0;
+    }
     if (argc > 3) {
         ps4_fault("watchdog");
         ps4_trace("routine after watchdog");
@@ -58,6 +64,9 @@ for flag in debug profile layer-probe scene-probes; do
     test "$(cat recomp.log)" = routine
     rm "$flag.flag"
 done
+cmp expected crash.log
+./diagnostics 0 0 campaign label
+printf '[campaign] 11B HAVENS FALL\ncallback rejected\n' >>expected
 cmp expected crash.log
 echo "Quiet, crash, watchdog, FPS sampling and debug modes OK"
 ${CC:-cc} -std=gnu11 -O1 -ffunction-sections -Wl,--gc-sections "$src/tests/ps4_overlay.c" -o overlay

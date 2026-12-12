@@ -498,6 +498,10 @@ static int campaign(const char *root, const uint32_t *background) {
                 snprintf(line, sizeof(line), "-run %s", g_sc2_builtin_maps[available[pos]].arg);
                 if (setenv("SC2_ARGS", line, 1))
                     return -1;
+#ifdef __PS4__
+                extern const char *ps4_campaign_label;
+                ps4_campaign_label = g_sc2_builtin_maps[available[pos]].label;
+#endif
                 sc2_es_start_offline();
                 box(34, 306, 400, 44, RGB(7, 21, 36));
                 label(46, 318, 2, "LOADING MISSION...", SEA);

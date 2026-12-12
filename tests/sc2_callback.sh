@@ -26,17 +26,18 @@ cat >> "$tmp/test.c" <<'C'
 int main(void) {
     static uint8_t mem[65536];
     RecompCpu cpu = {.mem = mem, .mem_size = sizeof(mem)};
-    for (int valid = 0; valid < 2; ++valid) {
+    for (int i = 0; i < 3; ++i) {
+        int valid = i == 2;
         cpu.ecx = 0x1000;
         cpu.esi = 0x12345678;
         cpu.ebp = 0x7000;
         cpu.esp = 0x6000;
-        uint32_t receiver = valid ? 0x2000 : 8;
+        uint32_t receiver = valid ? 0x2000 : (i ? 5 : 8);
         mem_w32(&cpu, cpu.ecx, receiver);
         mem_w32(&cpu, receiver, 0x3000);
         mem_w32(&cpu, 0x3004, valid ? 0x810000 : 1);
         fn_00ee19e0(&cpu, mem);
-        assert(cpu.eax == (unsigned)valid && rejected == 1);
+        assert(cpu.eax == (unsigned)valid && rejected == (i ? 2 : 1));
         assert(cpu.esi == 0x12345678 && cpu.ebp == 0x7000 && cpu.esp == 0x6018);
     }
     cpu.ecx = 8; cpu.eax = 1;
@@ -45,6 +46,10 @@ int main(void) {
     assert(!sc2_reject_invalid_callback(&cpu, 1));
     mem_w32(&cpu, cpu.esp, 0xee1a0c);
     assert(!sc2_reject_invalid_callback(&cpu, 2));
+    cpu.ecx = 6;
+    assert(!sc2_reject_invalid_callback(&cpu, 1));
+    cpu.ecx = 5;
+    assert(!sc2_reject_invalid_callback(&cpu, 0));
     cpu.ecx = 0x2000;
     assert(!sc2_reject_invalid_callback(&cpu, 1));
     cpu.ecx = 8; cpu.ebp++;
@@ -79,7 +84,8 @@ C
 sed -n '/^void fn_00f19900(/,/^}/p' generated/chunk_38.c >> "$tmp/list.c"
 cat > "$tmp/wrap.c" <<'C'
 #include <assert.h>
-#include "recomp_cpu.h"
+#include <stdio.h>
+#include "sc2_callback.h"
 extern int calls;
 extern void fn_00f19900(RecompCpu *, uint8_t *);
 static int reports;
@@ -90,15 +96,16 @@ cat >> "$tmp/wrap.c" <<'C'
 int main(void) {
     static uint8_t mem[65536];
     RecompCpu cpu = {.mem = mem, .mem_size = sizeof(mem)};
-    for (int valid = 0; valid < 2; valid++) {
-        cpu.ecx = valid ? 0x2000 : 8;
+    for (int i = 0; i < 3; ++i) {
+        int valid = i == 2;
+        cpu.ecx = valid ? 0x2000 : (i ? 5 : 8);
         cpu.esp = 0x6000; cpu.ebp = 0x7000; cpu.eax = 1;
         cpu.esi = 123; cpu.edi = 456;
         mem_w32(&cpu, 0x2000, 0x3000);
         mem_w32(&cpu, 0x3020, 0x810000);
         mem_w32(&cpu, 0x301c, 0x810100);
         fn_00f19900(&cpu, mem);
-        assert(reports == 1 && calls == valid * 2);
+        assert(reports == (i ? 2 : 1) && calls == valid * 2);
         assert((cpu.eax & 255) == valid && cpu.esp == 0x6004);
         assert(cpu.ebp == 0x7000 && cpu.esi == 123 && cpu.edi == 456);
     }

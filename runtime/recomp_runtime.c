@@ -1147,10 +1147,11 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
     if (sc2_reject_invalid_callback(cpu, addr)) {
 #ifdef __PS4__
         static unsigned reported;
-        if (!__atomic_exchange_n(&reported, 1u, __ATOMIC_RELAXED)) {
+        unsigned bit = 1u << cpu->ecx;
+        if (!(__atomic_fetch_or(&reported, bit, __ATOMIC_RELAXED) & bit)) {
             char msg[160];
-            snprintf(msg, sizeof(msg), "[alpha4b] callback rejected ret=00ee1a0c receiver=8 target=1 owner=%08x role=%s",
-                     cpu->esi, ps4_thread_role ? ps4_thread_role : "external");
+            snprintf(msg, sizeof(msg), "[alpha5d] callback rejected ret=00ee1a0c receiver=%u target=1 owner=%08x role=%s",
+                     cpu->ecx, cpu->esi, ps4_thread_role ? ps4_thread_role : "external");
             ps4_fault(msg);
         }
 #endif
@@ -1648,17 +1649,21 @@ void recomp_cpuid(RecompCpu *cpu) {
 }
 
 #ifdef __PS4__
-/* Base15405 list finalization calls two virtual methods per node. A head
- * of 8 with a null vtable traps at 00f19925, then would trap again on
+/* Base15405 list finalization calls two virtual methods per node. A known
+ * invalid receiver with a null vtable can trap at 00f19925, then would trap again on
  * cleanup. Fail the whole boolean operation before entering either pass. */
 extern void __real_fn_00f19900(RecompCpu *, uint8_t *);
 void __wrap_fn_00f19900(RecompCpu *cpu, uint8_t *mem) {
-    if (cpu->ecx == 8u && cpu->mem_size >= 36u &&
-        mem_r32(cpu, 8u) == 0 && mem_r32(cpu, 32u) == 0 &&
+    if (sc2_bad_loading_receiver(cpu->ecx) && cpu->mem_size >= 36u &&
+        mem_r32(cpu, cpu->ecx) == 0 && mem_r32(cpu, 32u) == 0 &&
         (uint64_t)cpu->esp + 4u <= cpu->mem_size) {
         static unsigned reported;
-        if (!__atomic_exchange_n(&reported, 1u, __ATOMIC_RELAXED))
-            ps4_fault("[alpha5a] rejected invalid list head=8 fn=00f19900");
+        unsigned bit = 1u << cpu->ecx;
+        if (!(__atomic_fetch_or(&reported, bit, __ATOMIC_RELAXED) & bit)) {
+            char msg[96];
+            snprintf(msg, sizeof(msg), "[alpha5d] rejected invalid list head=%u fn=00f19900", cpu->ecx);
+            ps4_fault(msg);
+        }
         cpu->eax = 0;
         cpu->esp += 4u;
         return;

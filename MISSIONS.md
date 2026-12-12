@@ -2,6 +2,25 @@
 
 Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`, 4-core Jaguar render pool + Core 1 Vulkan RT + Core 5 FMOD Audio, `ce4d80f`).
 
+## Alpha 5c return to menu retest
+
+On 2026-12-12, a player returned from a PS4 to PS4 Online match to the
+main menu and reported a crash loading 11A Safe Haven. The bookmark
+written 15 seconds before the crash named 11B Haven's Fall. Retest both
+branches. The earlier hardware results below describe their original
+builds. The joiner's campaign archive was repaired and all 172 files
+passed SHA-256 readback. The campaign crash occurred on the other console.
+
+The host recorded two rejected calls involving receiver 8, then an
+unknown target 1 with receiver 5 at return PC 00ee1a0c. The frame had
+EBP minus ESP equal to 84 bytes. Alpha 5d handles this specific callback
+failure and records the selected campaign label on faults. The source of
+the invalid receiver is still unknown.
+
+Test 11A and 11B independently from a fresh start and after returning
+from multiplayer. Record loading, unit movement and any new crash log
+entries separately from mission completion.
+
 ## Tested Campaign Missions
 
 | # | Mission | Map File | Status | Graphics | Steady / Avg FPS | Peak FPS | Avg Draws | Notes |

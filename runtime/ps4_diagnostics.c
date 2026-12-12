@@ -15,6 +15,7 @@ int ps4_debug_enabled;
 int ps4_fps_sampling;
 static int debug_fd = -1, sample_fd = -1;
 static volatile sig_atomic_t fatal;
+const char *ps4_campaign_label;
 
 static void line(int fd, const char *msg) {
     if (fd < 0 || !msg) return;
@@ -40,6 +41,10 @@ void ps4_diagnostics_init(void) {
 void ps4_fault(const char *msg) {
     int fd = open(SC2_DIAG_ROOT "crash.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (fd >= 0) {
+        if (ps4_campaign_label) {
+            (void)write(fd, "[campaign] ", 11);
+            line(fd, ps4_campaign_label);
+        }
         line(fd, msg);
         close(fd);
     }

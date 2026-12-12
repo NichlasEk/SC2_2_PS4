@@ -41,7 +41,7 @@ def detect_defaults():
         REPO_DIR / "extracted/sc2-gcn.pak",
     ]
     # Prefer the named package unless a newer generic build exists.
-    named = REPO_DIR / "build-ps4/dist/StarCraft2-PS4-Online-Alpha5c.pkg"
+    named = REPO_DIR / "build-ps4/dist/StarCraft2-PS4-Online-Alpha5d.pkg"
     if named.is_file() and (not pkg_cands[0].is_file() or
                             named.stat().st_mtime_ns >= pkg_cands[0].stat().st_mtime_ns):
         pkg_cands.insert(0, named)
