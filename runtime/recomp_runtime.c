@@ -5,6 +5,7 @@
 #endif
 #include "recomp_import_handlers.h"
 #include "recomp_cpu.h"
+#include "sc2_callback.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -1143,6 +1144,19 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
         else hi = mid;
     }
 
+    if (sc2_reject_invalid_callback(cpu, addr)) {
+#ifdef __PS4__
+        static unsigned reported;
+        if (!__atomic_exchange_n(&reported, 1u, __ATOMIC_RELAXED)) {
+            char msg[160];
+            snprintf(msg, sizeof(msg), "[alpha4b] callback rejected ret=00ee1a0c receiver=8 target=1 owner=%08x role=%s",
+                     cpu->esi, ps4_thread_role ? ps4_thread_role : "external");
+            ps4_fault(msg);
+        }
+#endif
+        return;
+    }
+
     fprintf(stderr, "[recomp] UNKNOWN CALL TARGET 0x%08x (esp=0x%08x, ret=0x%08x, eax=%08x ecx=%08x edx=%08x ebx=%08x esi=%08x edi=%08x ebp=%08x) recent:",
             addr, cpu->esp, mem_r32(cpu, cpu->esp),
             cpu->eax, cpu->ecx, cpu->edx, cpu->ebx, cpu->esi, cpu->edi, cpu->ebp);
@@ -1154,10 +1168,11 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
     {
         extern uint32_t recomp_cur_tid(void);
         char um[256];
-        snprintf(um, sizeof(um), "[UNKNOWN-TARGET] tid=%u target=0x%08x esp=0x%08x ret=0x%08x eax=%08x ecx=%08x",
+        snprintf(um, sizeof(um), "[UNKNOWN-TARGET] tid=%u target=0x%08x esp=0x%08x ret=0x%08x eax=%08x ecx=%08x esi=%08x ebp=%08x role=%s",
                  recomp_cur_tid(), addr, cpu->esp,
                  (cpu->esp <= cpu->mem_size - 4u) ? mem_r32(cpu, cpu->esp) : 0u,
-                 cpu->eax, cpu->ecx);
+                 cpu->eax, cpu->ecx, cpu->esi, cpu->ebp,
+                 ps4_thread_role ? ps4_thread_role : "external");
         ps4_fatal(um);
         recomp_dump_call_ring();
     }

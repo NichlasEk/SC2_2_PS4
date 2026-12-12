@@ -99,3 +99,21 @@ If it fails, save the newest block in /data/sc2/crash.log. The alpha4a line
 identifies the thread role, main thread ID, rematch state, arena size and
 last wait context. A worker crash can also include the main guest dispatch
 history. Old crash records remain in the file across launches.
+
+## Alpha 4b loading test
+
+Two successive first matches on physical PS4 with Alpha 4a failed before
+turn one on Simple64. The first stalled at frame 38. The second stopped
+on an unresolved guest call to address 1 from the callback returning to
+0x00ee1a0c with ECX=8. Neither test reached Rematch. These are separate
+observations and the cause of the invalid receiver remains open.
+
+Alpha 4b returns false for that specific unresolved callback and restores
+the guest stack. The first occurrence is recorded in /data/sc2/crash.log
+as an alpha4b callback rejection. Other unknown calls retain the fatal
+diagnostic. Run `sh tests/sc2_callback.sh` with local generated sources
+to test the calling convention, including a normal call and near misses.
+
+Start a fresh Simple64 match twice before retrying Rematch. Record the
+room, whether both machines can move units, and any new crash log entries.
+A clean run without a rejection does not establish that the guard ran.
