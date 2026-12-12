@@ -219,6 +219,22 @@ int main(int argc, char **argv) {
         }
     }
 
+#ifndef __PS4__
+    /* Desktop shader packs live beside the extracted game directory. */
+    const char *pack = getenv("SC2_SPIRV_PACK");
+    const char *install = getenv("SC2_INSTALL");
+    if ((!pack || !*pack) && (!install || !*install)) {
+        const char *names[] = { "sc2-spirv-full.pak", "sc2-spirv.pak" };
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+            char path[1024];
+            int n = snprintf(path, sizeof(path), "%s/../%s", root_dir, names[i]);
+            if (n > 0 && (size_t)n < sizeof(path) && access(path, R_OK) == 0) {
+                setenv("SC2_SPIRV_PACK", path, 1);
+                break;
+            }
+        }
+    }
+#endif
     if (hal_init(1280, 720, "StarCraft II (Static Recomp)", headless, screenshot, max_frames) != 0) {
         fprintf(stderr, "[recomp] HAL init failed\n");
         return 1;
