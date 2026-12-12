@@ -134,5 +134,10 @@ The installed package matched Alpha 5b (SHA-256
 The PS4 log grew from 3205 to 3343 bytes with both the callback rejection
 and the invalid list head rejection. Play continued past both guards.
 Linux reported turn 300 with digest 177cddd7 and four commands in each
-direction. The relay reached turn 362 with zero desyncs. This single
-start leaves repeated launches and hardware rematches to verify.
+direction. The relay reached turn 362 with zero desyncs. The PS4 host then requested a
+rematch after turn 1477. Linux accepted via Ctrl+F9 and joined the new
+room 2420. Both clients shared game ID `sc2-next-fccf83e4-55ebcf67`.
+At turn 200 Linux reported digest df45c0bb, one command sent and four
+received. The relay reached turn 217 with zero desyncs and the PS4 crash
+log was unchanged. A second consecutive rematch and repeated cold starts
+remain to be checked on hardware.
