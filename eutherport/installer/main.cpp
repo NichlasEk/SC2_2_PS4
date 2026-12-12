@@ -123,7 +123,13 @@ bool safeRelative(const std::string& s) {
 }
 
 
+#ifdef SC2_LOCAL
+constexpr const char* package = "StarCraft2-PS4-Local.pkg";
+constexpr const char* edition = "Local";
+#else
 constexpr const char* package = "StarCraft2-PS4-Online-Alpha5l.pkg";
+constexpr const char* edition = "Alpha 5l";
+#endif
 class Installer {
 public:
     Installer(std::string assets, std::string root, SharedProvisionerState& state)
@@ -148,7 +154,11 @@ public:
         state_.verification.required_count = files_.size();
         for (const auto& entry : files_) total_ += entry.second.size;
         for (const char* label : {"Campaigns", "Maps", "Mods", "Versions", "Support",
-                                  "sc2-spirv.pak", "sc2-gcn.pak", "Alpha 5l PKG"}) {
+                                  "sc2-spirv.pak", "sc2-gcn.pak", "Game PKG"}) {
+            if (std::string(label) == "Maps") {
+                auto first = files_.lower_bound("sc2/Maps/");
+                if (first == files_.end() || first->first.rfind("sc2/Maps/", 0) != 0) continue;
+            }
             FileVerifyStatus row;
             row.relative_path = label;
             state_.verification.files.push_back(row);
@@ -215,7 +225,7 @@ private:
         if (verified_.insert(path).second) verified_bytes_ += files_.at(path).size;
         std::lock_guard<std::mutex> lk(state_.mu);
         for (auto& row : state_.verification.files) {
-            std::string prefix = row.relative_path == "Alpha 5l PKG" ? "pkg/" : "sc2/" + row.relative_path;
+            std::string prefix = row.relative_path == "Game PKG" ? "pkg/" : "sc2/" + row.relative_path;
             bool found = false, ok = true;
             for (const auto& file : files_) {
                 if (file.first.rfind(prefix, 0) != 0) continue;
@@ -448,13 +458,14 @@ int main(int argc, char** argv) {
     fflush(stdout);
 #ifdef __ORBIS__
     GameManifest manifest{};
-    manifest.title = "StarCraft II - Alpha 5l";
+    manifest.title = std::string("StarCraft II - ") + edition;
     manifest.title_id = "EPRT00007";
     manifest.presenter = "EUTHERPORT";
-    manifest.ready_title = "Alpha 5l";
+    manifest.ready_title = edition;
     manifest.ready_package = package;
     manifest.single_file_upload = true;
-    manifest.display_hint = "OPEN " + state.url + " IN FIREFOX ON YOUR PC   *   SELECT THE ALPHA5L FOLDER   *   ";
+    manifest.display_hint = "OPEN " + state.url + " IN FIREFOX ON YOUR PC   *   SELECT THE "
+                            + (std::string(edition) == "Local" ? "LOCAL" : "ALPHA5L") + " FOLDER   *   ";
     CracktroUi ui;
     TrackerAudio audio;
     PadInput pad;

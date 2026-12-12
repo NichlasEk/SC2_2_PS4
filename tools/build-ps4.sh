@@ -19,7 +19,7 @@ cmake -S "$recomp_dir" -B "$recomp_dir/build-ps4" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$recomp_dir/cmake/openorbis.cmake" \
     -DPS4_STACK="$stack_dir"
 
-cmake --build "$recomp_dir/build-ps4" -j"$(nproc)"
+cmake --build "$recomp_dir/build-ps4" -j"${SC2_JOBS:-$(nproc)}"
 
 if [[ -x "$fself_tool" ]]; then
     mkdir -p "$recomp_dir/build-ps4/runtime"

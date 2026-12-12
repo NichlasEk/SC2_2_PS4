@@ -1,4 +1,60 @@
-# EutherPort for PS4 · Alpha 5l
+# EutherPort for PS4
+
+## Build from your own game on Linux
+
+This experimental source build uses your installed **Wings of Liberty 1.0,
+enUS, Base15405** files. Select the directory containing `Versions`,
+`Campaigns`, `Support` and `Mods`. See [the input list](retail-files.txt).
+The tool checks SHA-256 for the executable and shader cache, and checks
+presence and size for the remaining inputs. ISO images, encrypted installer
+archives and current Battle.net installs are unsupported.
+
+Use Python 3.11+, GNU cp, Bash, patch, CMake, Ninja, clang/LLVM with lld,
+a C++17 compiler, glslang including headers, libraries and glslangValidator,
+OpenOrbis with PkgTool.Core and create-fself, OrbisRecompProvisioner,
+and a built OpenGNM stack with Vulkan-Headers, vulkan-ps4 and both host
+and Orbis libpsbc libraries. The test machine used glslang 16.6.0 and
+clang 23.1.5. Other compiler versions can produce different shader bytes.
+The builder stops if any of the three graphics packs differs from 5l.
+Allow at least 25 GB of free work space. Build time depends on CPU,
+memory and disk speed. Leave the terminal open to follow the four stages.
+
+Run `./eutherport/start.sh` with Zenity for folder pickers. In a Linux
+picker press Ctrl+H for hidden directories or Ctrl+L to enter a path.
+For terminal use, run from the project root and adjust these paths.
+
+```sh
+export OO_PS4_TOOLCHAIN=/opt/openorbis/OpenOrbis/PS4Toolchain
+export PS4_STACK=/path/to/opengnm-stack
+export EUTHERPORT_ROOT=/path/to/OrbisRecompProvisioner
+./eutherport/start.sh "/path/to/StarCraft II" --check
+./eutherport/start.sh "/path/to/StarCraft II" --maps "/path/to/Maps/Melee" -j 6
+```
+
+Omit `--maps` for campaign and co-op. Skirmish requires your original
+Simple64, Simple96, Simple128 and Flat64 .SC2Map archives in the selected
+folder. Use the same converted maps on both peers. Simple64 matched the
+retained test kit. The other three conversions differed.
+
+The PC generates the game code, graphics and two PS4 packages locally.
+Firefox handles transfer. Keep all output private. The source builder
+does not upload files or modify your original game. Move a previous
+`release` folder aside before rebuilding.
+
+1. Open `build-ps4/eutherport-local/release/`. Install
+   `EutherPort-SC2-Installer-Local.pkg` on a test console and launch it.
+2. Open the LAN address shown on TV in Firefox. Choose the entire
+   **Local** folder next to the installer and start the transfer.
+3. After verification, close the receiver and install
+   `StarCraft2-PS4-Local.pkg` through Package Installer.
+
+**Local uses the same title IDs and data directory as Alpha 5l.** Installing
+it can replace the existing game and data. Use a separate test console
+to keep the reference setup intact. The original source tree used for
+development had previously prepared audio archives. Stock archive audio
+and the Local build on hardware still need verification.
+
+## Retained Alpha 5l kit
 
 This private LAN installer uses two separate PS4 titles. The **EPRT00007**
 receiver serves a Swedish and English setup page. The **SCTW00001** game
@@ -35,10 +91,7 @@ the inventory.
 
 This build requires the local, prepared Base15405 game tree, converted Melee
 maps, both full PS4 shader packs and the retained game package in
-`build-ps4/dist/`. The installer cannot build a game from a retail ISO or a
-stock PC folder. The browser does file selection and transfer. A public
-installer that generates the game package from user media still needs a
-separate build pipeline.
+`build-ps4/dist/`. This older path pins the retained game package.
 
 Use Python 3.11+, GNU cp, CMake, Ninja, OpenOrbis and OrbisRecompProvisioner.
 From the repository root run

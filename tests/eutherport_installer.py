@@ -4,6 +4,7 @@ from pathlib import Path
 import http.client
 import json
 import socket
+import sys
 import subprocess
 import tempfile
 from urllib.parse import quote
@@ -11,6 +12,9 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build-ps4/eutherport/host/sc2_installer"
 PKG = "pkg/StarCraft2-PS4-Online-Alpha5l.pkg"
+if "--local" in sys.argv:
+    APP = ROOT / "build-ps4/eutherport-local/release/host/sc2_installer"
+    PKG = "pkg/StarCraft2-PS4-Local.pkg"
 FILES = {"sc2/Versions/Base15405/SC2.exe": b"executable",
          "sc2/sc2-spirv.pak": b"s" * 800000, "sc2/sc2-gcn.pak": b"gcn",
          "sc2/Maps/Test file": b"test", PKG: b"package"}

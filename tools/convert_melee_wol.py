@@ -280,6 +280,8 @@ def convert_map(src_path, dst_dir):
         if content is None:
             continue
         rel = name.replace("\\", "/")
+        if any(part in ("", ".", "..") for part in rel.split("/")) or ":" in rel:
+            raise ValueError("Invalid map entry")
         out_path = os.path.join(dst_dir, rel)
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         if rel == "DocumentInfo":

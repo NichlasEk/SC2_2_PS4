@@ -21,22 +21,34 @@ def main():
     expected = "".join(f"{e['size']} {e['sha']} {name}\n" for name, e in inventory.items())
     if inventory["pkg/" + PACKAGE]["sha"] != PIN or expected != (OUT / "allowed.tsv").read_text():
         raise SystemExit("Incorrect 5l inventory")
+    build(ep, OUT)
+
+
+def build(ep, out, local=False):
     for sub in ("host", "ps4"):
         opts = [f"-DCMAKE_TOOLCHAIN_FILE={ep}/cmake/OrbisToolchain.cmake"] if sub == "ps4" else []
-        subprocess.run(["cmake", "-S", ROOT / "eutherport/installer", "-B", OUT / sub, "-G", "Ninja",
-                        f"-DEUTHERPORT_ROOT={ep}", "-DCMAKE_BUILD_TYPE=Release", *opts], check=True)
-        subprocess.run(["cmake", "--build", OUT / sub, "--target", "sc2_installer", "-j4"], check=True)
+        subprocess.run(["cmake", "-S", ROOT / "eutherport/installer", "-B", out / sub, "-G", "Ninja",
+                        f"-DEUTHERPORT_ROOT={ep}", f"-DSC2_LOCAL={int(local)}", "-DCMAKE_BUILD_TYPE=Release", *opts], check=True)
+        subprocess.run(["cmake", "--build", out / sub, "--target", "sc2_installer", "-j4"], check=True)
 
     assets = ROOT / "eutherport/assets"
+    site = ROOT / "eutherport/installer/site.html"
+    if local:
+        page = site.read_text().replace(PACKAGE, "StarCraft2-PS4-Local.pkg")
+        for label in ("Alpha5l", "Alpha 5l", "ALPHA 5l"):
+            page = page.replace(label, "Local")
+        site = out / "site.html"
+        site.write_text(page)
     files = {"sce_sys/icon0.png": assets / "art.png",
              "assets/art.png": assets / "art.png", "assets/bg.jpg": assets / "bg.jpg",
              "sc2-hyperion.mod": assets / "sc2-hyperion.mod",
-             "site.html": ROOT / "eutherport/installer/site.html",
-             "allowed.tsv": OUT / "allowed.tsv", "media.json": OUT / "media.json"}
+             "site.html": site,
+             "allowed.tsv": out / "allowed.tsv", "media.json": out / "media.json"}
     metadata = Namespace(title="EutherPort - StarCraft II Installer", title_id="EPRT00007",
                          content_id="IV0000-EPRT00007_00-EUTHERPORTSC2001")
     pack = runpy.run_path(str(ROOT / "tools/package-ps4.py"))["package"]
-    pack(OUT / "ps4/app/eboot.bin", files, metadata, "EutherPort-SC2-Installer-Alpha5l.pkg")
+    name = "EutherPort-SC2-Installer-" + ("Local" if local else "Alpha5l") + ".pkg"
+    pack(out / "ps4/app/eboot.bin", files, metadata, name, dist=out if local else None)
 
 
 if __name__ == "__main__":

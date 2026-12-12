@@ -40,11 +40,11 @@ def main() -> None:
     package(eboot, files, args, "StarCraft2-PS4-NoData.pkg")
 
 
-def package(eboot: Path, extra_files: dict, args, output: str) -> None:
+def package(eboot: Path, extra_files: dict, args, output: str, *, dist=None) -> None:
     recomp_dir = Path(__file__).resolve().parents[1]
     sdk = Path(os.environ.get("OO_PS4_TOOLCHAIN", "/opt/openorbis/OpenOrbis/PS4Toolchain"))
     tool = find_pkgtool(sdk)
-    dist = recomp_dir / "build-ps4/dist"
+    dist = dist or recomp_dir / "build-ps4/dist"
     dist.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix="sc2-pkg-", dir=recomp_dir / "build-ps4"))
 
