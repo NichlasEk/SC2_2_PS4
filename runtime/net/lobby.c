@@ -12,6 +12,11 @@
 #include <stdlib.h>
 #include <strings.h>
 #include <time.h>
+#ifdef __PS4__
+#include <orbis/SystemService.h>
+#include <unistd.h>
+#include "../ps4_diagnostics.h"
+#endif
 
 #define RGB(r, g, b) ovl_pack_rgba(r, g, b, 255)
 #define ICE RGB(225, 245, 255)
@@ -515,6 +520,34 @@ static int campaign(const char *root, const uint32_t *background) {
     return 0;
 }
 
+#ifdef __PS4__
+/* Keep the menu, audio and scanout alive while the user decides. */
+static int confirm_exit(void) {
+    box(32, 113, 576, 232, RGB(9, 29, 48));
+    box(32, 113, 576, 2, SEA);
+    label(57, 159, 3, "EXIT TO PS4 HOME?", ICE);
+    label(57, 246, 2, "X  EXIT     O  CANCEL", SEA);
+    for (;;) {
+        int key = frame();
+        if (key == LB_BACK || key == LB_QUIT)
+            return 0;
+        if (key == LB_OK) {
+            /* Match the in-game exit path instead of returning from main. */
+            int rc = sceSystemServiceLoadExec("exit", NULL);
+            if (rc < 0) {
+                char error[80];
+                snprintf(error, sizeof error, "[frontend] exit failed 0x%x", (unsigned)rc);
+                ps4_fault(error);
+                return -1;
+            }
+            _exit(0);
+        }
+        struct timespec delay = {0, 20000000};
+        nanosleep(&delay, NULL);
+    }
+}
+#endif
+
 int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t *resume) {
     const size_t bytes = LB_W * LB_H * sizeof(*screen);
     screen = malloc(bytes);
@@ -581,8 +614,15 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
             label(440, 324, 1, sound ? "LEFT/RIGHT MUSIC ON" : "LEFT/RIGHT MUSIC OFF", BLUE);
         int k = frame();
         if (k) notice = "";
-        if (k == LB_BACK)
+        if (k == LB_BACK) {
+#ifdef __PS4__
+            if (confirm_exit() < 0)
+                notice = "EXIT FAILED    USE THE PS BUTTON";
+            continue;
+#else
             break;
+#endif
+        }
         if (k == LB_UP || k == LB_DOWN)
             selected = (selected + (k == LB_UP ? 3 : 1)) % 4;
         if (music && (k == LB_LEFT || k == LB_RIGHT)) {
