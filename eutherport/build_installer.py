@@ -53,7 +53,7 @@ def build(ep, out, local=False, trial=False, private_iso=False, public_iso=False
                 '<input type="file" id="packs" accept=".pak" multiple hidden>'
                 '<button class="btn" id="pickPacks" data-i18n="pickPacks"></button> '
                 '<button class="btn btn-primary" id="pickDisc"')
-            page = page.replace("PS4 • Local", "PS4 • EutherPort Alpha 1")
+            page = page.replace("PS4 • Local", "PS4 • EutherPort 1.0")
         if private_iso or public_iso:
             start = page.index("// BEGIN FOLDER INSTALL")
             end = page.index("// END FOLDER INSTALL")
@@ -81,8 +81,8 @@ def build(ep, out, local=False, trial=False, private_iso=False, public_iso=False
         for rel in ("build/install-disc.js", "private/game.dat", "private/spirv.dat", "private/gcn.dat"):
             files[rel] = out / rel
     if public_iso:
-        name = "EutherPort-SC2-Data-Alpha1.pkg"
-        metadata.title = "EutherPort - SC2 Data Alpha 1"
+        name = "EutherPort-SC2-Data-1.0.pkg"
+        metadata.title = "EutherPort - SC2 Data 1.0"
         for asset in ("install-disc.js", "disc.js", "disc.wasm"):
             files["build/" + asset] = out / "build" / asset
         files["StormLib-LICENSE.txt"] = ROOT / "build-ps4/disc-tools/StormLib/LICENSE"

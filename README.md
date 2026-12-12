@@ -4,16 +4,16 @@
 
 Play the *Wings of Liberty* campaign with a controller, share command of an army in co-op, or face a friend in 1v1. This experimental port uses static recompilation of Base15405. PS4 and Linux clients can play together through [EutherSphere](https://github.com/NichlasEk/EutherSphere).
 
-**[Download EutherPort Alpha 1](https://github.com/NichlasEk/SC2_2_PS4/releases/tag/eutherport-alpha1)** · [Installation](eutherport/README.md) · [Network guide](ONLINE.md) · [Melee maps](MELEE_MAPS.md) · [Campaign tests](MISSIONS.md)
+**[Download EutherPort 1.0](https://github.com/NichlasEk/SC2_2_PS4/releases/tag/v1.0.0)** · [Installation](eutherport/README.md) · [Network guide](ONLINE.md) · [Melee maps](MELEE_MAPS.md) · [Campaign tests](MISSIONS.md)
 
 ## Start from a DVD
 
-Bring your own **US Wings of Liberty 1.0 DVD ISO** (enUS, 7,506,198,528 bytes). The game, shaders and maps are built locally. The current Battle.net client and other disc editions are unsupported. This is an unofficial developer alpha.
+Bring your own **US Wings of Liberty 1.0 DVD ISO** (enUS, 7,506,198,528 bytes). The game, shaders and maps are built locally. The current Battle.net client and other disc editions are unsupported. Version 1.0 covers the installer. The game port and online service remain experimental. See the [distribution inventory and notices](THIRD_PARTY_NOTICES.md).
 
 1. Extract the **Linux installer** on a Linux x86-64 PC. Install the [build requirements](eutherport/README.md#linux-requirements), including OpenOrbis. Allow at least 45 GB of free space.
 2. Run `./install.sh` from the extracted directory. The first run downloads and builds the pinned dependencies. In Firefox choose **Install from DVD** and select your ISO. Keep the terminal open. Build time depends on the CPU, RAM and drive.
 3. For an FTP install, close the game, enable GoldHEN FTP on a trusted LAN, enter the console address and select **Install to PS4**. Install `StarCraft2-PS4-Local.pkg` in GoldHEN Package Installer.
-4. For a USB and browser install without FTP, follow [the PS4 receiver instructions](eutherport/README.md#without-ftp). The downloadable PS4 data receiver requires graphics built on Linux. It cannot compile the game by itself.
+4. For a USB and browser install without FTP, follow [the PS4 receiver instructions](eutherport/README.md#without-ftp). Your Linux build creates the PS4 receiver and game package locally.
 
 Campaign and co-op use the DVD missions. **1v1 and Skirmish need [additional Melee maps](MELEE_MAPS.md)**. For your first match, try Simple64_WoL. Use matching builds and maps on all machines.
 
@@ -50,21 +50,11 @@ python3 tools/play-online.py bridge --remote apothictech.se
 
 The bridge connects outbound over WSS on port 443. Keep FTP, the installer and relay discovery on your trusted LAN. Room codes identify sessions and provide no privacy guarantee. This community service is experimental. See [ports, Linux clients and troubleshooting](ONLINE.md).
 
-## Two PS4 consoles on Simple64
-
-| EutherSphere Online lobby | Terran base in play |
-|:---:|:---:|
-| [![Terran host and Protoss guest in the same Simple64 lobby](docs/media/ps4-lobby.png)](docs/media/ps4-lobby.png) | [![Six Terran workers gathering minerals near the command center](docs/media/simple64-ps4.jpg)](docs/media/simple64-ps4.jpg) |
-
-**[Download the PS4 gameplay clip](docs/media/simple64-ps4.mp4?raw=true)** · 28 seconds · 720p · MP4 · 12 MB · silent
-
-Both views come from the host PS4 during an Alpha 5c match. The consoles shared a home network and connected to the public relay at `apothictech.se` through one EutherPort bridge. The guest took over a minute to load. Once both players were in, they reported smooth gameplay.
-
 ## Test status
 
-A clean Linux build from the US DVD produced a local game package and a paired receiver. Firefox transferred all 42 files to an empty host destination. The 41 data files match the private test. The newly compiled game executable differs and still needs a PS4 boot test.
+A Linux build from the US DVD produced a game package that the tester launched on a physical PS4. Two PS4 consoles previously played Simple64 on the same LAN via the online relay. The guest took over a minute to load. Both players reported smooth gameplay after joining.
 
-A private single-ISO installer completed a clean transfer on PS4 and the tester reported a successful launch. That build included locally compiled components. The downloadable data receiver was checked separately in Firefox against the host receiver. Physical testing of the public package and a match across separate internet connections are still pending.
+The 1.0 installer artwork and repackaged receivers still need a console test. A match across two separate internet connections is also pending.
 
 [Hardware and sync notes](tests/MULTIPLAYER.md) · [Installer experiments](eutherport/EXPERIMENT.md) · [Campaign tracker](MISSIONS.md)
 

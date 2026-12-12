@@ -1,6 +1,6 @@
 # StarCraft II på PS4 · svensk snabbstart
 
-[Hämta EutherPort Alpha 1](https://github.com/NichlasEk/SC2_2_PS4/releases/tag/eutherport-alpha1) · [English](../README.md)
+[Hämta EutherPort 1.0](https://github.com/NichlasEk/SC2_2_PS4/releases/tag/v1.0.0) · [English](../README.md)
 
 Du behöver din egen ISO av **Wings of Liberty 1.0, USA, enUS** på
 7 506 198 528 byte. Kampanjen och co-op använder banorna på skivan.
@@ -28,10 +28,9 @@ Installera **EutherPort-SC2-Installer-Local.pkg** från USB. Starta den på PS4,
 öppna adressen som visas på TV:n i Firefox och välj hela mappen **Local**.
 När överföringen är klar stänger du EutherPort och installerar spelpaketet.
 
-Den separata nedladdningen **EutherPort-SC2-Data-Alpha1.pkg** är en
-alternativ mottagare för speldata. Den kräver de två grafikfilerna från
-Linux-bygget, ISO:n och separat installation av spelpaketet från USB.
-[Se skillnaderna mellan mottagarna](../eutherport/README.md#without-ftp).
+Version 1.0 gäller installern. Spelporten är fortfarande experimentell.
+Alla PS4-paket byggs lokalt. Behåll dem på dina egna enheter.
+[Innehåll och licenser](../THIRD_PARTY_NOTICES.md)
 
 ## Spela ihop
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Compose 3 original 4-channel PAL ProTracker (.mod) tracks for StarCraft II PS4
-EutherPort Installer (EPRT00007) — 100% original, zero-copyright.
+EutherPort Installer (EPRT00007) using synthesized samples.
 
 Tracks generated:
   1. sc2-mar-sara.mod   — Space-western Terran groove (D minor, ~100 BPM)

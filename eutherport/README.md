@@ -2,10 +2,10 @@
 
 ## Install from a US DVD
 
-EutherPort Alpha 1 builds your PS4 files on a Linux PC from one
+EutherPort 1.0 builds your PS4 files on a Linux PC from one
 **Wings of Liberty 1.0 US DVD ISO** (enUS, 7,506,198,528 bytes).
 Use a fresh extraction of the Linux installer. The first run downloads
-source dependencies. All game data stays on your machines.
+source dependencies. All game data stays on your machines. The [Linux archive](../THIRD_PARTY_NOTICES.md) builds the PS4 packages locally.
 
 ### Linux requirements
 
@@ -57,19 +57,19 @@ Choose **one** receiver. Both use the same installer title ID, EPRT00007.
   This sends the game package, graphics, data and any converted maps.
   When verification finishes, close EutherPort and install
   `StarCraft2-PS4-Local.pkg` from GoldHEN Package Installer.
-- **Public data receiver** (campaign and co-op). Install the release asset
-  `EutherPort-SC2-Data-Alpha1.pkg` via USB. Open the TV address on your PC,
+- **Optional data receiver** (campaign and co-op). Build it as described below. Install
+  `EutherPort-SC2-Data-1.0.pkg` via USB. Open the TV address on your PC,
   normally `http://<PS4-IP>:8080`. In Firefox select both
   `Local/sc2/sc2-spirv.pak` and `Local/sc2/sc2-gcn.pak` together,
   then select the original ISO. The browser rebuilds the disc archives.
   After 41 files verify, install `Local/pkg/StarCraft2-PS4-Local.pkg`
-  separately from USB. The public receiver accepts data only.
+  separately from USB. This receiver accepts data only.
 
 Leave the browser tab open. Verification can take several minutes per large
 archive. After interruption restart the receiver and repeat your selection.
 Completed files are rechecked. The current partial file restarts.
 
-### Building the public data receiver from source
+### Building the optional data receiver from source
 
 Run `./eutherport/setup-deps.sh` first. With Emscripten activated, run
 `bash eutherport/browser/build-reader.sh` followed by
