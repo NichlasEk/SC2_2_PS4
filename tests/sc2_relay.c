@@ -48,10 +48,35 @@ static void pump(void) {
     sc2_es_pump();
 }
 
+static int confirm_pair(const sc2_es_lobby_snapshot_t *state) {
+    static int shown, confirmed;
+    if (state->is_host && state->room_code && !shown && !state->local_ready) {
+        printf("code %u\n", state->room_code);
+        fflush(stdout);
+        shown = 1;
+    }
+    if (state->ping_ms && state->player_count == 2 && !state->local_ready && !confirmed) {
+        confirmed = 1;
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     int host = !strcmp(argv[1], "host");
-    if (getenv("SC2_TEST_ROOT")) {
+    if (getenv("SC2_TEST_INVITE")) {
+        sc2_es_selection_t sel = {.host = host, .invite = 1, .race = !host, .speed = 2,
+            .code = atoi(getenv("SC2_TEST_INVITE")), .map = "Melee/Test.SC2Map"};
+        int result = sc2_es_pair(getenv("SC2_TEST_ROOT"), &sel, confirm_pair);
+        if (getenv("SC2_TEST_MISMATCH")) {
+            assert(result < 0 && strstr(sc2_es_pair_error(), "DOES NOT MATCH"));
+            puts("Mismatched map rejected");
+            return 0;
+        }
+        assert(result == 1 && g_es_local_slot == !host && g_es_game_speed == 2);
+        assert(g_es_peers[0].race == 0 && g_es_peers[1].race == 1);
+    } else if (getenv("SC2_TEST_ROOT")) {
         assert(setenv("EUTHERSPHERE_ROLE", argv[1], 1) == 0);
         assert(sc2_es_boot_match(getenv("SC2_TEST_ROOT")) == 1);
         assert(g_boot_confirmed && g_es_in_match && g_es_local_slot == !host);

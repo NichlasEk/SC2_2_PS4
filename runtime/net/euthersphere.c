@@ -228,11 +228,19 @@ int es_poll(es_client_t *c, es_event_t *out_evt) {
     const uint8_t *p = c->rx_buf + ES_HEADER_SIZE;
 
     switch (type) {
+    case ES_MSG_PONG:
+        if (plen == 8) {
+            out_evt->type = ES_EVT_PONG;
+            out_evt->u.ping_ms = es_get_u32(p);
+        }
+        break;
+
     case ES_MSG_WELCOME:
         if (plen >= 12) {
             c->peer_id  = es_get_u32(p + 0);
             c->udp_port = es_get_u16(p + 8);
             out_evt->type = ES_EVT_CONNECTED;
+            out_evt->u.connected.capabilities = es_get_u16(p + 10);
             out_evt->u.connected.peer_id = c->peer_id;
             out_evt->u.connected.server_tick_hz = es_get_u16(p + 4);
             out_evt->u.connected.udp_port = c->udp_port;
@@ -437,6 +445,12 @@ int es_discover_lan(es_server_info_t *out, int max_servers, uint16_t discover_po
 
     es_close_sock(fd);
     return found;
+}
+
+int es_ping(es_client_t *c, uint32_t ms) {
+    uint8_t buf[8] = {0};
+    es_put_u32(buf, ms);
+    return cli_send_msg(c, ES_MSG_PING, buf, sizeof(buf));
 }
 
 int es_list_rooms(es_client_t *c) {

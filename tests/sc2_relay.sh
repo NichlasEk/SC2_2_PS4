@@ -21,6 +21,20 @@ if [ "${EUTHERSPHERE_MODE:-}" = 1v1 ]; then
     for file in MapInfo Objects MapScript.galaxy; do
         echo "$file" > "$tmp/Maps/Melee/Test.SC2Map/$file"
     done
+    if [ "${SC2_TEST_INVITE:-}" ]; then
+        timeout 15 "$tmp/client" host >"$tmp/host.log" &
+        host=$!
+        while ! grep -q '^code ' "$tmp/host.log"; do kill -0 "$host"; sleep 0.05; done
+        export SC2_TEST_INVITE=$(awk '/^code /{print $2}' "$tmp/host.log")
+        echo changed > "$tmp/Maps/Melee/Test.SC2Map/Objects"
+        SC2_TEST_MISMATCH=1 timeout 5 "$tmp/client" guest
+        echo Objects > "$tmp/Maps/Melee/Test.SC2Map/Objects"
+        timeout 15 "$tmp/client" guest
+        wait "$host"
+        host=
+        cat "$tmp/host.log"
+        exit 0
+    fi
     # The guest must wait without creating a competing room.
     timeout 15 "$tmp/client" guest >"$tmp/guest.log" &
     host=$!

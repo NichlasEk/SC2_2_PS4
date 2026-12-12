@@ -29,6 +29,7 @@ typedef struct {
     uint32_t room_id;
     uint16_t room_code;
     uint32_t tick;
+    uint32_t ping_ms;
     uint8_t  player_count;
     uint8_t  max_players;
     uint8_t  game_speed;  /* 0=Normal, 1=Fast, 2=Faster */
@@ -40,6 +41,16 @@ typedef struct {
     sc2_es_peer_view_t players[4];
 } sc2_es_lobby_snapshot_t;
 
+typedef struct {
+    char map[64];
+    uint16_t code;
+    uint8_t host, invite, race, speed;
+} sc2_es_selection_t;
+
+/* Called during pairing. Negative cancels, positive toggles ready. */
+typedef int (*sc2_es_wait_fn)(const sc2_es_lobby_snapshot_t *state);
+int sc2_es_pair(const char *root, const sc2_es_selection_t *selection, sc2_es_wait_fn wait);
+const char *sc2_es_pair_error(void);
 int sc2_es_boot_match(const char *root);
 void sc2_es_init(void);
 void sc2_es_pump(void);
