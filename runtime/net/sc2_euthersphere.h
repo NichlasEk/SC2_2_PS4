@@ -40,6 +40,7 @@ typedef struct {
     sc2_es_peer_view_t players[4];
 } sc2_es_lobby_snapshot_t;
 
+int sc2_es_boot_match(const char *root);
 void sc2_es_init(void);
 void sc2_es_pump(void);
 void sc2_es_maybe_hook_netsession(struct RecompCpu *cpu);

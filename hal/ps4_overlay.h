@@ -519,7 +519,11 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
                     else sc2_es_toggle_ready();
                     break;
                 case 6: {
-                    if (!lb.online) {
+                    if (lb.match_mode == 1 && map) {
+                        /* The next boot negotiates the seed before creating the world. */
+                        sc2_es_update_settings(lb.map_name, lb.game_speed, lb.match_mode);
+                        ovl_save_map_arg(map);
+                    } else if (!lb.online) {
                         ovl_set_status("CONNECT TO EUTHERSPHERE FIRST!");
                     } else if (!lb.is_host) {
                         ovl_set_status("WAITING FOR HOST TO START...");
@@ -824,6 +828,7 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
         else if (lb.in_match) snprintf(r6, sizeof(r6), "MATCH LIVE - O TO GO BACK");
         else if (lb.starting) snprintf(r6, sizeof(r6), "WAITING FOR SERVER...");
         else if (!map) snprintf(r6, sizeof(r6), "MAP MISSING ON THIS PS4");
+        else if (lb.match_mode == 1) snprintf(r6, sizeof(r6), "X SAVE 1V1 - RESTART WITH PC WAITING");
         else if (lb.player_count != 2) snprintf(r6, sizeof(r6), "NEED 2 PLAYERS");
         else if (!ready) snprintf(r6, sizeof(r6), "BOTH PLAYERS MUST BE READY");
         else if (!lb.is_host) snprintf(r6, sizeof(r6), "WAITING FOR HOST TO START");

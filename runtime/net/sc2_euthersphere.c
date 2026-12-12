@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 extern void     recomp_call(RecompCpu *cpu, uint32_t target);
 extern uint32_t recomp_heap_alloc(RecompCpu *cpu, uint32_t size, int zero);
@@ -27,6 +28,11 @@ static es_client_t *g_es = NULL;
 static int          g_es_inited = 0;
 static int          g_es_online = 0;
 static int          g_es_auto_room = 0;
+enum boot_role { BOOT_NONE, BOOT_HOST, BOOT_GUEST };
+static enum boot_role g_boot_role;
+static char g_game_id[ES_MAX_GAME_ID] = "sc2-wol";
+static int g_boot_confirmed;
+static int g_boot_poll_rooms;
 static uint32_t     g_es_peer_id = 0;
 static uint32_t     g_es_room_id = 0;
 static uint32_t     g_es_host_id = 0;
@@ -288,10 +294,11 @@ static int connect_now(void) {
              g_es_host, g_es_port, g_es_name);
     es_log(buf);
 
-    if (es_connect(g_es, g_es_host, g_es_port, g_es_name, "sc2-wol", plat) != 0) {
+    if (es_connect(g_es, g_es_host, g_es_port, g_es_name, g_game_id, plat) != 0) {
         es_log("[euthersphere] Connection failed (server unreachable)");
         return -1;
     }
+    g_boot_confirmed = g_boot_poll_rooms = 0;
     g_es_auto_room = 1;
     g_es_applied_env_prefs = 0;
     g_es_hooked_ns = 0;
@@ -323,6 +330,9 @@ int sc2_es_toggle_connect(void) {
         g_es_room_players = 0;
         g_es_in_match = 0;
         ls_reset_session();
+        g_boot_role = BOOT_NONE;
+        g_boot_confirmed = g_boot_poll_rooms = 0;
+        strcpy(g_game_id, "sc2-wol");
         es_log("[euthersphere] Disconnected");
         return 0;
     }
@@ -367,7 +377,9 @@ void sc2_es_pump(void) {
                 uint32_t target_room = 0;
                 for (uint16_t i = 0; i < ev.u.room_list.count; ++i) {
                     const es_room_info_t *ri = &ev.u.room_list.rooms[i];
-                    if (strcmp(ri->game_id, "sc2-wol") == 0 && !ri->in_match &&
+                    if (g_boot_role != BOOT_HOST && !strcmp(ri->game_id, g_game_id) &&
+                        (!g_boot_role || (ri->match_mode == ES_MATCH_MELEE_1V1 &&
+                         !strcmp(ri->map_name, g_es_map_name))) && !ri->in_match &&
                         ri->mode == ES_MODE_LOCKSTEP && ri->max_players == 2 && ri->player_count == 1) {
                         target_room = ri->room_id;
                         break;
@@ -377,9 +389,11 @@ void sc2_es_pump(void) {
                     snprintf(msg, sizeof(msg), "[euthersphere] Joining open SC2 room #%u", target_room);
                     es_log(msg);
                     es_join_room(g_es, target_room, NULL);
+                } else if (g_boot_role == BOOT_GUEST) {
+                    g_boot_poll_rooms = 1;
                 } else {
                     es_log("[euthersphere] Creating new SC2 room 'SC2 PS4-PC Lobby'");
-                    es_create_room(g_es, "SC2 PS4-PC Lobby", "sc2-wol", g_es_map_name,
+                    es_create_room(g_es, "SC2 PS4-PC Lobby", g_game_id, g_es_map_name,
                                    NULL, ES_MODE_LOCKSTEP, 2, 16);
                 }
             }
@@ -456,7 +470,17 @@ void sc2_es_pump(void) {
             break;
 
         case ES_EVT_MATCH_STARTED:
+            if (!g_boot_role && g_es_match_mode == ES_MATCH_MELEE_1V1) {
+                ls_fail("RESTART FOR 1V1");
+                break;
+            }
+            if (g_boot_role && (g_boot_confirmed || ev.u.match_started.room_id != g_es_room_id ||
+                ev.u.match_started.player_count != 2 || g_es_match_mode != ES_MATCH_MELEE_1V1)) {
+                ls_fail("INVALID MATCH START");
+                break;
+            }
             ls_reset_session();
+            g_boot_confirmed = 1;
             g_es_in_match = 1;
             g_es_random_seed = ev.u.match_started.random_seed;
             snprintf(msg, sizeof(msg), "[euthersphere] MATCH STARTED room=#%u mode=%s slot=%u seed=0x%08x (LOCKSTEP ACTIVE!)",
@@ -489,6 +513,92 @@ void sc2_es_pump(void) {
             break;
         }
     }
+}
+
+/* Keep pre-launch peers separate from clients already simulating a local game.
+ * Fingerprint the map inputs that define the starting world, not the artwork. */
+static int boot_identity(const char *root, const char *map) {
+    static const char *files[] = {"MapInfo", "Objects", "MapScript.galaxy"};
+    uint32_t hash = es_fnv1a_32(map, strlen(map));
+    for (unsigned i = 0; i < sizeof(files)/sizeof(files[0]); ++i) {
+        char path[1024];
+        int n = snprintf(path, sizeof(path), "%s/Maps/%s/%s", root, map, files[i]);
+        if (n < 0 || (size_t)n >= sizeof(path)) return -1;
+        FILE *f = fopen(path, "rb");
+        if (!f) return -1;
+        uint8_t bytes[4096];
+        size_t count;
+        while ((count = fread(bytes, 1, sizeof(bytes), f)))
+            for (size_t j = 0; j < count; ++j) hash = (hash ^ bytes[j]) * 16777619u;
+        int failed = ferror(f);
+        fclose(f);
+        if (failed) return -1;
+        hash = (hash ^ 0xffu) * 16777619u;
+    }
+    snprintf(g_game_id, sizeof(g_game_id), "sc2-wol-start1-%08x", hash);
+    return 0;
+}
+
+/* Called before the guest command line is copied into the game arena. */
+int sc2_es_boot_match(const char *root) {
+    const char *args = getenv("SC2_ARGS");
+    if (!args || strncmp(args, "-run Melee/", 11)) return 0;
+    int autoconnect = 0;
+    load_config(&autoconnect);
+#ifdef __PS4__
+    if (g_es_match_mode != ES_MATCH_MELEE_1V1) return 0;
+    g_boot_role = BOOT_HOST;
+#else
+    const char *role = getenv("EUTHERSPHERE_ROLE");
+    if (!autoconnect || !role || g_es_env_mode != ES_MATCH_MELEE_1V1) return 0;
+    if (!strcmp(role, "host")) g_boot_role = BOOT_HOST;
+    else if (!strcmp(role, "guest")) g_boot_role = BOOT_GUEST;
+    else return 0;
+#endif
+    const char *map = args + 5;
+    g_es_inited = 1;
+    if (strlen(map) >= sizeof(g_es_map_name) || boot_identity(root, map)) goto failed;
+    strcpy(g_es_map_name, map);
+    g_es_match_mode = ES_MATCH_MELEE_1V1;
+    if (connect_now()) goto failed;
+    es_log("[euthersphere] Waiting for matching 1v1 before loading map");
+    struct timespec delay = {0, 10000000};
+    unsigned limit = g_boot_role == BOOT_HOST ? 1500 : 90000;
+    for (unsigned i = 0; i < limit; ++i) {
+        sc2_es_pump();
+        if (!es_is_connected(g_es) || g_ls_error || strcmp(map, g_es_map_name)) goto failed;
+        if (g_boot_confirmed && g_es_in_match) {
+            char line[160];
+            uint32_t seed = g_es_random_seed & 0x7fffffffu;
+            if (!seed) seed = 1;
+            snprintf(line, sizeof(line), "-run %s -fixedseed %u", g_es_map_name, seed);
+            if (setenv("SC2_ARGS", line, 1)) goto failed;
+            snprintf(line, sizeof(line), "[euthersphere] BOOT room=%u slot=%u id=%s fixedseed=%u",
+                     g_es_room_code, g_es_local_slot, g_game_id, seed);
+            es_log(line);
+            return 1;
+        }
+        if (g_boot_poll_rooms && i % 25 == 0) {
+            g_boot_poll_rooms = 0;
+            g_es_auto_room = 1;
+            if (es_list_rooms(g_es)) goto failed;
+        }
+        if (g_boot_role == BOOT_HOST && g_es_match_mode == ES_MATCH_MELEE_1V1 &&
+            g_es_room_players == 2 && g_es_peers[0].ready && g_es_peers[1].ready &&
+            !g_es_match_requested && sc2_es_launch_match() != 0) goto failed;
+        nanosleep(&delay, NULL);
+    }
+failed:
+    es_log("[euthersphere] 1v1 start cancelled - no matching pair");
+    if (g_es) es_disconnect(g_es);
+    g_boot_confirmed = g_boot_poll_rooms = 0;
+    memset(g_es_peers, 0, sizeof(g_es_peers));
+    g_es_online = g_es_in_match = g_es_room_players = 0;
+    g_es_room_id = g_es_host_id = g_es_room_code = 0;
+    g_boot_role = BOOT_NONE;
+    strcpy(g_game_id, "sc2-wol");
+    ls_reset_session();
+    return -1;
 }
 
 void sc2_es_maybe_hook_netsession(RecompCpu *cpu) {
@@ -906,6 +1016,7 @@ void sc2_es_update_settings(const char *map_name, uint8_t speed, uint8_t match_m
 int sc2_es_launch_match(void) {
     if (!g_es || !g_es_online || !g_es_room_id) return -1;
     if (g_es_host_id != g_es_peer_id) return -2;
+    if (g_es_match_mode == ES_MATCH_MELEE_1V1 && g_boot_role != BOOT_HOST) return -7;
     if (g_es_in_match || g_es_match_requested || g_ls_error) return -3;
     if (g_es_room_players != 2 || !g_es_peers[0].ready || !g_es_peers[1].ready) return -4;
     if ((g_es_match_mode == ES_MATCH_MELEE_1V1) != (strncmp(g_es_map_name, "Melee/", 6) == 0)) return -5;
@@ -992,6 +1103,12 @@ void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) {
     mem_w32(cpu, launch_cfg + 1032u, sc2_speed);
 
     static const char *const kRaces[3] = { "Terran", "Protoss", "Zerg" };
+    if (g_boot_confirmed && g_boot_role) {
+        char line[160];
+        snprintf(line, sizeof(line), "[euthersphere] Map init slot=%u P1=%s P2=%s speed=%u fixedseed_arg=%u",
+                 g_es_local_slot, kRaces[r1], kRaces[r2], sc2_speed, mem_r32(cpu, 0x0169a6d8u));
+        es_log(line);
+    }
     fprintf(stderr, "[euthersphere-skirmish] Injecting 1v1 Setup: P1=%s P2=%s speed=%u seed=0x%08x\n",
             kRaces[r1], kRaces[r2], sc2_speed, g_es_random_seed);
     fflush(stderr);
@@ -999,10 +1116,7 @@ void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) {
 
 static void patch_slot_table(struct RecompCpu *cpu, uint32_t table_va, uint8_t local_slot) {
     if (table_va < 0x10000u || table_va + 2u * 0x34u > cpu->mem_size) return;
-    /* Slot 0 = Player 1 (Host, Team 0), Slot 1 = Player 2 (Guest, Team 1).
-     * Our local_slot is HUMAN (2, uid=0) so SC2 binds camera, HUD & full unit control to our base
-     * with ZERO "Tied!" disconnect check; the remote peer's slot is passive AI (3, uid=0,
-     * MeleeInitAI disabled) and receives all remote commands via EutherSphere lockstep! */
+    /* The local human owns the camera. The other slot receives relay orders. */
     for (uint32_t i = 0; i < 2u; ++i) {
         uint32_t s = table_va + i * 0x34u;
         uint8_t old_ctrl = mem_r8(cpu, s + 0u);
@@ -1018,7 +1132,7 @@ static void patch_slot_table(struct RecompCpu *cpu, uint32_t table_va, uint8_t l
 }
 
 void sc2_es_finalize_skirmish_lobby(struct RecompCpu *cpu, uint32_t lobby_va) {
-    if (!cpu || lobby_va < 0x10000u || lobby_va + 0x1800u > cpu->mem_size) return;
+    if (!cpu || lobby_va < 0x10000u || (uint64_t)lobby_va + 0x1abcu > cpu->mem_size) return;
     int is_skirmish = (g_es_match_mode == ES_MATCH_MELEE_1V1) ||
                       (g_es_env_mode == (int)ES_MATCH_MELEE_1V1);
     if (!is_skirmish) return;
@@ -1026,7 +1140,17 @@ void sc2_es_finalize_skirmish_lobby(struct RecompCpu *cpu, uint32_t lobby_va) {
     /* Patch live CLobby slot table (lobby + 0x1778) AND the copy in launch_cfg + 0x1cb0 + 0x0c */
     patch_slot_table(cpu, lobby_va + 0x1778u, g_es_local_slot);
     uint32_t launch_cfg = mem_r32(cpu, 0x01932370u);
-    if (launch_cfg >= 0x10000u && launch_cfg + 0x1e00u <= cpu->mem_size) {
+    if (launch_cfg >= 0x10000u && (uint64_t)launch_cfg + 0x2000u <= cpu->mem_size) {
+        if (g_boot_confirmed && g_boot_role) {
+            /* Base15405 copies the lobby seed at +0x1ab8 to launch_cfg+0x1ffc.
+             * The fixedseed command line option itself is a boolean switch. */
+            char line[160];
+            snprintf(line, sizeof(line), "[euthersphere] Lobby seed=%08x saved=%08x shared=%08x",
+                     mem_r32(cpu, lobby_va + 0x1ab8u), mem_r32(cpu, launch_cfg + 0x1ffcu), g_es_random_seed);
+            es_log(line);
+            mem_w32(cpu, lobby_va + 0x1ab8u, g_es_random_seed);
+            mem_w32(cpu, launch_cfg + 0x1ffcu, g_es_random_seed);
+        }
         patch_slot_table(cpu, launch_cfg + 0x1cb0u + 0x0cu, g_es_local_slot);
     }
 }

@@ -15,6 +15,22 @@ pid=$!
 sleep 0.2
 kill -0 "$pid"
 export EUTHERSPHERE_HOST=127.0.0.1:$port
+if [ "${EUTHERSPHERE_MODE:-}" = 1v1 ]; then
+    export SC2_TEST_ROOT="$tmp" SC2_ARGS="-run Melee/Test.SC2Map"
+    mkdir -p "$tmp/Maps/Melee/Test.SC2Map"
+    for file in MapInfo Objects MapScript.galaxy; do
+        echo "$file" > "$tmp/Maps/Melee/Test.SC2Map/$file"
+    done
+    # The guest must wait without creating a competing room.
+    timeout 15 "$tmp/client" guest >"$tmp/guest.log" &
+    host=$!
+    sleep 0.4
+    timeout 15 "$tmp/client" host
+    wait "$host"
+    host=
+    cat "$tmp/guest.log"
+    exit 0
+fi
 timeout 15 "$tmp/client" host >"$tmp/host.log" &
 host=$!
 while ! grep -q 'room created' "$tmp/host.log"; do

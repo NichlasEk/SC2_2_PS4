@@ -51,16 +51,23 @@ static void pump(void) {
 int main(int argc, char **argv) {
     assert(argc == 2);
     int host = !strcmp(argv[1], "host");
-    sc2_es_init();
-    while (!g_es_room_id) pump();
-    assert((g_es_peer_id == g_es_host_id) == host);
-    if (host) {
-        puts("room created");
-        fflush(stdout);
-        while (g_es_room_players != 2 || !g_es_peers[1].ready) pump();
-        assert(sc2_es_launch_match() == 0);
+    if (getenv("SC2_TEST_ROOT")) {
+        assert(setenv("EUTHERSPHERE_ROLE", argv[1], 1) == 0);
+        assert(sc2_es_boot_match(getenv("SC2_TEST_ROOT")) == 1);
+        assert(g_boot_confirmed && g_es_in_match && g_es_local_slot == !host);
+        assert(strstr(getenv("SC2_ARGS"), " -fixedseed "));
+    } else {
+        sc2_es_init();
+        while (!g_es_room_id) pump();
+        assert((g_es_peer_id == g_es_host_id) == host);
+        if (host) {
+            puts("room created");
+            fflush(stdout);
+            while (g_es_room_players != 2 || !g_es_peers[1].ready) pump();
+            assert(sc2_es_launch_match() == 0);
+        }
+        while (!g_es_in_match) pump();
     }
-    while (!g_es_in_match) pump();
     RecompCpu cpu = {.mem_size = 0x1800000};
     cpu.mem = calloc(1, cpu.mem_size);
     assert(cpu.mem);

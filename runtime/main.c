@@ -1,5 +1,6 @@
 #include "recomp_cpu.h"
 #include "recomp_hal.h"
+#include "net/sc2_euthersphere.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -235,6 +236,14 @@ int main(int argc, char **argv) {
         }
     }
 #endif
+    if (sc2_es_boot_match(root_dir) < 0) {
+#ifdef __PS4__
+        /* Keep the saved launch selection for the next attempt. */
+        setenv("SC2_ARGS", "", 1);
+#else
+        return 1;
+#endif
+    }
     if (hal_init(1280, 720, "StarCraft II (Static Recomp)", headless, screenshot, max_frames) != 0) {
         fprintf(stderr, "[recomp] HAL init failed\n");
         return 1;
