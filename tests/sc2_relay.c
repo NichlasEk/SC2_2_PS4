@@ -22,7 +22,7 @@ void recomp_call(RecompCpu *cpu, uint32_t target) {
         break;
     case 0x00bf20d0u: args = 0; break;
     case 0x0132cef0u: /* decode */
-        assert(mem_r8(cpu, g_ls_guest_scratch + 0x440) == g_ls_tick + applied);
+        assert(mem_r8(cpu, g_ls_guest_scratch + 0x440) == g_ls_tick - g_ls_lead + applied);
         mem_w32(cpu, cpu->edx, MSG);
         mem_w32(cpu, MSG + 20, 2);
         cpu->eax = 0;
@@ -99,7 +99,8 @@ int main(int argc, char **argv) {
     mem_w32(&cpu, 0x01777020u, GAME);
     g_es_hooked_ns = 0x50000;
     g_ls_guest_scratch = 0x60000;
-    for (unsigned tick = 0; tick <= 200; ++tick) {
+    if (getenv("SC2_TEST_WINDOW")) g_ls_lead = ONLINE_LEAD;
+    for (unsigned tick = 0; tick <= 200 + g_ls_lead; ++tick) {
         applied = 0;
         cpu.esp = STACK;
         cpu.ecx = g_es_hooked_ns;
@@ -116,11 +117,11 @@ int main(int argc, char **argv) {
             assert(cpu.esp == STACK + 24);
             if (g_ls_waiting_peer && !g_ls_error) pump();
         } while (!g_ls_error && g_ls_tick == tick);
-        if (tick == 200) {
+        if (tick == 200 + g_ls_lead) {
             assert(g_ls_error && !strcmp(g_ls_error, "DESYNC"));
             break;
         }
-        assert(!g_ls_error && g_ls_tick == tick + 1 && applied == 2);
+        assert(!g_ls_error && g_ls_tick == tick + 1 && applied == (tick < g_ls_lead ? 0 : 2));
     }
     assert(!applied && g_ls_cmds_recv == 200);
     free(cpu.mem);

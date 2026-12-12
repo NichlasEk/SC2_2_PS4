@@ -135,6 +135,7 @@ def tls_relay(stack, work, port):
 def run(work, stack, online, public=False):
     port = 31000 + os.getpid() % 10000
     if public:
+        port = 24811
         relay = launch(stack, sys.executable, ROOT.parent / "EutherSphere/online/wss.py",
                        "bridge", "--remote", "apothictech.se", "--local-port", str(port),
                        stdout=subprocess.PIPE)
@@ -146,8 +147,8 @@ def run(work, stack, online, public=False):
         relay = launch(stack, RELAY, "--tcp-port", str(port), "--udp-port", str(port+1),
                        "--discover-port", str(port+2), "--http-port", str(port+3),
                        cwd=work, stdout=subprocess.DEVNULL)
-    host = Client(stack, work, "Host", port)
-    guest = Client(stack, work, "Guest", port, private=online)
+    host = Client(stack, work, "Host", port, private=public)
+    guest = Client(stack, work, "Guest", port, private=online or public)
     players = [host, guest]
     if relay.poll() is not None:
         raise RuntimeError("Test relay exited during startup")
@@ -181,7 +182,7 @@ def run(work, stack, online, public=False):
         rooms.add(room)
         guest.keys("Return")
         host.keys("Return")
-        prefix = "sc2-next-" if game else "sc2-wol-start1-"
+        prefix = "sc2-next-" if game else ("sc2-wol-start2-" if public or online else "sc2-wol-start1-")
         boots = [p.wait(rf"BOOT room={invite} slot={slot} id=({prefix}\S+) fixedseed=(\d+)\s")
                  for slot, p in enumerate(players)]
         if boots[0] != boots[1]:
@@ -190,6 +191,14 @@ def run(work, stack, online, public=False):
         if ticks[0] != ticks[1]:
             raise RuntimeError("Turn 100 input digest mismatch")
         print(f"Game {game+1}/3, room #{room}, turn 100, digest {ticks[0][0]} OK", flush=True)
+
+        if public and game == 0:
+            began = time.monotonic()
+            later = [p.wait(r"Synced tick=400 inputs=([0-9a-f]{8})", seconds=80) for p in players]
+            elapsed = time.monotonic() - began
+            if later[0] != later[1]:
+                raise RuntimeError("Turn 400 input digest mismatch")
+            print(f"Turns 100 to 400: {elapsed:.2f} seconds, {300 / elapsed:.1f} turns/s, digest {later[0][0]}", flush=True)
 
     for client in players:
         client.keys("Control_L+F8")

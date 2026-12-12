@@ -176,3 +176,30 @@ On 2026-12-12 all three games reached turn 100 with matching input digests
 (e0ac7f09, 8c304b51, f773d0c6). Both clients returned to interactive menus.
 The clients shared a computer. Physical PS4 and separate internet connections
 remain to be checked on the public endpoint.
+
+## Alpha 5c Online turn timing
+
+In room 2167 on 2026-12-12, a physical PS4 and Linux using Alpha 5b
+reached turn 1850 on the public endpoint. Linux logged turns 100 and
+400 about 33 seconds apart (roughly 9 turns/s), compared with about
+10 seconds for the same interval on LAN. These measure simulation
+progress, not rendering FPS.
+
+Alpha 5c fills five empty opening turns, then applies each input in slot
+order at its scheduled turn. The input digest for turn t travels with
+the commands for t+5, so a mismatch is detected five turns later. The
+first and subsequent rematch IDs keep delayed and legacy play separate.
+The relay accepts eight contiguous turns per player and the client waits
+for the actual bundle before advancing. Spectators remain read-only.
+
+Run `SC2_TEST_WINDOW=1 EUTHERSPHERE_MODE=1v1 sh tests/sc2_relay.sh` and
+repeat with coop. Both modes applied 200 pairs of orders and detected
+the deliberate mismatch on turn 205. With no window the same tests
+detected it on turn 200.
+
+The updated `--public` test uses Online mode for both Linux clients on
+the private WSS bridge (port 24811). All three matches agreed at turn
+100. The first matched at turn 400 (96fa5b83) after 9.46 seconds from
+turn 100, about 31.7 turns/s. The public relay reported zero desyncs.
+Two Linux clients on one PC do not establish physical PS4 performance.
+Repeat with the Alpha 5c PS4 package and measure the same interval.

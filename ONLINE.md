@@ -4,7 +4,7 @@ Private playtest for Linux and PS4. Bring a matching game installation, local bu
 
 ## Alpha 5 quick start
 
-Use matching Alpha 5 clients. Keep the Alpha 4c package available for rollback.
+Use matching Alpha 5c clients. Keep the Alpha 4c package available for rollback.
 The PS4 package contains no game data. For an existing installation, run
 `tools/eutherport-installer/launch.sh` and choose **Update package only**.
 For a new drive, choose **First install**. This sends the game, converted
@@ -69,7 +69,11 @@ Discovery uses UDP 24802 and game traffic uses TCP 24800. A saved manual address
 Use **apothictech.se** for public play. No account or invitation key is
 required. A four-digit room code selects a room and offers no privacy
 guarantee. Use a nickname. The bridge connects over WSS on port 443
-through the site's HTTPS proxy. PS4 Alpha 5b already supports this setup.
+through the site's HTTPS proxy. Use Alpha 5c on both sides for Online play.
+Online schedules commands five simulation turns ahead to overlap network
+round trips. At 30 turns per second this adds about 167 ms of input delay.
+LAN keeps its existing turn timing. Private Online relays must advertise
+ES_CAP_TURN_WINDOW (EutherSphere 4b82f6d or newer).
 Update the PC tools and the adjacent EutherSphere checkout. With Python
 3.11 or newer, run the following in a virtual environment.
 

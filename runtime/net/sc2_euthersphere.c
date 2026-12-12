@@ -94,7 +94,12 @@ static uint16_t     g_ls_tx_len = 0;
 static uint32_t     g_ls_cmds_sent = 0;
 static uint32_t     g_ls_cmds_recv = 0;
 
-/* The relay accepts exactly one outstanding turn per player. */
+/* Online protocol v2 schedules commands five simulation turns ahead.
+ * Both players still consume exactly one confirmed bundle per turn. */
+#define ONLINE_LEAD 5u
+_Static_assert(ONLINE_LEAD < ES_TURN_WINDOW, "turn window too small");
+static unsigned g_ls_lead;
+static int g_ls_primed;
 static es_event_t g_ls_pending;
 static const char *g_ls_error;
 static uint32_t g_es_ids[2];
@@ -140,6 +145,7 @@ static void es_log(const char *msg) {
 static void ls_reset_session(void) {
     g_ls_tick = 0;
     g_ls_digest = 0;
+    g_ls_primed = 0;
     g_ls_turn_sent = 0;
     g_ls_tx_len = 0;
     g_ls_pending.type = ES_EVT_NONE;
@@ -160,7 +166,7 @@ static void ls_fail(const char *reason) {
 
 static void ls_receive(const es_event_t *ev) {
     if (!g_es_in_match || g_ls_error || ev->u.bundle.tick < g_ls_tick) return;
-    if (ev->u.bundle.tick != g_ls_tick || (!g_ls_turn_sent && g_boot_role != BOOT_WATCH)) {
+    if (ev->u.bundle.tick != g_ls_tick || (!g_ls_turn_sent && !(g_ls_lead && g_ls_primed) && g_boot_role != BOOT_WATCH)) {
         ls_fail("UNEXPECTED TURN");
         return;
     }
@@ -397,8 +403,8 @@ void sc2_es_pump(void) {
     es_event_t ev;
     int drained = 0;
     while (drained++ < 16) {
-        /* Let TCP queue future spectator turns until the simulation consumes this one. */
-        if (g_boot_role == BOOT_WATCH && g_ls_pending.type != ES_EVT_NONE) break;
+        /* Keep subsequent bundles in TCP until the simulation consumes this one. */
+        if ((g_ls_lead || g_boot_role == BOOT_WATCH) && g_ls_pending.type != ES_EVT_NONE) break;
         int r = es_poll(g_es, &ev);
         if (r == 0) break;
         if (r < 0) {
@@ -419,7 +425,9 @@ void sc2_es_pump(void) {
             snprintf(msg, sizeof(msg), "[euthersphere] ONLINE! peer=#%u (udp=%u)",
                      g_es_peer_id, ev.u.connected.udp_port);
             es_log(msg);
-            if (g_rematch && !(ev.u.connected.capabilities & ES_CAP_REMATCH)) {
+            if (g_ls_lead && !(ev.u.connected.capabilities & ES_CAP_TURN_WINDOW)) {
+                g_pair_error = "UPDATE ONLINE RELAY";
+            } else if (g_rematch && !(ev.u.connected.capabilities & ES_CAP_REMATCH)) {
                 g_pair_error = "UPDATE RELAY FOR REMATCH";
             } else if (g_boot_role && g_es_env_mode == ES_MATCH_COOP_MIRROR &&
                 !(ev.u.connected.capabilities & ES_CAP_WATCH)) {
@@ -634,7 +642,9 @@ static int boot_identity(const char *root, const char *map) {
         if (failed) return -1;
         hash = (hash ^ 0xffu) * 16777619u;
     }
-    snprintf(g_game_id, sizeof(g_game_id), coop ? "sc2-wol-coop1-%08x" : "sc2-wol-start1-%08x", hash);
+    /* Keep delayed input sessions separate from legacy and LAN clients. */
+    snprintf(g_game_id, sizeof(g_game_id), coop ? "sc2-wol-coop%u-%08x" : "sc2-wol-start%u-%08x",
+             g_ls_lead ? 2u : 1u, hash);
     return 0;
 }
 
@@ -674,6 +684,7 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
     g_has_spectator = 0;
     g_es_inited = 1;
     g_manual_ready = wait != NULL;
+    g_ls_lead = choice->online ? ONLINE_LEAD : 0;
     g_boot_role = choice->spectator ? BOOT_WATCH : choice->host ? BOOT_HOST : BOOT_GUEST;
     g_es_local_ready = 0;
     g_es_local_slot = 0;
@@ -971,15 +982,25 @@ static void flush_local_turn_to_server(void) {
     if (!g_es_in_match || g_ls_turn_sent || g_ls_error) return;
     if (!g_ls_tick) g_ls_digest = ls_initial_digest();
     if (g_boot_role == BOOT_WATCH) return;
-    if (es_send_lockstep_turn(g_es, g_ls_tick, g_ls_digest, g_ls_tx_buf, g_ls_tx_len) != 0) {
-        /* A partial TCP frame cannot be retried on this stream. */
-        ls_fail("SEND FAILED");
-        es_disconnect(g_es);
-        g_es_online = 0;
-        return;
+    if (!g_ls_primed) {
+        /* Only the opening turns are empty. No later input is predicted.
+         * Hash t is compared with the other player's hash t at t + lead. */
+        for (unsigned i = 0; i < g_ls_lead; ++i) {
+            if (es_send_lockstep_turn(g_es, i, g_ls_digest, NULL, 0) != 0)
+                goto failed;
+        }
+        g_ls_primed = 1;
     }
+    if (es_send_lockstep_turn(g_es, g_ls_tick + g_ls_lead, g_ls_digest, g_ls_tx_buf, g_ls_tx_len) != 0)
+        goto failed;
     g_ls_tx_len = 0;
     g_ls_turn_sent = 1;
+    return;
+failed:
+    /* A partial TCP frame cannot be retried on this stream. */
+    ls_fail("SEND FAILED");
+    es_disconnect(g_es);
+    g_es_online = 0;
 }
 
 int sc2_es_is_lockstep_active(void) {
