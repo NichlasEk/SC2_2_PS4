@@ -1,13 +1,46 @@
 # EutherPort for PS4
 
+## Select the original DVD in Firefox
+
+Use the PC web installer with the **US Wings of Liberty 1.0 DVD ISO**
+(7,506,198,528 bytes). No disc mount, Windows installation or Wine is needed.
+The browser reads the disc and the local Linux process does the build.
+The PS4-hosted receiver page still takes a prepared folder.
+
+1. Install the Linux build dependencies below and Git. Set `PS4_STACK`,
+   `EUTHERPORT_ROOT` and `OO_PS4_TOOLCHAIN` as shown below. For skirmish,
+   set `SC2_MELEE_DIR` to the directory containing the four original maps
+   before the first build. These extra maps are separate from the DVD.
+2. Run `./eutherport/web.sh` from the checkout. The first run downloads
+   [StormLib](https://github.com/ladislav-zezula/StormLib) at a pinned
+   revision and builds the reader locally. Keep the terminal open.
+3. In Firefox under **Install from DVD**, select the ISO. Ctrl+L lets
+   you enter a path directly, and Ctrl+H shows hidden directories.
+   The page shows progress as the installer checks the game archive,
+   reconstructs the 39 game files and prepares the PS4 package.
+4. After verification, check the console address and enable GoldHEN FTP
+   on a trusted LAN. **Dry-Run** simulates the transfer.
+   **Install to PS4** writes the complete game data and Local package.
+   Existing game files can be replaced. Use a separate test console
+   to preserve Alpha 5l. Close the game before transferring.
+5. Install `StarCraft2-PS4-Local.pkg` from Package Installer on the PS4.
+
+Allow around 45 GB of free space for a first build. Time depends on
+CPU, memory and storage. Firefox sends only the game archive to the
+loopback server. The helper validates its SHA-256 before processing it.
+Output stays under `build-ps4/eutherport-iso/`. A matching Local build
+can be reused after the inventory and every file have been checked.
+To rebuild with different maps, move the existing `release` folders
+under `eutherport-iso` and `eutherport-local` aside. Keep all output private.
+
 ## Build from your own game on Linux
 
 This experimental source build uses your installed **Wings of Liberty 1.0,
 enUS, Base15405** files. Select the directory containing `Versions`,
 `Campaigns`, `Support` and `Mods`. See [the input list](retail-files.txt).
 The tool checks SHA-256 for the executable and shader cache, and checks
-presence and size for the remaining inputs. ISO images, encrypted installer
-archives and current Battle.net installs are unsupported.
+presence and size for the remaining inputs. Use the web flow above for a DVD.
+Current Battle.net installs are unsupported.
 
 Use Python 3.11+, GNU cp, Bash, patch, CMake, Ninja, clang/LLVM with lld,
 a C++17 compiler, glslang including headers, libraries and glslangValidator,

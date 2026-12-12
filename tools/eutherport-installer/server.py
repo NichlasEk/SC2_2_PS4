@@ -22,6 +22,8 @@ ROOT_DIR = Path(__file__).resolve().parent
 REPO_DIR = ROOT_DIR.parent.parent
 sys.path.insert(0, str(REPO_DIR / "tools"))
 from online_bridge import Bridge
+sys.path.insert(0, str(ROOT_DIR))
+import dvd_job
 
 BRIDGE = Bridge()
 
@@ -190,12 +192,14 @@ def run_install_worker(cfg: dict):
                 for required in ("Versions/Base15405/SC2.exe", "Campaigns/Liberty.SC2Campaign/Base.SC2Maps"):
                     if not (gdir / required).is_file():
                         raise RuntimeError(f"Missing game data: {required}")
-                if not any(game_files(gdir, maps_only=True)):
+                if not cfg.get("dvd") and not any(game_files(gdir, maps_only=True)):
                     raise RuntimeError("Missing complete converted Melee maps.")
             files = list(game_files(gdir, maps_only=not cfg.get("upload_game")))
             if cfg.get("upload_maps") and not any(rel.startswith("Maps/Melee/") for _, rel in files):
                 raise RuntimeError("No converted Melee maps found")
             for fp, rel in files:
+                if cfg.get("dvd") and rel in ("sc2-spirv.pak", "sc2-gcn.pak"):
+                    continue
                 plan.append((fp, f"/data/sc2/{rel}", fp.stat().st_size, False))
             log_msg(f"Queued {len(files)} game data files.")
 
@@ -396,6 +400,9 @@ class EutherPortHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == "/api/bridge":
             self._send_json(BRIDGE.status())
             return
+        if parsed.path == "/api/dvd":
+            self._send_json(dvd_job.status())
+            return
         if parsed.path == "/api/defaults":
             self._send_json(detect_defaults())
             return
@@ -408,18 +415,23 @@ class EutherPortHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         clen = int(self.headers.get("Content-Length", "0"))
+        if parsed.path == "/api/dvd":
+            return dvd_job.upload(self, clen)
+        if not 0 <= clen <= 65536:
+            return self.send_error(413)
         body = self.rfile.read(clen) if clen > 0 else b"{}"
         try:
             payload = json.loads(body.decode("utf-8") or "{}")
         except Exception:
             payload = {}
 
-        if parsed.path in ("/api/bridge/start", "/api/bridge/stop"):
+        if parsed.path in ("/api/bridge/start", "/api/bridge/stop", "/api/start"):
             origin = f"http://127.0.0.1:{self.server.server_port}"
             if (self.headers.get("Origin") != origin or self.headers.get("Host") != origin[7:]
                     or self.headers.get_content_type() != "application/json"):
                 self._send_json({"error": "Use the local EutherPort page."}, 403)
                 return
+        if parsed.path in ("/api/bridge/start", "/api/bridge/stop"):
             try:
                 if parsed.path.endswith("/start"):
                     remote = payload.get("remote") if isinstance(payload, dict) else None
@@ -448,6 +460,14 @@ class EutherPortHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/start":
+            if payload.get("dvd"):
+                dvd = dvd_job.status()
+                if not dvd["ready"]:
+                    return self._send_json({"error": "Verify the DVD first"}, 409)
+                payload.update(dvd["paths"])
+                payload.update(upload_game=True, upload_pkg=True, upload_spirv=True,
+                               upload_gcn=True, upload_maps=False, skip_existing=False,
+                               first_install=True, write_args=False)
             with STATE_LOCK:
                 if INSTALL_STATE["running"]:
                     self._send_json({"ok": False, "error": "Installation already running."}, 409)

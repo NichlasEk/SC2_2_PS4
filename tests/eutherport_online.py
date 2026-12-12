@@ -64,3 +64,18 @@ with tempfile.TemporaryDirectory() as tmp, patch("ftplib.FTP") as ftp:
     ftp.return_value.mkd.assert_any_call("/data/sc2/Users")
     ftp.return_value.mkd.assert_any_call("/data/sc2/Temp")
     print("First install, missing components and package verification passed")
+
+    # The DVD contains no extra Melee maps. Both shader packs are already in sc2/.
+    (folder / "Objects").unlink()
+    for name in ("sc2-gcn.pak", "sc2-spirv.pak"):
+        (data / name).write_bytes(b"pack")
+    uploaded.clear()
+    ftp.return_value.storbinary.reset_mock()
+    installer["run_install_worker"](dict(setup, dvd=True, write_args=False,
+                                         gcn_pak=str(data / "sc2-gcn.pak"),
+                                         spirv_pak=str(data / "sc2-spirv.pak")))
+    assert installer["INSTALL_STATE"]["sha256_ok"]
+    assert ftp.return_value.storbinary.call_count == len(uploaded)
+    assert "STOR /data/sc2/sc2_args.txt" not in uploaded
+    assert uploaded["STOR /data/sc2/sc2-gcn.pak"] == b"pack"
+    print("DVD plan queues each shader once and preserves launch settings")

@@ -263,6 +263,13 @@
     </div>
     <div id="ftpStatus" style="font-size:11px;color:var(--muted);margin-bottom:10px;">Ready to connect to GoldHEN FTP.</div>
 
+    <div class="bridge">
+      <h2>Install from DVD <span>WoL 1.0 · US</span></h2>
+      <input id="dvdFile" type="file" accept=".iso" aria-label="Select Wings of Liberty ISO" style="max-width:100%">
+      <p id="dvdStatus" role="status" style="overflow-wrap:anywhere">Choose your ISO. Firefox reads the game archive locally on this PC.</p>
+      <button class="btn btn-ghost" id="dvdReset" hidden>Use folder settings</button>
+    </div>
+    <div id="folderOptions">
     <div class="field">
       <label for="installPreset">Installation</label>
       <select id="installPreset">
@@ -306,6 +313,7 @@
       <input type="checkbox" id="chkSkip" checked> Skip same-size data files (except Melee maps)
     </label>
 
+    </div>
     <div class="row">
       <button class="btn btn-primary" id="btnStart">Install to PS4</button>
       <button class="btn btn-amber" id="btnDryRun" title="Simulate installation while playing the mini-game!">Dry-Run</button>
@@ -622,10 +630,66 @@ document.getElementById("btnTestFtp").onclick = async () => {
   }
 };
 
+let dvdMode = false, dvdReady = false, dvdBusy = false;
+function showDVD(message, busy, ready = false) {
+  dvdMode = true;
+  dvdReady = ready;
+  dvdBusy = busy;
+  element("dvdStatus").textContent = message;
+  element("folderOptions").hidden = true;
+  element("dvdReset").hidden = busy;
+  element("dvdFile").disabled = busy;
+  element("btnStart").disabled = element("btnDryRun").disabled = !ready;
+}
+async function followDVD() {
+  try {
+    const status = await (await fetch("/api/dvd")).json();
+    if (status.running) {
+      showDVD(status.message, true);
+      setTimeout(followDVD, 1000);
+    } else if (status.ready) {
+      showDVD("DVD verified · Local package and game data ready. Check the PS4 address before replacing files.", false, true);
+    } else if (status.error) showDVD(status.error, false);
+  } catch (error) {
+    showDVD("Cannot reach local installer. Reload to reconnect.", false);
+  }
+}
+// Reconnect to a running build after a reload without selecting the disc again.
+fetch("/api/dvd").then(r => r.json()).then(status => {
+  if (!dvdMode && (status.running || status.ready)) followDVD();
+}).catch(() => {});
+element("dvdReset").onclick = () => {
+  dvdMode = dvdReady = false;
+  element("folderOptions").hidden = false;
+  element("dvdFile").value = "";
+  element("dvdReset").hidden = true;
+  element("dvdStatus").textContent = "Choose your US Wings of Liberty 1.0 DVD image.";
+};
+element("dvdFile").onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = "";
+  if (file.size !== 7506198528) return showDVD("Unsupported disc. Select the US Wings of Liberty 1.0 ISO.", false);
+  showDVD("Reading the DVD on this PC…", true);
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/dvd");
+  xhr.setRequestHeader("X-EutherPort", "DVD");
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) showDVD("Reading DVD · " + Math.floor(e.loaded * 100 / e.total) + "%", true);
+  };
+  xhr.onload = () => {
+    if (xhr.status === 202) followDVD();
+    else showDVD(xhr.response?.error || "Could not read the DVD.", false);
+  };
+  xhr.onerror = () => showDVD("Local transfer interrupted. Select the ISO again.", false);
+  xhr.responseType = "json";
+  xhr.send(file.slice(3495936, 3495936 + 7438707184));
+};
 async function startInstall(dryRun) {
+  if (dvdMode && !dvdReady) return;
   ensureAudio();
   const payload = {
-    dry_run: dryRun,
+    dry_run: dryRun, dvd: dvdMode,
     first_install: element("installPreset").value === "full",
     ps4_ip: document.getElementById("ps4Ip").value,
     ps4_port: parseInt(document.getElementById("ps4Port").value, 10),
@@ -666,8 +730,9 @@ async function pollStatus() {
     const r = await fetch("/api/status");
     const st = await r.json();
     document.getElementById("phaseBadge").textContent = st.phase;
-    document.getElementById("btnStart").disabled = st.running;
-    document.getElementById("btnDryRun").disabled = st.running;
+    element("dvdFile").disabled = dvdBusy || st.running;
+    element("btnStart").disabled = st.running || (dvdMode && !dvdReady);
+    element("btnDryRun").disabled = st.running || (dvdMode && !dvdReady);
     document.getElementById("btnCancel").disabled = !st.running;
     const pct = st.bytes_total > 0 ? Math.min(100, (st.bytes_done * 100) / st.bytes_total) : (st.done ? 100 : 0);
     document.getElementById("progFill").style.width = pct.toFixed(1) + "%";

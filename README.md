@@ -16,7 +16,7 @@ Both views come from the host PS4 during an Alpha 5c match. The consoles shared 
 
 Bring a matching game installation. Game data and PS4 packages are kept outside this repository.
 
-- **[EutherPort PS4 installer](eutherport/README.md)** can build a local game package and paired receiver from your installed enUS Base15405 files on Linux. The hardware-tested Alpha 5l kit remains separate.
+- **[EutherPort PS4 installer](eutherport/README.md)** accepts the US Wings of Liberty 1.0 ISO in Firefox via `./eutherport/web.sh`. You can also build from installed enUS Base15405 files on Linux. The hardware-tested Alpha 5l kit remains separate.
 - **[Installation and multiplayer](ONLINE.md)** covers EutherPort, LAN and Online setup. Press **Square** on PS4 or **N** on Linux to switch between LAN and Online.
 - **[Campaign mission tracker](MISSIONS.md)** lists hardware test results, performance and missions awaiting a retest.
 - **[Melee maps](MELEE_MAPS.md)** explains how to prepare matching maps for both players.

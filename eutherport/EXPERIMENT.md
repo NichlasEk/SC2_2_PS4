@@ -20,3 +20,17 @@ installation still needs testing.
 A physical test should use a separate console. Check the first campaign
 mission, speech and music, then try Simple64 with the retained build.
 A matched pair of Local clients is needed to test the other converted maps.
+
+## DVD import
+
+The US DVD game archive yielded 39 of 39 files matching the development
+installation by SHA-256. The reader rebuilt the nested MPQs in StormLib
+enumeration order and applied the audio filename aliases to SC2Assets.
+Applying the same aliases to Battle.net.MPQ changed its hash, so that
+archive stays unmodified after reconstruction.
+
+Firefox read the 7,438,707,184-byte archive from the ISO through loopback.
+The web test used the verified Local cache and simulated deployment of
+164 files totalling 9,515,003,200 bytes. The archive reconstruction and
+game build were exercised separately. A single cold run without a cache
+and physical testing of the resulting installation are still pending.
