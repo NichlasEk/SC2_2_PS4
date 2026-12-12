@@ -4,7 +4,7 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 recomp_dir="$(cd -- "$script_dir/.." && pwd)"
 
-PS4_IP="${PS4_IP:-192.168.32.242}"
+PS4_IP="${PS4_IP:?Set PS4_IP to your console address}"
 PS4_FTP="ftp://${PS4_IP}:2121"
 PKG="$recomp_dir/build-ps4/pkg/IV0000-SC2R00001_00-STARCRAFT2RECOMP.pkg"
 PAK="$recomp_dir/extracted/sc2-spirv-ps4-full.pak"

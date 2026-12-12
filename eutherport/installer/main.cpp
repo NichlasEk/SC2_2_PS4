@@ -126,7 +126,10 @@ bool safeRelative(const std::string& s) {
 }
 
 
-#ifdef SC2_TRIAL
+#ifdef SC2_PUBLIC_ISO
+constexpr const char* package = "StarCraft2-PS4-Local.pkg (USB)";
+constexpr const char* edition = "Game data";
+#elif defined(SC2_TRIAL)
 constexpr const char* package = "StarCraft2-PS4-Local-MenuFix.pkg";
 constexpr const char* edition = "Local";
 #elif defined(SC2_LOCAL)
@@ -161,6 +164,9 @@ public:
         for (const auto& entry : files_) total_ += entry.second.size;
         for (const char* label : {"Campaigns", "Maps", "Mods", "Versions", "Support",
                                   "sc2-spirv.pak", "sc2-gcn.pak", "Game PKG"}) {
+#ifdef SC2_PUBLIC_ISO
+            if (std::string(label) == "Game PKG") continue;
+#endif
             if (std::string(label) == "Maps") {
                 auto first = files_.lower_bound("sc2/Maps/");
                 if (first == files_.end() || first->first.rfind("sc2/Maps/", 0) != 0) continue;
@@ -172,7 +178,13 @@ public:
     }
 
     bool hasManifest() const {
+#ifdef SC2_PUBLIC_ISO
+        for (const auto& file : files_)
+            if (file.first.rfind("sc2/", 0) != 0) return false;
+        return files_.size() == 41 &&
+#else
         return files_.count(std::string("pkg/") + package) &&
+#endif
                files_.count("sc2/sc2-spirv.pak") && files_.count("sc2/sc2-gcn.pak") &&
                files_.count("sc2/Versions/Base15405/SC2.exe");
     }
@@ -442,8 +454,11 @@ private:
         }
         if ((method == "GET" && path == "/has") || (method == "POST" &&
             (path == "/upload/file"
+#if defined(SC2_PUBLIC_ISO) || defined(SC2_PRIVATE_ISO)
+             || path == "/block"
+#endif
 #ifdef SC2_PRIVATE_ISO
-             || path == "/block" || path == "/copy"
+             || path == "/copy"
 #endif
             ))) {
             auto end = query.find('&');
@@ -461,7 +476,7 @@ private:
             const auto& entry = found->second;
             const auto dest = data_root_ + "/" + rel;
             bool ok = false;
-#ifdef SC2_PRIVATE_ISO
+#if defined(SC2_PUBLIC_ISO) || defined(SC2_PRIVATE_ISO)
             if (path == "/block") {
                 // StormLib rewrites the header. Require consecutive body blocks,
                 // then accept block zero exactly once and verify the whole file.
@@ -480,7 +495,10 @@ private:
                         return;
                     }
                 }
-            } else if (path == "/copy") {
+            } else
+#endif
+#ifdef SC2_PRIVATE_ISO
+            if (path == "/copy") {
                 std::string asset;
                 if (rel == std::string("pkg/") + package) asset = "game.dat";
                 if (rel == "sc2/sc2-gcn.pak") asset = "gcn.dat";
@@ -554,7 +572,9 @@ int main(int argc, char** argv) {
     manifest.ready_title = edition;
     manifest.ready_package = package;
     manifest.single_file_upload = true;
-#ifdef SC2_PRIVATE_ISO
+#ifdef SC2_PUBLIC_ISO
+    manifest.display_hint = "OPEN " + state.url + " IN FIREFOX   *   SELECT YOUR TWO GRAPHICS PACKS AND US DVD ISO   *   ";
+#elif defined(SC2_PRIVATE_ISO)
     manifest.display_hint = "OPEN " + state.url + " IN FIREFOX   *   SELECT YOUR US WOL DVD ISO   *   PRIVATE TEST   *   ";
 #elif defined(SC2_TRIAL)
     manifest.display_hint = "OPEN " + state.url + " IN FIREFOX   *   TEST US DVD ISO THEN SELECT LOCAL FOLDER   *   ";

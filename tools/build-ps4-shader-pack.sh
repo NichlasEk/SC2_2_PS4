@@ -20,7 +20,7 @@ SHADERS_DIR="$recomp_dir/extracted/shaders"
 RAW_PAK="$recomp_dir/extracted/sc2-spirv-full.pak"
 PS4_PAK="$recomp_dir/extracted/sc2-spirv-ps4-full.pak"
 GCN_PAK="$recomp_dir/extracted/sc2-gcn-ps4-full.pak"
-PS4_STACK="${PS4_STACK:-/run/media/nichlas/Kingston1TB/ScummVM-PS4/.tools/opengnm-stack}"
+PS4_STACK="${PS4_STACK:?Set PS4_STACK to your OpenGNM stack directory}"
 
 echo "[1/4] Extracting all D3D9 shaders from $CACHE ..."
 python3 "$recomp_dir/tools/d3d9-shaders/extraire-shaders.py" "$CACHE" "$SHADERS_DIR"

@@ -26,6 +26,10 @@ with tempfile.TemporaryDirectory() as tmp, patch("ftplib.FTP") as ftp:
     ftp.return_value.size.return_value = 3
     config = dict(game_dir=tmp, dry_run=False, upload_maps=True, map_arg="-lobby")
     installer["run_install_worker"](config)
+    assert installer["INSTALL_STATE"]["phase"] == "ERROR"
+    ftp.assert_not_called()
+    config["ps4_ip"] = "192.0.2.10"
+    installer["run_install_worker"](config)
     expected = {"STOR /data/sc2/Maps/Melee/Test.SC2Map/" + name: b"map" for name in files}
     assert uploaded == dict(expected, **{"STOR /data/sc2/sc2_args.txt": b"-lobby\n"}), uploaded
     uploaded.clear()
@@ -38,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp, patch("ftplib.FTP") as ftp:
     print("Map updates, launch selection, profile preservation and incomplete map rejection passed")
 
     # Full install should fail before connecting if a component is missing.
-    setup = dict(game_dir=tmp, first_install=True, upload_game=True, upload_pkg=True,
+    setup = dict(ps4_ip="192.0.2.10", game_dir=tmp, first_install=True, upload_game=True, upload_pkg=True,
                  upload_spirv=True, upload_gcn=True, map_arg="", skip_existing=False,
                  pkg_name="Alpha5.pkg", pkg_path=str(data / "other"),
                  spirv_pak=str(data / "other"), gcn_pak=str(data / "other"))

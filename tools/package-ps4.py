@@ -11,10 +11,9 @@ import xml.etree.ElementTree as ET
 
 
 def find_pkgtool(sdk: Path) -> Path:
-    candidates = [
-        sdk / "bin/linux/PkgTool.Core",
-        Path("/run/media/nichlas/Kingston1TB/ps4-scummvm/PkgTool.Core-linux-x64-0.2.231/PkgTool.Core"),
-    ]
+    candidates = [sdk / "bin/linux/PkgTool.Core"]
+    if tool := shutil.which("PkgTool.Core"):
+        candidates.append(Path(tool))
     for c in candidates:
         if c.is_file() and os.access(c, os.X_OK):
             return c

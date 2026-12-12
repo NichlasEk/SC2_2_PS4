@@ -1,4 +1,4 @@
---- /run/media/nichlas/Kingston1TB/ScummVM-PS4/.tools/opengnm-stack/vulkan-ps4/src/vk_ps4_command.c	2026-10-23 23:52:16.717726215 +0200
+--- a/vulkan-ps4/src/vk_ps4_command.c	2026-10-23 23:52:16.717726215 +0200
 +++ build-ps4/vk_ps4_command.c	2026-12-06 09:21:48.023067424 +0100
 @@ -1641,6 +1641,17 @@
      }

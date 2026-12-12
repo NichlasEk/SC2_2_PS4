@@ -31,3 +31,21 @@ recomp.log
 # Local captures and package artwork
 /frames/
 /assets/*.png
+
+# Private session notes and local release outputs
+/AFTERREBOOT.md
+/BRANDTAL.md
+/HANDOFF.md
+/SESSION_HANDOFF_*.md
+*.pak
+*.xd3
+*.part
+*.SC2Map
+*.SC2Assets
+*.SC2Data
+*.SC2Maps
+*.SC2Mod
+*.SC2Bank
+/.venv/
+/Melee.zip
+/Melee/

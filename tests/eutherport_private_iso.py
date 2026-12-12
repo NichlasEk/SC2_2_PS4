@@ -1,4 +1,4 @@
-"""Run the private ISO-only page in Firefox against the host receiver."""
+"""Run the private or public ISO page in Firefox against the host receiver."""
 import argparse
 import hashlib
 import json
@@ -15,8 +15,9 @@ from playwright.sync_api import sync_playwright
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("iso", type=Path)
 parser.add_argument("--resume", action="store_true", help="Preload large archives via the block protocol")
+parser.add_argument("--public", action="store_true", help="Exercise the public data-only installer")
 args = parser.parse_args()
-root = Path(__file__).resolve().parents[1] / "build-ps4/eutherport-private-iso"
+root = Path(__file__).resolve().parents[1] / "build-ps4" / ("eutherport-public" if args.public else "eutherport-private-iso")
 index = json.loads((root / "media.json").read_text())
 block = 4194304
 
@@ -46,13 +47,24 @@ with tempfile.TemporaryDirectory(dir=root) as tmp, sync_playwright() as pw:
         page.wait_for_function("!!inventory")
         assert page.locator("#pickDisc").is_visible() and not page.locator("#dropzone").is_visible()
         page.locator("#langEn").click()
+        if args.public:
+            assert len(index) == 41 and all(k.startswith("sc2/") for k in index)
+            post("/copy?path=sc2/sc2-gcn.pak", expected=404)
+            post("/upload/file?path=pkg/StarCraft2-PS4-Local.pkg", expected=400)
+            assert page.locator("#pickPacks").is_visible()
+            page.locator("#packs").set_input_files(str(root / "media.json"))
+            assert not page.evaluate("validGraphics()")
+            packs = [str(root.parent / "eutherport-local/release/Local" / k)
+                     for k, item in index.items() if item["source"] == "graphics"]
+            page.locator("#packs").set_input_files(packs)
+            assert page.evaluate("validGraphics()")
         chooser = page.locator("#discFile")
         chooser.set_input_files(str(root / "media.json"))
         page.wait_for_function("!busy")
         assert "Wrong image" in page.locator("#discStatus").inner_text()
         assert not list(dest.iterdir())
         post("/finish", expected=409)
-        post("/copy?path=sc2/Versions/Base15405/SC2.exe", expected=400)
+        post("/copy?path=sc2/Versions/Base15405/SC2.exe", expected=404 if args.public else 400)
         post("/block?path=sc2/sc2-gcn.pak&at=0", b"bad", 400)
         skipped = 0
         if args.resume:

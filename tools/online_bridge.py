@@ -22,6 +22,9 @@ def endpoint(value):
 
 
 class Bridge:
+    lan_port = 24810
+    discovery_port = 24812
+
     def __init__(self):
         self.lock = threading.RLock()
         self.process = None
@@ -41,9 +44,9 @@ class Bridge:
         if not script.is_file():
             raise ValueError(f"Missing EutherSphere/online/{script.name}. Check EUTHERSPHERE_DIR.")
         cmd = [sys.executable, script, "bridge", "--remote", host, "--port", str(port),
-               "--local-port", "24810" if lan else "24811"]
+               "--local-port", str(self.lan_port) if lan else "24811"]
         if lan:
-            cmd.extend(["--lan", "--discover-port", "24812"])
+            cmd.extend(["--lan", "--discover-port", str(self.discovery_port)])
         if ca:
             cmd.extend(["--ca", ca])
         with self.lock:

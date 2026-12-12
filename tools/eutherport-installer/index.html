@@ -253,7 +253,7 @@
     <div class="row">
       <div class="field" style="flex:2;margin:0;">
         <label>PS4 GoldHEN IP</label>
-        <input type="text" id="ps4Ip" value="192.168.32.242">
+        <input type="text" id="ps4Ip" placeholder="PS4 IP">
       </div>
       <div class="field" style="flex:1;margin:0;">
         <label>FTP Port</label>
@@ -594,7 +594,7 @@ async function loadDefaults() {
     const r = await fetch("/api/defaults");
     defaultsCache = await r.json();
     element("pkgName").value = defaultsCache.pkg_name;
-    document.getElementById("ps4Ip").value = defaultsCache.ps4_ip || "192.168.32.242";
+    document.getElementById("ps4Ip").value = defaultsCache.ps4_ip || "";
     document.getElementById("ps4Port").value = defaultsCache.ps4_port || 2121;
     setPill("pillPkg", defaultsCache.pkg_exists);
     setPill("pillSpirv", defaultsCache.spirv_exists);

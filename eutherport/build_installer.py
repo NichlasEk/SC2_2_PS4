@@ -7,7 +7,7 @@ import runpy
 import subprocess
 from prepare import OUT, ROOT, PACKAGE, PIN, prepare
 
-DEFAULT = "/run/media/nichlas/Kingston1TB/EutherPort/PS4/OrbisRecompProvisioner"
+DEFAULT = str(ROOT.parent / "OrbisRecompProvisioner")
 
 
 def main():
@@ -24,14 +24,18 @@ def main():
     build(ep, OUT)
 
 
-def build(ep, out, local=False, trial=False, private_iso=False):
+def build(ep, out, local=False, trial=False, private_iso=False, public_iso=False):
+    if public_iso:
+        if trial or private_iso:
+            raise ValueError("Conflicting installer variants")
+        local = True
     if private_iso:
         local = trial = True
     for sub in ("host", "ps4"):
         opts = [f"-DCMAKE_TOOLCHAIN_FILE={ep}/cmake/OrbisToolchain.cmake"] if sub == "ps4" else []
         subprocess.run(["cmake", "-S", ROOT / "eutherport/installer", "-B", out / sub, "-G", "Ninja",
                         f"-DEUTHERPORT_ROOT={ep}", f"-DSC2_LOCAL={int(local)}", f"-DSC2_TRIAL={int(trial)}",
-                        f"-DSC2_PRIVATE_ISO={int(private_iso)}", "-DCMAKE_BUILD_TYPE=Release", *opts], check=True)
+                        f"-DSC2_PRIVATE_ISO={int(private_iso)}", f"-DSC2_PUBLIC_ISO={int(public_iso)}", "-DCMAKE_BUILD_TYPE=Release", *opts], check=True)
         subprocess.run(["cmake", "--build", out / sub, "--target", "sc2_installer", "-j4"], check=True)
 
     assets = ROOT / "eutherport/assets"
@@ -43,10 +47,17 @@ def build(ep, out, local=False, trial=False, private_iso=False):
         if trial:
             page = page.replace('id="discTrial" hidden', 'id="discTrial"')
             page = page.replace("StarCraft2-PS4-Local.pkg", "StarCraft2-PS4-Local-MenuFix.pkg")
-        if private_iso:
+        if public_iso:
+            page = page.replace('id="discTrial" hidden', 'id="discTrial"')
+            page = page.replace('<button class="btn btn-primary" id="pickDisc"',
+                '<input type="file" id="packs" accept=".pak" multiple hidden>'
+                '<button class="btn" id="pickPacks" data-i18n="pickPacks"></button> '
+                '<button class="btn btn-primary" id="pickDisc"')
+            page = page.replace("PS4 • Local", "PS4 • EutherPort Alpha 1")
+        if private_iso or public_iso:
             start = page.index("// BEGIN FOLDER INSTALL")
             end = page.index("// END FOLDER INSTALL")
-            page = page[:start] + site.with_name("private.js").read_text() + page[end:]
+            page = page[:start] + site.with_name("iso.js").read_text() + page[end:]
         site = out / "site.html"
         site.write_text(page)
     files = {"sce_sys/icon0.png": assets / "art.png",
@@ -69,6 +80,12 @@ def build(ep, out, local=False, trial=False, private_iso=False):
         metadata.title = "EutherPort - SC2 Private ISO"
         for rel in ("build/install-disc.js", "private/game.dat", "private/spirv.dat", "private/gcn.dat"):
             files[rel] = out / rel
+    if public_iso:
+        name = "EutherPort-SC2-Data-Alpha1.pkg"
+        metadata.title = "EutherPort - SC2 Data Alpha 1"
+        for asset in ("install-disc.js", "disc.js", "disc.wasm"):
+            files["build/" + asset] = out / "build" / asset
+        files["StormLib-LICENSE.txt"] = ROOT / "build-ps4/disc-tools/StormLib/LICENSE"
     pack(out / "ps4/app/eboot.bin", files, metadata, name, dist=out if local else None)
 
 

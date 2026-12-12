@@ -4,16 +4,8 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 recomp_dir="$(cd -- "$script_dir/.." && pwd)"
 
 export OO_PS4_TOOLCHAIN="${OO_PS4_TOOLCHAIN:-/opt/openorbis/OpenOrbis/PS4Toolchain}"
-stack_dir="${PS4_STACK:-/run/media/nichlas/Kingston1TB/ScummVM-PS4/.tools/opengnm-stack}"
-if [[ -z "${CREATE_FSELF:-}" ]]; then
-    if [[ -x "/run/media/nichlas/Kingston1TB/ps4-scummvm/oo-deps/create-fself/cmd/create-fself/create-fself" ]]; then
-        fself_tool="/run/media/nichlas/Kingston1TB/ps4-scummvm/oo-deps/create-fself/cmd/create-fself/create-fself"
-    else
-        fself_tool="$OO_PS4_TOOLCHAIN/bin/linux/create-fself"
-    fi
-else
-    fself_tool="$CREATE_FSELF"
-fi
+stack_dir="${PS4_STACK:?Set PS4_STACK to your OpenGNM stack directory}"
+fself_tool="${CREATE_FSELF:-$OO_PS4_TOOLCHAIN/bin/linux/create-fself}"
 
 cmake -S "$recomp_dir" -B "$recomp_dir/build-ps4" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$recomp_dir/cmake/openorbis.cmake" \

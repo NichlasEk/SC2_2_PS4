@@ -50,7 +50,7 @@ def detect_defaults():
     game_dir = REPO_DIR / "extracted/game"
     return {
         "pkg_name": next((p.name for p in pkg_cands if p.is_file()), "StarCraft2-PS4.pkg"),
-        "ps4_ip": os.environ.get("PS4_IP", "192.168.32.242"),
+        "ps4_ip": os.environ.get("PS4_IP", ""),
         "ps4_port": int(os.environ.get("PS4_FTP_PORT", "2121")),
         "pkg_path": str(next((p for p in pkg_cands if p.is_file()), pkg_cands[0])),
         "spirv_pak": str(next((p for p in pak_cands if p.is_file()), pak_cands[0])),
@@ -140,7 +140,7 @@ def game_files(gdir, maps_only):
 def run_install_worker(cfg: dict):
     t_start = time.monotonic()
     dry_run = bool(cfg.get("dry_run", False))
-    ps4_ip = cfg.get("ps4_ip", "192.168.32.242").strip()
+    ps4_ip = cfg.get("ps4_ip", "").strip()
     ps4_port = int(cfg.get("ps4_port", 2121))
     pkg_name = cfg.get("pkg_name", "StarCraft2-PS4.pkg").strip() or "StarCraft2-PS4.pkg"
     if not pkg_name.endswith(".pkg"):
@@ -159,6 +159,8 @@ def run_install_worker(cfg: dict):
 
         log_msg(f"EutherPort Installer initialized ({'SIMULATION / DRY-RUN' if dry_run else f'PS4 FTP {ps4_ip}:{ps4_port}'})")
 
+        if not ps4_ip and not dry_run:
+            raise ValueError("Enter the PS4 address before transferring.")
         if any(c in pkg_name for c in "/\\\r\n"):
             raise RuntimeError("Use a filename without a directory.")
         if cfg.get("upload_pkg"):
@@ -447,7 +449,9 @@ class EutherPortHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/test-ftp":
-            ip = payload.get("ps4_ip", "192.168.32.242").strip()
+            ip = payload.get("ps4_ip", "").strip()
+            if not ip:
+                return self._send_json({"error": "Enter the PS4 address."}, 400)
             port = int(payload.get("ps4_port", 2121))
             try:
                 ftp = ftplib.FTP()

@@ -15,6 +15,18 @@ import urllib.request
 installer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools/eutherport-installer/server.py"))
 
 
+# Leave any running game bridge on the default ports alone.
+def reserve_test_port(kind):
+    with socket.socket(type=kind) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+bridge = installer["BRIDGE"]
+bridge.lan_port = reserve_test_port(socket.SOCK_STREAM)
+bridge.discovery_port = reserve_test_port(socket.SOCK_DGRAM)
+
+
 def request(action="", remote="", expected=200):
     url = origin + "/api/bridge" + action
     headers = {"Content-Type": "application/json", "Origin": origin}
@@ -61,7 +73,7 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as tls, http.server.T
         assert request("/start", remote)["running"]
         assert request("/start", remote, 400)["error"]
         assert request()["remote"] == remote
-        with socket.create_connection(("127.0.0.1", 24810), timeout=5) as client:
+        with socket.create_connection(("127.0.0.1", bridge.lan_port), timeout=5) as client:
             client.sendall(b"hello")
             assert client.makefile("rb").read(5) == b"hello"
         assert not request("/stop")["running"]

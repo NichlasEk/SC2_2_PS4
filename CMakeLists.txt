@@ -81,7 +81,7 @@ set(RECOMP_RUNTIME_SOURCES
 )
 
 if(CMAKE_CROSSCOMPILING)
-    set(PS4_STACK "/run/media/nichlas/Kingston1TB/ScummVM-PS4/.tools/opengnm-stack" CACHE PATH "OpenGNM + vulkan-ps4 stack path")
+    set(PS4_STACK "$ENV{PS4_STACK}" CACHE PATH "OpenGNM + vulkan-ps4 stack path")
 
     add_executable(sc2_recomp
         ${RECOMP_RUNTIME_SOURCES}

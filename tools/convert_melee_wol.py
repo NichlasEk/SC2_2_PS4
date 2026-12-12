@@ -9,7 +9,7 @@ compatible with StarCraft II: Wings of Liberty 1.0 (Base15405) on PC and PS4.
 Examples:
   python3 tools/convert_melee_wol.py Simple64.SC2Map
   python3 tools/convert_melee_wol.py Melee.zip --password iagreetotheeula
-  python3 tools/convert_melee_wol.py path/to/maps/ -o extracted/game/Maps/Melee --ps4-ip 192.168.32.242
+  python3 tools/convert_melee_wol.py path/to/maps/ -o extracted/game/Maps/Melee --ps4-ip 192.0.2.10
 """
 import argparse
 import ftplib

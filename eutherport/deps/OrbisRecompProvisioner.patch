@@ -1,0 +1,28 @@
+diff --git a/include/OrbisRecompProvisioner/Provisioner.h b/include/OrbisRecompProvisioner/Provisioner.h
+index f60e1bf..cd598be 100644
+--- a/include/OrbisRecompProvisioner/Provisioner.h
++++ b/include/OrbisRecompProvisioner/Provisioner.h
+@@ -79,6 +79,7 @@ struct GameManifest {
+     uint32_t timeout_ms = 0;
+     // Optional single-file installer. Accept only the first manifest file as a raw body.
+     bool single_file_upload = false;
++    std::string ready_title, ready_package;
+     std::string installer_html;
+     std::string presenter;
+     std::string display_hint;
+diff --git a/src/cracktro_ui.cpp b/src/cracktro_ui.cpp
+index 88b7251..9d71186 100644
+--- a/src/cracktro_ui.cpp
++++ b/src/cracktro_ui.cpp
+@@ -291,9 +291,9 @@ void CracktroUi::DrawFrameToBuffer(uint32_t* fb, const GameManifest& manifest, S
+              muted ? MakeBgra(255, 196, 64) : MakeBgra(34, 229, 139));
+ 
+     if (phase == ProvisionerPhase::kComplete && manifest.single_file_upload) {
+-        DrawText(fb, 96, 220, "Worms Armageddon is ready", 3, MakeBgra(255,230,100));
++        DrawText(fb, 96, 220, manifest.ready_title + " is ready", 3, MakeBgra(255,230,100));
+         DrawText(fb, 96, 310, "Open Package Installer and select", 2, MakeBgra(255,255,255));
+-        DrawText(fb, 96, 355, "EutherPort-Worms-SLES02332.pkg", 2, MakeBgra(255,255,255));
++        DrawText(fb, 96, 355, manifest.ready_package, 2, MakeBgra(255,255,255));
+         return;
+     }
+     // 5. Left Card: URL + Scannable QR Code

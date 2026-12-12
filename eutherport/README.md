@@ -1,42 +1,81 @@
 # EutherPort for PS4
 
-## Standard installation on PS4 · in development
+## Install from a US DVD
 
-The intended flow follows [the EutherPort guide](https://github.com/NichlasEk/OrbisRecompProvisioner/blob/main/EUTHERPORT_GUIDE.md).
+EutherPort Alpha 1 builds your PS4 files on a Linux PC from one
+**Wings of Liberty 1.0 US DVD ISO** (enUS, 7,506,198,528 bytes).
+Use a fresh extraction of the Linux installer. The first run downloads
+source dependencies. All game data stays on your machines.
 
-1. Launch the installer PKG on PS4 and open the TV address (normally
-   `http://<PS4-IP>:8080`) in Firefox or Chrome on the same LAN.
-2. Select your own DVD ISO. The browser reads the disc, prepares the
-   executable and graphics with WebAssembly and uploads verified data.
-3. The console assembles the game package for Package Installer.
+### Linux requirements
 
-The browser can reconstruct the retail files from the US disc. A public
-release still needs browser compilation, graphics generation and package
-assembly from the player's files. The private PS4 receiver completed a single-ISO
-transfer on hardware. Chrome and game launch from this installation
-remain unverified.
+Use Linux x86-64, Python 3.11 or newer with Mako and PyYAML, Git, Bash,
+GNU make and coreutils, patch, CMake, Ninja, clang/LLVM with lld and llvm-ar,
+a C++17 compiler, glslang development files and glslangValidator.
+Install the [OpenOrbis toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain)
+with executable `bin/linux/PkgTool.Core` and `bin/linux/create-fself`.
+The default SDK directory is `/opt/openorbis/OpenOrbis/PS4Toolchain`.
+Export `OO_PS4_TOOLCHAIN` for another location. Use Firefox for web setup.
+The test machine used glslang 16.6.0 and clang 23.1.5. Different shader
+compiler versions may fail the graphics checksum check.
 
-## Private single-ISO test · EPRT00007
+Reserve at least 45 GB on the PC and enough PS4 storage for about 9.5 GB
+of data, the game package and temporary replacements. Use a writable drive
+that supports files over 4 GB. CPU, RAM and disk speed affect build time.
+The setup script builds dependencies in `build-ps4/eutherport-deps/`.
+Set `SC2_JOBS=2` for lower parallelism when building those dependencies.
 
-Keep this build local. It contains a compiled game package and both PS4
-shader packs. Its disc input is the **US Wings of Liberty 1.0 DVD ISO**
-(7,506,198,528 bytes). The inventory covers campaign and co-op. Skirmish
-requires separate maps that are absent from this DVD.
+### PC installer over FTP
 
-1. Install and launch **EutherPort-SC2-Private-ISO.pkg** on a test console.
-2. On the same trusted LAN open the TV address in Firefox and choose
-   **Choose ISO and install**. Leave the tab open. Firefox checks the disc
-   archive and builds the files. Large archives can take several minutes
-   each, depending on CPU, disk speed and network speed.
-3. Wait for 42 verified files. If interrupted, open the page again and
-   select the ISO. Completed files are rechecked and the partial file restarts.
-4. Close EutherPort. Use GoldHEN Package Installer to install
-   **StarCraft2-PS4-Local-MenuFix.pkg**. It uses the same game title ID
-   as previous local builds. Test the menu, campaign and co-op.
+From the project directory run `./install.sh`. Keep the terminal open.
+In Firefox choose **Install from DVD** and select your ISO. Ctrl+L lets
+you enter a path directly, and Ctrl+H shows hidden directories. The PC
+checks the DVD archive, rebuilds 39 files, compiles graphics and builds
+the game. Wait for verification. A [Melee folder](../MELEE_MAPS.md)
+is optional and only needed for 1v1 and Skirmish.
 
-The 42 files total 9.50 GB. Allow additional space for the installer,
-installed game and any files being replaced. The ISO stays on the PC.
-[Build steps and test boundaries](EXPERIMENT.md#private-single-iso-receiver).
+Close the game. Enable GoldHEN FTP on the trusted LAN, enter the console
+address and choose **Install to PS4**. Existing data may be replaced.
+Keep a backup. Install `StarCraft2-PS4-Local.pkg` in GoldHEN Package
+Installer. Disable FTP when finished.
+
+### Without FTP
+
+Build the media on Linux from the same directory.
+
+```sh
+./install.sh "/path/to/StarCraft II - Wings of Liberty (USA).iso"
+```
+
+On a fresh build the kit is under `build-ps4/eutherport-iso/release/`.
+The terminal prints the selected location if a verified kit was reused.
+Choose **one** receiver. Both use the same installer title ID, EPRT00007.
+
+- **Paired receiver** (recommended for maps). Install the generated
+  `EutherPort-SC2-Installer-Local.pkg` via USB. Launch it, open the
+  address on the TV in Firefox and choose the generated `Local` folder.
+  This sends the game package, graphics, data and any converted maps.
+  When verification finishes, close EutherPort and install
+  `StarCraft2-PS4-Local.pkg` from GoldHEN Package Installer.
+- **Public data receiver** (campaign and co-op). Install the release asset
+  `EutherPort-SC2-Data-Alpha1.pkg` via USB. Open the TV address on your PC,
+  normally `http://<PS4-IP>:8080`. In Firefox select both
+  `Local/sc2/sc2-spirv.pak` and `Local/sc2/sc2-gcn.pak` together,
+  then select the original ISO. The browser rebuilds the disc archives.
+  After 41 files verify, install `Local/pkg/StarCraft2-PS4-Local.pkg`
+  separately from USB. The public receiver accepts data only.
+
+Leave the browser tab open. Verification can take several minutes per large
+archive. After interruption restart the receiver and repeat your selection.
+Completed files are rechecked. The current partial file restarts.
+
+### Building the public data receiver from source
+
+Run `./eutherport/setup-deps.sh` first. With Emscripten activated, run
+`bash eutherport/browser/build-reader.sh` followed by
+`EUTHERPORT_ROOT="$PWD/build-ps4/eutherport-deps/OrbisRecompProvisioner" python3 eutherport/build_public.py`.
+The output is in `build-ps4/eutherport-public/`. Keep generated game
+packages, paired builds and all local media private.
 
 ## Advanced FTP transfer · Linux and Windows 11
 
@@ -137,6 +176,30 @@ it can replace the existing game and data. Use a separate test console
 to keep the reference setup intact. The original source tree used for
 development had previously prepared audio archives. Stock archive audio
 and the Local build on hardware still need verification.
+
+## Developer reference builds
+
+## Private single-ISO test · EPRT00007
+
+Keep this build local. It contains a compiled game package and both PS4
+shader packs. Its disc input is the **US Wings of Liberty 1.0 DVD ISO**
+(7,506,198,528 bytes). The inventory covers campaign and co-op. Skirmish
+requires separate maps that are absent from this DVD.
+
+1. Install and launch **EutherPort-SC2-Private-ISO.pkg** on a test console.
+2. On the same trusted LAN open the TV address in Firefox and choose
+   **Choose ISO and install**. Leave the tab open. Firefox checks the disc
+   archive and builds the files. Large archives can take several minutes
+   each, depending on CPU, disk speed and network speed.
+3. Wait for 42 verified files. If interrupted, open the page again and
+   select the ISO. Completed files are rechecked and the partial file restarts.
+4. Close EutherPort. Use GoldHEN Package Installer to install
+   **StarCraft2-PS4-Local-MenuFix.pkg**. It uses the same game title ID
+   as previous local builds. Test the menu, campaign and co-op.
+
+The 42 files total 9.50 GB. Allow additional space for the installer,
+installed game and any files being replaced. The ISO stays on the PC.
+[Build steps and test boundaries](EXPERIMENT.md#private-single-iso-receiver).
 
 ## Retained Alpha 5l kit
 
