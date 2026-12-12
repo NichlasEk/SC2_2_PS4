@@ -52,7 +52,7 @@ entries separately from mission completion.
 | 22 | In Utter Darkness (Protoss/Zerg) | `Campaign/TZeratul04.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that In Utter Darkness loaded smoothly and was fully playable on PS4. The loading screen showed Terran artwork. |
 | 23 | Gates of Hell | `Campaign/TValerian01.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player reported smooth loading on PS4 with a small, boxy green progress bar. The player also confirmed that the mission ran well. |
 | 24A | Belly of the Beast | `Campaign/TValerian02A.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player reported smooth gameplay on PS4. The console bookmark identified branch 24A. |
-| 24B | Shatter the Sky | `Campaign/TValerian02B.SC2Map` | ⬜ Not tested | — | — | — | — | Char space platform |
+| 24B | Shatter the Sky | `Campaign/TValerian02B.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Shatter the Sky ran on PS4. |
 | 25 | All In (Final) | `Campaign/TValerian03.SC2Map` | ⬜ Not tested | — | — | — | — | Final WoL mission |
 
 ---
