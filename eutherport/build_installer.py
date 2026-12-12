@@ -24,11 +24,14 @@ def main():
     build(ep, OUT)
 
 
-def build(ep, out, local=False, trial=False):
+def build(ep, out, local=False, trial=False, private_iso=False):
+    if private_iso:
+        local = trial = True
     for sub in ("host", "ps4"):
         opts = [f"-DCMAKE_TOOLCHAIN_FILE={ep}/cmake/OrbisToolchain.cmake"] if sub == "ps4" else []
         subprocess.run(["cmake", "-S", ROOT / "eutherport/installer", "-B", out / sub, "-G", "Ninja",
-                        f"-DEUTHERPORT_ROOT={ep}", f"-DSC2_LOCAL={int(local)}", f"-DSC2_TRIAL={int(trial)}", "-DCMAKE_BUILD_TYPE=Release", *opts], check=True)
+                        f"-DEUTHERPORT_ROOT={ep}", f"-DSC2_LOCAL={int(local)}", f"-DSC2_TRIAL={int(trial)}",
+                        f"-DSC2_PRIVATE_ISO={int(private_iso)}", "-DCMAKE_BUILD_TYPE=Release", *opts], check=True)
         subprocess.run(["cmake", "--build", out / sub, "--target", "sc2_installer", "-j4"], check=True)
 
     assets = ROOT / "eutherport/assets"
@@ -40,6 +43,10 @@ def build(ep, out, local=False, trial=False):
         if trial:
             page = page.replace('id="discTrial" hidden', 'id="discTrial"')
             page = page.replace("StarCraft2-PS4-Local.pkg", "StarCraft2-PS4-Local-MenuFix.pkg")
+        if private_iso:
+            start = page.index("// BEGIN FOLDER INSTALL")
+            end = page.index("// END FOLDER INSTALL")
+            page = page[:start] + site.with_name("private.js").read_text() + page[end:]
         site = out / "site.html"
         site.write_text(page)
     files = {"sce_sys/icon0.png": assets / "art.png",
@@ -57,6 +64,11 @@ def build(ep, out, local=False, trial=False):
     if trial:
         name = "EutherPort-SC2-Installer-ISO-Test.pkg"
         metadata.title = "EutherPort - SC2 ISO Test"
+    if private_iso:
+        name = "EutherPort-SC2-Private-ISO.pkg"
+        metadata.title = "EutherPort - SC2 Private ISO"
+        for rel in ("build/install-disc.js", "private/game.dat", "private/spirv.dat", "private/gcn.dat"):
+            files[rel] = out / rel
     pack(out / "ps4/app/eboot.bin", files, metadata, name, dist=out if local else None)
 
 

@@ -29,8 +29,9 @@ static std::vector<char> readEntry(HANDLE archive, const string &path) {
 
 int main(int argc, char **argv) {
     if (argc != 4) return 2;
-    HANDLE disc;
-    check(SFileOpenArchive(argv[1], 0, MPQ_OPEN_READ_ONLY | STREAM_PROVIDER_MPQE |
+    // A worker owns one mounted disc for its entire lifetime.
+    static HANDLE disc = nullptr;
+    if (!disc) check(SFileOpenArchive(argv[1], 0, MPQ_OPEN_READ_ONLY | STREAM_PROVIDER_MPQE |
                            MPQ_OPEN_NO_ATTRIBUTES, &disc), "Installer Tome");
     string name = argv[2];
     if (name.rfind("Support/", 0) == 0 || name.rfind("Versions/", 0) == 0 ||
@@ -72,5 +73,7 @@ int main(int argc, char **argv) {
         }
         check(SFileCloseArchive(output), name);
     }
+#ifndef __EMSCRIPTEN__
     check(SFileCloseArchive(disc), name);
+#endif
 }

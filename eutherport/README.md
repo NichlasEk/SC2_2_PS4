@@ -10,12 +10,32 @@ The intended flow follows [the EutherPort guide](https://github.com/NichlasEk/Or
    executable and graphics with WebAssembly and uploads verified data.
 3. The console assembles the game package for Package Installer.
 
-The current PS4 receiver takes a prepared folder. The separate browser
-reader has extracted and verified SC2.exe and baselineCache.bin from the
-US DVD in Firefox. Browser-side reconstruction of the large archives,
-compilation, graphics generation and package assembly on PS4 remain open.
-Chrome and a physical PS4-hosted ISO run are untested. The standard path
-is designed to work without FTP, Python, an SDK or a PC-side server.
+The browser can reconstruct the retail files from the US disc. A public
+release still needs browser compilation, graphics generation and package
+assembly from the player's files. Chrome and a physical PS4-hosted ISO
+installation remain unverified.
+
+## Private single-ISO test · EPRT00007
+
+Keep this build local. It contains a compiled game package and both PS4
+shader packs. Its disc input is the **US Wings of Liberty 1.0 DVD ISO**
+(7,506,198,528 bytes). The inventory covers campaign and co-op. Skirmish
+requires separate maps that are absent from this DVD.
+
+1. Install and launch **EutherPort-SC2-Private-ISO.pkg** on a test console.
+2. On the same trusted LAN open the TV address in Firefox and choose
+   **Choose ISO and install**. Leave the tab open. Firefox checks the disc
+   archive and builds the files. Large archives can take several minutes
+   each, depending on CPU, disk speed and network speed.
+3. Wait for 42 verified files. If interrupted, open the page again and
+   select the ISO. Completed files are rechecked and the partial file restarts.
+4. Close EutherPort. Use GoldHEN Package Installer to install
+   **StarCraft2-PS4-Local-MenuFix.pkg**. It uses the same game title ID
+   as previous local builds. Test the menu, campaign and co-op.
+
+The 42 files total 9.50 GB. Allow additional space for the installer,
+installed game and any files being replaced. The ISO stays on the PC.
+[Build steps and test boundaries](EXPERIMENT.md#private-single-iso-receiver).
 
 ## Advanced FTP transfer · Linux and Windows 11
 
@@ -35,7 +55,7 @@ game data. Then install `StarCraft2-PS4-Local.pkg` on the console.
 Use the PC web installer with the **US Wings of Liberty 1.0 DVD ISO**
 (7,506,198,528 bytes). No disc mount, Windows installation or Wine is needed.
 The browser reads the disc and the local Linux process does the build.
-The PS4-hosted receiver page still takes a prepared folder.
+The separate private console trial is described above.
 
 1. Install the Linux build dependencies below and Git. Set `PS4_STACK`,
    `EUTHERPORT_ROOT` and `OO_PS4_TOOLCHAIN` as shown below. For skirmish,

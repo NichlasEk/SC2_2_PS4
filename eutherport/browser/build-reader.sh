@@ -10,7 +10,7 @@ emcmake cmake -S StormLib -B wasm -G Ninja -DSTORM_USE_BUNDLED_LIBRARIES=ON -DCM
 cmake --build wasm -j6
 mkdir -p browser
 em++ -IStormLib/src -IStormLib/src/libtomcrypt/src/headers ../../eutherport/repack.cpp \
-    ../../eutherport/browser/hash.cpp wasm/libstorm.a -O2 -sALLOW_MEMORY_GROWTH \
+    ../../eutherport/browser/hash.cpp ../../tools/patch-mpq-wav-alias.cpp wasm/libstorm.a -O2 -sALLOW_MEMORY_GROWTH \
     -sFORCE_FILESYSTEM -sMODULARIZE -sEXPORT_NAME=Disc -sENVIRONMENT=worker \
     -sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,callMain,UTF8ToString -lworkerfs.js -o browser/disc.js
-cp ../../eutherport/browser/read-disc.js browser/
+cp ../../eutherport/browser/{read-disc,install-disc}.js browser/

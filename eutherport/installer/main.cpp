@@ -6,6 +6,9 @@
 #include "pad_input.h"
 #include "sha256.h"
 #include "tracker_audio.h"
+#ifdef SC2_PRIVATE_ISO
+#include <zlib.h>
+#endif
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -271,22 +274,42 @@ private:
         }
     }
 
+#ifdef SC2_PRIVATE_ISO
+    static ssize_t readPacked(FILE* file, uint8_t* out, size_t want) {
+        uint32_t size;
+        if (fread(&size, sizeof(size), 1, file) != 1 || !size || size > 270000) return -1;
+        std::vector<uint8_t> input(size);
+        if (fread(input.data(), 1, size, file) != size) return -1;
+        z_stream z{};
+        if (inflateInit(&z) != Z_OK) return -1;
+        z.next_in = input.data();
+        z.avail_in = size;
+        z.next_out = out;
+        z.avail_out = want;
+        bool ok = inflate(&z, Z_FINISH) == Z_STREAM_END && !z.avail_in && !z.avail_out;
+        inflateEnd(&z);
+        return ok ? ssize_t(want) : -1;
+    }
+#endif
+
     bool streamToFile(int fd, const std::string& initial, uint64_t content_len,
-                      const std::string& dest, const std::string& label, const std::string& expected) {
+                      const std::string& dest, const std::string& label, const std::string& expected,
+                      FILE* source = nullptr, uint64_t at = 0, bool block = false) {
         if (!EnsureParentDirectory(dest)) return false;
         const std::string tmp = dest + ".part";
-        FILE* f = fopen(tmp.c_str(), "wb");
+        constexpr uint64_t chunk = 4194304;
+        FILE* f = fopen(tmp.c_str(), block && at != chunk ? "r+b" : "wb");
         if (!f) return false;
         Sha256 sha;
         uint64_t got = 0;
         auto writeChunk = [&](const uint8_t* data, size_t n) -> bool {
             if (fwrite(data, 1, n, f) != n) return false;
-            sha.Update(data, n);
+            if (!block) sha.Update(data, n);
             got += n;
             return true;
         };
-        bool ok = true;
-        if (!initial.empty()) {
+        bool ok = !block || fseek(f, static_cast<long>(at), SEEK_SET) == 0;
+        if (ok && !initial.empty()) {
             size_t take = std::min<uint64_t>(initial.size(), content_len);
             ok = writeChunk(reinterpret_cast<const uint8_t*>(initial.data()), take);
         }
@@ -294,7 +317,12 @@ private:
         auto t0 = std::chrono::steady_clock::now();
         while (ok && got < content_len) {
             size_t want = std::min<uint64_t>(buf.size(), content_len - got);
-            ssize_t n = recv(fd, buf.data(), want, 0);
+            ssize_t n;
+#ifdef SC2_PRIVATE_ISO
+            if (source) n = readPacked(source, buf.data(), want);
+            else
+#endif
+            n = recv(fd, buf.data(), want, 0);
             if (n <= 0) { ok = false; break; }
             ok = writeChunk(buf.data(), static_cast<size_t>(n));
             auto now = std::chrono::steady_clock::now();
@@ -303,7 +331,7 @@ private:
                 std::lock_guard<std::mutex> lk(state_.mu);
                 state_.phase = ProvisionerPhase::kReceivingFile;
                 state_.current_file = label;
-                state_.progress = double(verified_bytes_ + got) / total_;
+                state_.progress = double(verified_bytes_ + got + (at ? at - chunk : 0)) / total_;
                 state_.speed_mbps = secs > 0.1 ? (double(got) / (1024.0 * 1024.0)) / secs : 0.0;
                 state_.status_message = "Receiving " + label;
             }
@@ -313,7 +341,13 @@ private:
             remove(tmp.c_str());
             return false;
         }
-        if (sha.FinalHex() != expected || rename(tmp.c_str(), dest.c_str()) != 0) {
+        if (block && at) return true;
+        std::string hash;
+        if (block) {
+            setStatus(ProvisionerPhase::kVerifying, "SHA-256 " + label, double(verified_bytes_) / total_);
+            if (!Sha256::HashFileHex(tmp, hash)) hash.clear();
+        } else hash = sha.FinalHex();
+        if (hash != expected || rename(tmp.c_str(), dest.c_str()) != 0) {
             remove(tmp.c_str());
             return false;
         }
@@ -377,7 +411,7 @@ private:
             return;
         }
 
-        if (method == "GET" && (path == "/build/read-disc.js" || path == "/build/disc.js" ||
+        if (method == "GET" && (path == "/build/install-disc.js" || path == "/build/read-disc.js" || path == "/build/disc.js" ||
                                 path == "/build/disc.wasm")) {
             const char *type = path == "/build/disc.wasm" ? "application/wasm" : "application/javascript";
             if (!sendFile(fd, assets_ + path, type))
@@ -406,7 +440,12 @@ private:
             state_.provisioning_done = true;
             return;
         }
-        if ((method == "GET" && path == "/has") || (method == "POST" && path == "/upload/file")) {
+        if ((method == "GET" && path == "/has") || (method == "POST" &&
+            (path == "/upload/file"
+#ifdef SC2_PRIVATE_ISO
+             || path == "/block" || path == "/copy"
+#endif
+            ))) {
             auto end = query.find('&');
             std::string rel = query.rfind("path=", 0) == 0 ? urlDecode(query.substr(5, end == std::string::npos ? end : end - 5)) : "";
             auto found = files_.find(rel);
@@ -419,8 +458,48 @@ private:
                 sendText(fd, 200, "OK", "application/json", verify(rel) ? "{\"has\":true}" : "{\"has\":false}");
                 return;
             }
-            if (content_len != found->second.size ||
-                !streamToFile(fd, initial, content_len, data_root_ + "/" + rel, rel, found->second.sha)) {
+            const auto& entry = found->second;
+            const auto dest = data_root_ + "/" + rel;
+            bool ok = false;
+#ifdef SC2_PRIVATE_ISO
+            if (path == "/block") {
+                // StormLib rewrites the header. Require consecutive body blocks,
+                // then accept block zero exactly once and verify the whole file.
+                constexpr uint64_t chunk = 4194304;
+                auto offset = end == std::string::npos ? "" : query.substr(end);
+                auto next = blockNext_.find(rel);
+                uint64_t at = offset == "&at=4194304" ? chunk :
+                    (next == blockNext_.end() ? entry.size : next->second);
+                if (entry.size > chunk && at < entry.size && offset == "&at=" + std::to_string(at) &&
+                    content_len == std::min(chunk, entry.size - at)) {
+                    blockNext_.erase(rel);
+                    ok = streamToFile(fd, initial, content_len, dest, rel, entry.sha, nullptr, at, true);
+                    if (ok && at) {
+                        blockNext_[rel] = at + content_len == entry.size ? 0 : at + content_len;
+                        sendText(fd, 200, "OK", "application/json", "{\"ok\":true}");
+                        return;
+                    }
+                }
+            } else if (path == "/copy") {
+                std::string asset;
+                if (rel == std::string("pkg/") + package) asset = "game.dat";
+                if (rel == "sc2/sc2-gcn.pak") asset = "gcn.dat";
+                if (rel == "sc2/sc2-spirv.pak") asset = "spirv.dat";
+                if (!asset.empty() && !content_len && initial.empty()) {
+                    FILE* source = fopen((assets_ + "/private/" + asset).c_str(), "rb");
+                    if (source) {
+                        blockNext_.erase(rel);
+                        ok = streamToFile(fd, {}, entry.size, dest, rel, entry.sha, source);
+                        fclose(source);
+                    }
+                }
+            } else
+#endif
+            if (content_len == entry.size) {
+                blockNext_.erase(rel);
+                ok = streamToFile(fd, initial, content_len, dest, rel, entry.sha);
+            }
+            if (!ok) {
                 setStatus(ProvisionerPhase::kError, "Retry transfer", 0, "Check file and disk space");
                 sendText(fd, 400, "Bad Request", "text/plain", "Invalid game file");
                 return;
@@ -434,6 +513,7 @@ private:
 
     struct Entry { uint64_t size; std::string sha; };
     std::map<std::string, Entry> files_;
+    std::map<std::string, uint64_t> blockNext_;
     std::set<std::string> verified_;
     uint64_t total_ = 0, verified_bytes_ = 0;
     std::string assets_, data_root_;
@@ -474,7 +554,9 @@ int main(int argc, char** argv) {
     manifest.ready_title = edition;
     manifest.ready_package = package;
     manifest.single_file_upload = true;
-#ifdef SC2_TRIAL
+#ifdef SC2_PRIVATE_ISO
+    manifest.display_hint = "OPEN " + state.url + " IN FIREFOX   *   SELECT YOUR US WOL DVD ISO   *   PRIVATE TEST   *   ";
+#elif defined(SC2_TRIAL)
     manifest.display_hint = "OPEN " + state.url + " IN FIREFOX   *   TEST US DVD ISO THEN SELECT LOCAL FOLDER   *   ";
 #else
     manifest.display_hint = "OPEN " + state.url + " IN FIREFOX ON YOUR PC   *   SELECT THE "

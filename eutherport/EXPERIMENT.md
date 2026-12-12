@@ -81,3 +81,40 @@ Finish with `StarCraft2-PS4-Local-MenuFix.pkg` in Package Installer.
 This private integration test still requires the prepared folder.
 An ISO-only installation from an empty data directory and physical
 verification of the game remain release criteria.
+
+## Private single-ISO receiver
+
+Start with the local release inventory and packs from `from_game.py`,
+the locally built `build-ps4/dist/StarCraft2-PS4-Local-MenuFix.pkg`,
+OpenOrbis and the provisioner checkout. Source the Emscripten environment.
+Use a Python environment with Playwright and Firefox installed for the tests.
+
+```sh
+bash eutherport/browser/build-reader.sh
+python3 eutherport/build_private_iso.py
+python3 tests/eutherport_private_iso.py "/path/to/US-DVD.iso" --resume
+python3 tests/eutherport_private_iso.py "/path/to/US-DVD.iso"
+```
+
+All build products under `build-ps4/eutherport-private-iso/` are private.
+The original uncompressed bundle hit the packaging tool's PlayGo hash allocation
+limit. Independent zlib streams of 256 KiB each keep unpacking memory bounded.
+The resulting installer passed package validation and extraction. The three
+unpacked payloads matched the local inputs. FTP readback verified all
+617,086,976 bytes on the test console. This verifies delivery only.
+
+The worker holds the first 4 MiB and a sliding window of 34 blocks for
+backpatches during MPQ creation. It posts the body sequentially and sends
+the final header last. The receiver hashes the staged file before renaming
+it. This window is specific to the tested DVD. A seek into a flushed block
+stops installation. Only the private build enables local copies and block
+uploads. The original host receiver passed the synthetic repair, resume
+and save-preservation tests after these changes.
+
+Across three separate Firefox worker runs with a local block sink, all
+39 disc outputs (7,676,004,471 bytes) matched the reference hashes, including
+the 3,489,271,027-byte campaign archive. The first run preceded the added
+disc hash and read-ahead cache. A separate Firefox resume run against the
+native receiver preloaded eight large files via the block protocol. It
+verified all 42 outputs, including an independent final SHA-256 pass over
+9,498,416,351 bytes. Physical installation and launch remain open.

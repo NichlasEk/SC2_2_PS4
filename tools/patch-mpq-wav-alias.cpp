@@ -74,7 +74,14 @@ static void patch_one(const char *path) {
     fclose(f);
 }
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+extern "C" EMSCRIPTEN_KEEPALIVE void patch_output() {
+    patch_one("/tmp/out");
+}
+#else
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) patch_one(argv[i]);
     return 0;
 }
+#endif
