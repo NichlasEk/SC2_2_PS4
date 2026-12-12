@@ -106,6 +106,24 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def game_files(gdir, maps_only):
+    roots = [gdir]
+    if maps_only:
+        roots = [d for d in sorted((gdir / "Maps/Melee").glob("*.SC2Map"))
+                 if all((d / f).is_file() for f in ("MapInfo", "Objects", "MapScript.galaxy"))]
+    for folder in roots:
+        if folder.is_symlink():
+            continue
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = [d for d in dirs if d.lower() not in {"users", "temp", "saves", "logs"}]
+            for name in sorted(files):
+                fp = Path(root) / name
+                rel = fp.relative_to(gdir).as_posix()
+                if fp.is_symlink() or rel.lower() in {"sc2_args.txt", "euthersphere.txt", "sc2_es_lobby.txt"}:
+                    continue
+                yield fp, rel
+
+
 def run_install_worker(cfg: dict):
     t_start = time.monotonic()
     dry_run = bool(cfg.get("dry_run", False))
@@ -148,25 +166,21 @@ def run_install_worker(cfg: dict):
                 plan.append((p, "/data/sc2/sc2-gcn.pak", p.stat().st_size, False))
                 log_msg(f"Queued GCN pack: {p.name} ({p.stat().st_size / (1024*1024):.1f} MB)")
 
-        if cfg.get("upload_game"):
-            gdir = Path(cfg.get("game_dir", ""))
-            if gdir.is_dir():
-                log_msg(f"Scanning game data directory: {gdir} ...")
-                cnt = 0
-                for root, _, files in os.walk(gdir):
-                    for fn in sorted(files):
-                        fp = Path(root) / fn
-                        rel = fp.relative_to(gdir).as_posix()
-                        plan.append((fp, f"/data/sc2/{rel}", fp.stat().st_size, False))
-                        cnt += 1
-                log_msg(f"Queued {cnt} game data files.")
-            elif not dry_run:
-                raise RuntimeError(f"Game directory not found: {gdir}")
+        if cfg.get("upload_game") or cfg.get("upload_maps"):
+            gdir = Path(cfg.get("game_dir") or "")
+            if not cfg.get("game_dir") or not gdir.is_dir():
+                raise RuntimeError("Game directory missing")
+            files = list(game_files(gdir, maps_only=not cfg.get("upload_game")))
+            if cfg.get("upload_maps") and not any(rel.startswith("Maps/Melee/") for _, rel in files):
+                raise RuntimeError("No converted Melee maps found")
+            for fp, rel in files:
+                plan.append((fp, f"/data/sc2/{rel}", fp.stat().st_size, False))
+            log_msg(f"Queued {len(files)} game data files.")
 
         # Optional sc2_args.txt
         map_arg = cfg.get("map_arg", "").strip()
-        if cfg.get("write_args", True):
-            payload = (f"-run {map_arg}\n" if map_arg else "").encode("utf-8")
+        if map_arg != "keep" and cfg.get("write_args", True):
+            payload = b"-lobby\n" if map_arg == "-lobby" else (f"-run {map_arg}\n" if map_arg else "").encode()
             plan.append((payload, "/data/sc2/sc2_args.txt", len(payload), False))
             log_msg(f"Queued /data/sc2/sc2_args.txt ({map_arg or 'Main Menu'})")
 
@@ -250,7 +264,7 @@ def run_install_worker(cfg: dict):
             ftp_mkdirs(ftp, rdir, created_dirs)
 
             # Skip unchanged files if requested (never skip PKG or sc2_args.txt)
-            if skip_existing and not is_pkg and isinstance(src, Path):
+            if skip_existing and not is_pkg and isinstance(src, Path) and "/Maps/Melee/" not in rpath:
                 try:
                     rsz = ftp.size(rpath)
                     if rsz == sz:

@@ -246,11 +246,13 @@
     <div id="ftpStatus" style="font-size:11px;color:var(--muted);margin-bottom:10px;">Ready to connect to GoldHEN FTP.</div>
 
     <div class="field">
-      <label>Launch Mission (written to /data/sc2/sc2_args.txt)</label>
+      <label>Launch on PS4</label>
       <select id="mapSelect">
+        <option value="keep" selected>Keep current launch settings</option>
+        <option value="-lobby">EutherSphere • 1v1 lobby (LAN or online bridge)</option>
         <option value="Campaign/TRaynor01.SC2Map">01 — Liberation Day (TRaynor01)</option>
         <option value="Campaign/TRaynor02.SC2Map">02 — The Outlaws (TRaynor02)</option>
-        <option value="Campaign/TRaynor03.SC2Map" selected>03 — Zero Hour (TRaynor03)</option>
+        <option value="Campaign/TRaynor03.SC2Map">03 — Zero Hour (TRaynor03)</option>
         <option value="Campaign/THanson01.SC2Map">04A — The Evacuation (THanson01)</option>
         <option value="Campaign/TTychus01.SC2Map">04B — Smash and Grab (TTychus01)</option>
         <option value="Campaign/THanson02.SC2Map">05 — Outbreak (THanson02)</option>
@@ -269,6 +271,7 @@
       <label class="chk"><input type="checkbox" id="chkPkg" checked> fPKG + SHA-256 <span class="pill" id="pillPkg">...</span></label>
       <label class="chk"><input type="checkbox" id="chkSpirv"> SPIR-V Pack <span class="pill" id="pillSpirv">...</span></label>
       <label class="chk"><input type="checkbox" id="chkGcn"> GCN Pack <span class="pill" id="pillGcn">...</span></label>
+      <label class="chk"><input type="checkbox" id="chkMaps"> Update converted Melee maps</label>
       <label class="chk"><input type="checkbox" id="chkGame"> Game Data (7.2GB) <span class="pill" id="pillGame">...</span></label>
     </div>
 
@@ -533,10 +536,11 @@ async function startInstall(dryRun) {
     upload_pkg: document.getElementById("chkPkg").checked,
     upload_spirv: document.getElementById("chkSpirv").checked,
     upload_gcn: document.getElementById("chkGcn").checked,
+    upload_maps: document.getElementById("chkMaps").checked,
     upload_game: document.getElementById("chkGame").checked,
     skip_existing: document.getElementById("chkSkip").checked,
     map_arg: document.getElementById("mapSelect").value,
-    write_args: true
+    write_args: document.getElementById("mapSelect").value !== "keep"
   };
   await fetch("/api/start", {
     method: "POST",

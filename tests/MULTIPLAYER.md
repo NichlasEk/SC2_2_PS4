@@ -10,7 +10,11 @@ EUTHERSPHERE_MODE=1v1 sh tests/sc2_relay.sh
 
 On 2026-12-11 both modes completed 200 turns per client. Both processes detected the deliberate input digest mismatch before applying orders on turn 200. The tests use real TCP, the SC2 bridge and the EutherSphere server. Guest calls for serialization, decoding and simulation are stubs. The digest covers lobby settings, map path and ordered inputs. Different map contents under the same name or diverging world state can go undetected.
 
-## 1v1 with a PS4 host
+## Online Alpha 1
+
+Use the [lobby and installer guide](../ONLINE.md). The following automated host flow requires an empty /data/sc2/legacy_lockstep.flag file on Alpha 1 and a saved Melee launch.
+
+## Legacy 1v1 with a PS4 host
 
 Use matching converted maps on both devices. The startup check fingerprints the map path, MapInfo, Objects and MapScript.galaxy. Reconvert older maps with the updated converter to pause the absolute game deadline on maps without a configured timer.
 
