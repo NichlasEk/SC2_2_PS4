@@ -59,3 +59,25 @@ Future work must handle archive output larger than 2 GiB and keep
 generated shader data out of the public installer. The current native
 build embeds offline shader stages and uses ThinLTO. Its objects cannot
 simply be copied into the browser linker kit.
+
+## Private PS4 receiver trial · EPRT00007
+
+The trial requires a verified Local kit, the MenuFix game package and
+the browser reader built above. Build and exercise it from the project root.
+
+```sh
+python3 eutherport/build_trial.py
+python3 tests/eutherport_trial.py "/path/to/US-DVD.iso"
+```
+
+Install `EutherPort-SC2-Installer-ISO-Test.pkg` from
+`build-ps4/eutherport-trial/`. Open the address displayed on the TV in
+Firefox. Select the US ISO to verify and transfer the executable and
+shader cache. Once both are verified, select the matching
+`build-ps4/eutherport-trial/Local` folder for the remaining files.
+The receiver rechecks the two files and skips retransmission.
+Finish with `StarCraft2-PS4-Local-MenuFix.pkg` in Package Installer.
+
+This private integration test still requires the prepared folder.
+An ISO-only installation from an empty data directory and physical
+verification of the game remain release criteria.

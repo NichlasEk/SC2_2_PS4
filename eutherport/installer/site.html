@@ -224,6 +224,13 @@
       </div>
     </div>
 
+    <div class="dropzone" id="discTrial" hidden>
+      <h3 data-i18n="discTitle">ISO-test</h3>
+      <p data-i18n="discHint"></p>
+      <button class="btn btn-primary" id="pickDisc" data-i18n="discPick">Välj ISO</button>
+      <input type="file" id="discFile" accept=".iso" hidden>
+      <p id="discStatus" role="status"></p>
+    </div>
     <div class="dropzone" id="dropzone">
       <h3 data-i18n="dropTitle">Välj mappen Alpha5l</h3>
       <p data-i18n="dropSub">Innehåller sc2/ och pkg/. Sparfiler och inställningar bevaras.</p>
@@ -298,6 +305,8 @@ const I18N = {
   sv: {
     jukeboxLabel: "SYNTH-JUKEBOX (4 SPÅR)",
     panelTitle: "PS4-Installationskonsol",
+    discTitle: "Steg 1 · Testa USA-skivan", discPick: "Välj ISO och överför två filer",
+    discHint: "PS4 tar emot SC2.exe och shadercachen. Välj sedan Local-mappen nedan för resten.",
     zeroBanner: "Välj den förberedda mappen <strong>Alpha5l</strong> på datorn. PS4 kontrollerar varje fil med SHA-256 och tar bara emot det som saknas eller skiljer sig.",
     dropTitle: "Välj mappen Alpha5l",
     dropSub: "Innehåller sc2/ och pkg/. Sparfiler och inställningar bevaras.",
@@ -318,6 +327,8 @@ const I18N = {
   en: {
     jukeboxLabel: "SYNTH JUKEBOX (4 TRACKS)",
     panelTitle: "PS4 Provisioning Console",
+    discTitle: "Step 1 · Test the US DVD", discPick: "Select ISO and transfer two files",
+    discHint: "The PS4 receives SC2.exe and the shader cache. Then select the Local folder below for the remaining files.",
     zeroBanner: "Select the prepared <strong>Alpha5l</strong> folder on your PC. Your PS4 checks each file with SHA-256 and receives only missing or changed files.",
     dropTitle: "Select the Alpha5l folder",
     dropSub: "Contains sc2/ and pkg/. Saves and settings are preserved.",
@@ -521,6 +532,7 @@ function setStep(step) {
 }
 function controls() {
   el("btnDeploy").disabled = busy || complete || !selection;
+  el("pickDisc").disabled = busy || complete || !inventory;
   el("btnPickFolder").disabled = busy || complete || !inventory;
   el("btnCancel").hidden = !busy;
 }
@@ -580,6 +592,58 @@ function upload(path, file, signal, progress) {
     xhr.send(file);
   });
 }
+el("pickDisc").onclick = () => el("discFile").click();
+el("discFile").onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file || busy || complete || !inventory) return;
+  busy = true;
+  currentRequest = new AbortController();
+  const {signal} = currentRequest;
+  const status = el("discStatus");
+  controls();
+  let worker;
+  try {
+    const files = await new Promise((resolve, reject) => {
+      const inputs = new Map();
+      worker = new Worker("/build/read-disc.js");
+      signal.addEventListener("abort", () => reject(Error("Cancelled")), {once:true});
+      worker.onerror = e => reject(Error(e.message || "DVD worker"));
+      worker.onmessage = ({data}) => {
+        if (data.type === "error") return reject(Error(data.message));
+        if (data.type === "reading") status.textContent = tr("Läser ", "Reading ") + data.name;
+        if (data.type === "input") {
+          const name = "sc2/" + data.name;
+          const meta = inventory[name];
+          if (!meta || meta.sha !== data.sha || meta.size !== data.bytes.length)
+            return reject(Error("SHA-256 " + name));
+          inputs.set(name, new Blob([data.bytes]));
+        }
+        if (data.type === "done") {
+          if (inputs.size !== 2) reject(Error("DVD"));
+          else resolve(inputs);
+        }
+      };
+      worker.postMessage(file);
+    });
+    for (const [name, blob] of files) {
+      const query = "?path=" + encodeURIComponent(name);
+      status.textContent = "SHA-256 · " + name;
+      if (!(await request("/has" + query, {signal})).has) {
+        await upload("/upload/file" + query, blob, signal, n => {
+          status.textContent = name + " · " + Math.floor(n * 100 / blob.size) + "%";
+        });
+      }
+    }
+    status.textContent = tr("2/2 verifierade på PS4. Välj Local nedan.", "2/2 verified on PS4. Select Local below.");
+  } catch (e) {
+    status.textContent = signal.aborted ? tr("Avbrutet", "Cancelled") : tr("ISO-fel · ", "ISO error · ") + e.message;
+  } finally {
+    worker?.terminate();
+    busy = false;
+    controls();
+  }
+};
 el("btnCancel").onclick = () => currentRequest?.abort();
 el("btnDeploy").onclick = async () => {
   if (busy || !selection || complete) return;

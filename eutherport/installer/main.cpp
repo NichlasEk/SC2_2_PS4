@@ -123,7 +123,10 @@ bool safeRelative(const std::string& s) {
 }
 
 
-#ifdef SC2_LOCAL
+#ifdef SC2_TRIAL
+constexpr const char* package = "StarCraft2-PS4-Local-MenuFix.pkg";
+constexpr const char* edition = "Local";
+#elif defined(SC2_LOCAL)
 constexpr const char* package = "StarCraft2-PS4-Local.pkg";
 constexpr const char* edition = "Local";
 #else
@@ -374,6 +377,13 @@ private:
             return;
         }
 
+        if (method == "GET" && (path == "/build/read-disc.js" || path == "/build/disc.js" ||
+                                path == "/build/disc.wasm")) {
+            const char *type = path == "/build/disc.wasm" ? "application/wasm" : "application/javascript";
+            if (!sendFile(fd, assets_ + path, type))
+                sendText(fd, 404, "Not Found", "text/plain", "Missing DVD reader");
+            return;
+        }
         if (method == "GET" && (path == "/assets/bg.jpg" || path == "/assets/art.png" || path == "/media.json")) {
             auto type = path == "/media.json" ? "application/json" :
                         path == "/assets/bg.jpg" ? "image/jpeg" : "image/png";
@@ -464,8 +474,12 @@ int main(int argc, char** argv) {
     manifest.ready_title = edition;
     manifest.ready_package = package;
     manifest.single_file_upload = true;
+#ifdef SC2_TRIAL
+    manifest.display_hint = "OPEN " + state.url + " IN FIREFOX   *   TEST US DVD ISO THEN SELECT LOCAL FOLDER   *   ";
+#else
     manifest.display_hint = "OPEN " + state.url + " IN FIREFOX ON YOUR PC   *   SELECT THE "
                             + (std::string(edition) == "Local" ? "LOCAL" : "ALPHA5L") + " FOLDER   *   ";
+#endif
     CracktroUi ui;
     TrackerAudio audio;
     PadInput pad;
