@@ -197,7 +197,7 @@ int main(int argc, char **argv) {
         }
         if (!custom_args) {
             setenv("SC2_ARGS", "", 1);
-            ps4_trace("[args] Normal start -> SC2 Main Menu (no -run)");
+            ps4_trace("[args] Normal start -> frontend");
         }
     }
 #else
@@ -208,11 +208,14 @@ int main(int argc, char **argv) {
     int headless = 0;
     const char *args = getenv("SC2_ARGS");
     int lobby = args && !strcmp(args, "-lobby");
+    int menu = args && !strcmp(args, "-menu");
     int max_frames = 0;
 
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--lobby")) {
             lobby = 1;
+        } else if (!strcmp(argv[i], "--menu")) {
+            menu = 1;
         } else if (strcmp(argv[i], "--headless") == 0) {
             headless = 1;
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
@@ -241,9 +244,16 @@ int main(int argc, char **argv) {
         }
     }
 #endif
-    int boot = lobby ? 2 : sc2_es_boot_match(root_dir);
-    lobby = boot == 2;
-    if (lobby && headless) return 1;
+    if (!lobby && !headless && !max_frames && !screenshot && (!args || !*args))
+        menu = 1;
+#ifdef __PS4__
+    /* Older packages saved a Melee map for the next boot. Keep it as a lobby preset. */
+    if (args && !strncmp(args, "-run Melee/", 11) && access("/data/sc2/legacy_lockstep.flag", F_OK))
+        menu = 1;
+#endif
+    int boot = (menu || lobby) ? 0 : sc2_es_boot_match(root_dir);
+    if (boot == 2) lobby = 1;
+    if ((menu || lobby) && headless) return 1;
     if (boot < 0) {
 #ifdef __PS4__
         /* Keep the saved launch selection for the next attempt. */
@@ -257,10 +267,11 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    if (lobby) {
-        if (sc2_run_lobby(root_dir) < 0) {
+    if (menu || lobby) {
+        int selected = sc2_frontend(root_dir, lobby);
+        if (selected <= 0) {
             hal_shutdown();
-            return 1;
+            return selected < 0;
         }
     }
 

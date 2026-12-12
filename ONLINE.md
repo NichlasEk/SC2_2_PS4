@@ -28,3 +28,11 @@ Set ES_REMOTE to skip entering the name again. The bridge verifies the certifica
 The Linux pair reached turn 100 with identical input digests in LAN and local TLS tests. The TLS run used room 4070, seed 834309193 and digest c6a28f3c. The startup fingerprint covers the map path and three map files. Neither check proves identical simulation state. Run the [network checks](tests/MULTIPLAYER.md), the invite variant with SC2_TEST_INVITE=1 and EUTHERSPHERE_MODE=1v1, and `python3 tests/eutherport_online.py`.
 
 The [physical PS4 host test](tests/MULTIPLAYER.md) reached gameplay against Linux on Alpha 1. Before a wider beta, verify Linux hosting for a PS4 guest, PS4 versus PS4, long matches across separate networks, packet loss and disconnect handling. Test the container build and certificate renewal. Add reconnect, rematch and public-service abuse controls. Review distribution contents before publishing any artifacts.
+
+## Alpha 3 shared menu
+
+Start the Linux build with `build-gcc/sc2_recomp --menu` or use `python3 tools/play-online.py host --menu` to start a local relay too. Use lan instead of host if a relay already exists. On PS4 select Main menu in EutherPort. An existing saved Melee selection opens this menu with that map preset unless legacy_lockstep.flag exists. A saved -lobby still goes directly to multiplayer. Explicit -run Campaign/... arguments still start missions directly.
+
+Up/down chooses Campaign or Multiplayer. Left/right toggles menu music. Confirm with Cross or Enter. Circle or Escape returns from a submenu or exits at the top. In Campaign use left/right to change pages. Each selected mission starts fresh. This version has no automatic campaign progression. Restart after gameplay to return to the frontend.
+
+The Linux test launched The Outlaws from Base.SC2Maps and reached the playable map. Two Linux clients selected Multiplayer and matched turn 100 input digest d3c9dd74. Other campaign missions and the new menu on physical PS4 still need playtesting.

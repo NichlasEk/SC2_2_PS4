@@ -19,6 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = ["host", "lan", "online", "bridge", "relay"]
     parser.add_argument("mode", choices=modes, nargs="?")
+    parser.add_argument("--menu", action="store_true", help="Open the campaign and multiplayer menu")
     parser.add_argument("--remote", default=os.environ.get("ES_REMOTE"))
     parser.add_argument("--ca", help="Private pilot CA file")
     args = parser.parse_args()
@@ -35,7 +36,7 @@ def main():
         for path in (GAME, DATA / "Versions/Base15405/SC2.exe"):
             if not path.is_file():
                 parser.error(f"Saknar {path}")
-        if not any((DATA / "Maps/Melee").glob("*.SC2Map/MapInfo")):
+        if not args.menu and not any((DATA / "Maps/Melee").glob("*.SC2Map/MapInfo")):
             parser.error("Installera konverterade Melee-kartor först")
 
     env = os.environ.copy()
@@ -77,7 +78,7 @@ def main():
         if not play:
             print("Redo för PS4. Avsluta med Ctrl+C.", flush=True)
             return child.wait()
-        return subprocess.call([GAME, "--lobby", DATA], cwd=ROOT, env=env)
+        return subprocess.call([GAME, "--menu" if args.menu else "--lobby", DATA], cwd=ROOT, env=env)
     finally:
         if child and child.poll() is None:
             child.terminate()

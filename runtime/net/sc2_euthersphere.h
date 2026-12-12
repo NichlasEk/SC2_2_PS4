@@ -53,6 +53,7 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *selection, sc2_es_wa
 const char *sc2_es_pair_error(void);
 int sc2_es_boot_match(const char *root);
 void sc2_es_init(void);
+void sc2_es_start_offline(void);
 void sc2_es_pump(void);
 void sc2_es_maybe_hook_netsession(struct RecompCpu *cpu);
 void sc2_es_netsession_dispatch(struct RecompCpu *cpu, uint32_t slot);

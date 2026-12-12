@@ -322,6 +322,13 @@ static int connect_now(void) {
     return 0;
 }
 
+/* A launcher may supply a default relay even for a solo launch. */
+void sc2_es_start_offline(void) {
+    g_es_inited = 1;
+    g_es_match_mode = 0;
+    g_es_env_mode = g_es_env_race = -1;
+}
+
 void sc2_es_init(void) {
     if (g_es_inited) return;
     g_es_inited = 1;
@@ -344,8 +351,8 @@ int sc2_es_toggle_connect(void) {
         ls_reset_session();
         g_boot_role = BOOT_NONE;
         g_es_env_mode = g_es_env_race = -1;
-    g_es_match_mode = g_es_match_requested = 0;
-    g_invite = g_join_code = g_manual_ready = 0;
+        g_es_match_mode = g_es_match_requested = 0;
+        g_invite = g_join_code = g_manual_ready = 0;
         g_boot_confirmed = g_boot_poll_rooms = 0;
         strcpy(g_game_id, "sc2-wol");
         es_log("[euthersphere] Disconnected");

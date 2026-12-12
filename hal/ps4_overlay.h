@@ -24,44 +24,7 @@ static int      g_ovl_dirty = 1;        /* 1 = redraw RGBA buffer */
 static char     g_ovl_status[64] = "";  /* feedback line (e.g. "SAVED! RESTART TO APPLY") */
 static int      g_ovl_status_ttl = 0;
 
-typedef struct {
-    const char *label;
-    const char *arg; /* NULL = Main Menu (empty sc2_args.txt) */
-} Sc2MapEntry;
-
-static const Sc2MapEntry g_sc2_builtin_maps[] = {
-    { "00 MAIN MENU (NORMAL START)",   NULL                          },
-    { "01 LIBERATION DAY (TRAYNOR01)", "Campaign/TRaynor01.SC2Map"   },
-    { "02 THE OUTLAWS (TRAYNOR02)",    "Campaign/TRaynor02.SC2Map"   },
-    { "03 ZERO HOUR (TRAYNOR03)",      "Campaign/TRaynor03.SC2Map"   },
-    { "04A EVACUATION (THANSON01)",    "Campaign/THanson01.SC2Map"   },
-    { "04B SMASH N GRAB (TTYCHUS01)",  "Campaign/TTychus01.SC2Map"   },
-    { "05 OUTBREAK (THANSON02)",       "Campaign/THanson02.SC2Map"   },
-    { "06 DEVILS PLAYGRND (TTOSH01)",  "Campaign/TTosh01.SC2Map"     },
-    { "07 TRAIN ROBBERY (THORNER01)",  "Campaign/THorner01.SC2Map"   },
-    { "08 WELCOME JUNGLE (TTOSH02)",   "Campaign/TTosh02.SC2Map"     },
-    { "09 CUTTHROAT (THORNER02)",      "Campaign/THorner02.SC2Map"   },
-    { "10 THE DIG (TTYCHUS02)",        "Campaign/TTychus02.SC2Map"   },
-    { "11A SAFE HAVEN (THANSON03A)",   "Campaign/THanson03A.SC2Map"  },
-    { "11B HAVENS FALL (THANSON03B)",  "Campaign/THanson03B.SC2Map"  },
-    { "12A GHOST CHANCE (TTOSH03A)",   "Campaign/TTosh03A.SC2Map"    },
-    { "12B BREAKOUT (TTOSH03B)",       "Campaign/TTosh03B.SC2Map"    },
-    { "13 ENGINE DESTR (THORNER03)",   "Campaign/THorner03.SC2Map"   },
-    { "14 MEDIA BLITZ (THORNER04)",    "Campaign/THorner04.SC2Map"   },
-    { "15 SECRET SHROUD (THORNER05S)", "Campaign/THorner05S.SC2Map"  },
-    { "16 MOEBIUS FACTR (TTYCHUS03)",  "Campaign/TTychus03.SC2Map"   },
-    { "17 SUPERNOVA (TTYCHUS04)",      "Campaign/TTychus04.SC2Map"   },
-    { "18 MAW OF VOID (TTYCHUS05)",    "Campaign/TTychus05.SC2Map"   },
-    { "19 WHISPERS DOOM (TZERATUL01)", "Campaign/TZeratul01.SC2Map"  },
-    { "20 SINISTER TURN (TZERATUL02)", "Campaign/TZeratul02.SC2Map"  },
-    { "21 ECHOES FUTURE (TZERATUL03)", "Campaign/TZeratul03.SC2Map"  },
-    { "22 UTTER DARKNSS (TZERATUL04)", "Campaign/TZeratul04.SC2Map"  },
-    { "23 GATES OF HELL (TVALERIAN1)", "Campaign/TValerian01.SC2Map" },
-    { "24A BELLY BEAST (TVALERIAN2A)", "Campaign/TValerian02A.SC2Map"},
-    { "24B SHATTER SKY (TVALERIAN2B)", "Campaign/TValerian02B.SC2Map"},
-    { "25 ALL IN FINAL (TVALERIAN03)", "Campaign/TValerian03.SC2Map" },
-};
-#define SC2_BUILTIN_MAP_COUNT ((int)(sizeof(g_sc2_builtin_maps) / sizeof(g_sc2_builtin_maps[0])))
+#include "campaign.h"
 #define SC2_MAX_MAPS 96
 #define SC2_MAX_MELEE_SCAN 48
 

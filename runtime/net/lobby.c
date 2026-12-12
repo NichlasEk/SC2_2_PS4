@@ -3,6 +3,8 @@
 #include "pixel_text.h"
 #include "recomp_hal.h"
 
+#include "campaign.h"
+#include <math.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -139,7 +141,7 @@ static int maps_at(const char *root, char names[][64]) {
     return count;
 }
 
-int sc2_run_lobby(const char *root) {
+static int multiplayer(const char *root) {
     char maps[64][64], code[] = "1000", map_text[32];
     int count = maps_at(root, maps), map = 0, route = 0, cursor = 0, digit = -1, result = 0;
     for (int i = 0; i < count; ++i)
@@ -153,12 +155,6 @@ int sc2_run_lobby(const char *root) {
     setenv("SC2_ARGS", "", 1);
     sc2_es_selection_t pick = {0};
     const char *error = count ? "" : "NO CONVERTED MELEE MAPS FOUND";
-    screen = malloc(LB_W * LB_H * sizeof(*screen));
-    if (!screen || hal_lobby_begin() < 0) {
-        free(screen);
-        return -1;
-    }
-    quit = 0;
     while (!quit) {
         int host = route % 2 == 0;
         base("PLAY WITH A FRIEND");
@@ -257,7 +253,219 @@ int sc2_run_lobby(const char *root) {
         }
     }
 done:
-    hal_lobby_end();
-    free(screen);
     return quit ? -1 : result;
+}
+
+/* Bake the planet once. Only the star field moves while the menu is idle. */
+static void sky(uint32_t *background) {
+    for (int y = 0; y < LB_H; y++)
+        for (int x = 0; x < LB_W; x++) {
+            float u = (x - 538) / 145.f, v = (y - 231) / 145.f;
+            float r = sqrtf(u * u + v * v);
+            float glow = 1.f / (1.f + 20.f * fabsf(r - 1.f));
+            float sun = fmaxf(0.f, -0.61f * u - 0.78f * v);
+            float light = glow * (0.14f + sun);
+            float a = 4, b = 11, c = 25;
+            if (r < 1.f) {
+                float depth = sqrtf(1.f - r * r);
+                float stripe = sinf(82.f * v + 21.f * u + 6.f * depth + 1.6f * sinf(31.f * u + 8.f * v));
+                float day = fmaxf(0.f, sun - 1.10f * depth) * (0.8f + stripe * 0.14f);
+                a += day * 43;
+                b += day * 102;
+                c += day * 145;
+            } else {
+                float band = 1.f / (1.f + fabsf(y - 225 + 0.38f * x) / 30.f);
+                a += band * 9;
+                b += band * 18;
+                c += band * 31;
+            }
+            background[y * LB_W + x] =
+                RGB(fminf(255, a + light * 99), fminf(255, b + light * 159), fminf(255, c + light * 199));
+        }
+}
+
+static void backdrop(const uint32_t *background) {
+    memcpy(screen, background, LB_W * LB_H * sizeof(*screen));
+    uint32_t t = hal_get_time_ms();
+    for (unsigned i = 1; i < 470; i++) {
+        unsigned n = i * 2654435761u;
+        n ^= n >> 16;
+        n *= 0x85ebca6bu;
+        n ^= n >> 13;
+        int x = (n % 640 + t / (110 + i % 5 * 61)) % 640, y = (n >> 12) % 360;
+        if ((x - 538) * (x - 538) + (y - 231) * (y - 231) < 146 * 146)
+            continue;
+        int glow = 45 + (n >> 25);
+        box(x, y, 1, 1, RGB(glow, glow + 18, glow + 41));
+        if (i % 39 == 0) {
+            box(x - 1, y, 3, 1, BLUE);
+            box(x, y - 1, 1, 3, ICE);
+        }
+    }
+}
+
+/* A quiet four-chord loop generated locally; the HAL copies the PCM. */
+static uint32_t score(void) {
+    static const float notes[][4] = {{110, 164.81f, 220, 329.63f},
+                                     {87.31f, 130.81f, 220, 261.63f},
+                                     {130.81f, 196, 261.63f, 392},
+                                     {98, 146.83f, 220, 293.66f}};
+    enum { rate = 16000, bar = rate * 4 };
+    int16_t *pcm = malloc(4 * bar * sizeof(*pcm));
+    if (!pcm)
+        return 0;
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < bar; i++) {
+            float t = (float)i / rate;
+            float env = fminf(1.f, fminf(t, 4.f - t) * 1.5f);
+            float s = 0;
+            for (int k = 0; k < 4; k++) {
+                float phase = 6.2831853f * notes[j][k] * (t - 0.43f * k);
+                if (phase > 0)
+                    s += sinf(phase) * fminf(1.f, (t - 0.43f * k) * 4.f) / (k + 1);
+            }
+            pcm[j * bar + i] = (int16_t)(1900 * s * env);
+        }
+    }
+    uint32_t id = hal_audio_create_buffer(rate, 1, 16);
+    if (id)
+        hal_audio_upload_pcm(id, (const uint8_t *)pcm, 4 * bar * sizeof(*pcm));
+    free(pcm);
+    return id;
+}
+
+static int installed(const char *root, const char *file) {
+    char path[1024];
+    int n = snprintf(path, sizeof(path), "%s/%s", root, file);
+    if (n < 0 || (size_t)n >= sizeof(path))
+        return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    fclose(f);
+    return 1;
+}
+
+static int campaign(const char *root, const uint32_t *background) {
+    int available[SC2_BUILTIN_MAP_COUNT], count = 0, pos = 0;
+    int archive = installed(root, "Campaigns/Liberty.SC2Campaign/Base.SC2Maps");
+    for (int i = 1; i < SC2_BUILTIN_MAP_COUNT; i++) {
+        char file[128];
+        snprintf(file, sizeof(file), "Maps/%s", g_sc2_builtin_maps[i].arg);
+        if (archive || installed(root, file))
+            available[count++] = i;
+    }
+    while (!quit) {
+        backdrop(background);
+        label(34, 28, 1, "WINGS OF LIBERTY    /    CAMPAIGN", SEA);
+        label(34, 53, 3, "SELECT MISSION", ICE);
+        int start = (pos / 7) * 7;
+        char line[80];
+        snprintf(line, sizeof(line), "%02d / %02d", count ? pos + 1 : 0, count);
+        label(512, 57, 2, line, BLUE);
+        for (int i = start; i < count && i < start + 7; i++) {
+            int y = 93 + (i - start) * 30;
+            box(34, y, 431, 27, i == pos ? RGB(19, 80, 109) : RGB(9, 28, 47));
+            if (i == pos)
+                box(34, y, 4, 27, SEA);
+            label(48, y + 7, 2, g_sc2_builtin_maps[available[i]].label, i == pos ? ICE : DIM);
+        }
+        if (!count)
+            label(34, 113, 2, "NO CAMPAIGN MAPS FOUND", GOLD);
+        label(34, 316, 1, "UP/DOWN MISSION    LEFT/RIGHT PAGE    " ACTION " LAUNCH    " BACK " BACK", ICE);
+        label(34, 336, 1, "MISSIONS START FROM THE BEGINNING", DIM);
+        int k = frame();
+        if (k == LB_BACK)
+            break;
+        if (count) {
+            if (k == LB_DOWN || k == LB_UP)
+                pos = (pos + count + (k == LB_UP ? -1 : 1)) % count;
+            if (k == LB_RIGHT)
+                pos = start + 7 < count ? start + 7 : 0;
+            if (k == LB_LEFT)
+                pos = start ? start - 7 : ((count - 1) / 7) * 7;
+            if (k == LB_OK) {
+                snprintf(line, sizeof(line), "-run %s", g_sc2_builtin_maps[available[pos]].arg);
+                if (setenv("SC2_ARGS", line, 1))
+                    return -1;
+                sc2_es_start_offline();
+                box(34, 306, 400, 44, RGB(7, 21, 36));
+                label(46, 318, 2, "LOADING MISSION...", SEA);
+                hal_lobby_frame(screen);
+                return 1;
+            }
+        }
+        struct timespec delay = {0, 20000000};
+        nanosleep(&delay, NULL);
+    }
+    return 0;
+}
+
+int sc2_frontend(const char *root, int start_in_lobby) {
+    const size_t bytes = LB_W * LB_H * sizeof(*screen);
+    screen = malloc(bytes);
+    uint32_t *background = malloc(bytes);
+    if (!screen || !background || hal_lobby_begin() < 0) {
+        free(background);
+        free(screen);
+        return -1;
+    }
+    quit = 0;
+    int selected = start_in_lobby, result = 0;
+    uint32_t music = 0;
+    if (start_in_lobby)
+        result = multiplayer(root);
+    if (!quit && !result) {
+        sky(background);
+        music = score();
+        if (music)
+            hal_audio_play(music, 1);
+    }
+    int sound = music != 0;
+    while (!quit && !result) {
+        backdrop(background);
+        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 03", SEA);
+        label(40, 70, 4, "STARCRAFT II", ICE);
+        label(42, 113, 2, "WINGS OF LIBERTY", BLUE);
+        for (int i = 0; i < 2; i++) {
+            int y = 164 + i * 56;
+            box(40, y, 296, 49, selected == i ? RGB(16, 71, 99) : RGB(9, 29, 48));
+            if (selected == i)
+                box(40, y, 4, 49, SEA);
+            label(57, y + 10, 2, i ? "MULTIPLAYER" : "CAMPAIGN", selected == i ? ICE : DIM);
+            label(57, y + 33, 1,
+                  i ? "1V1    /    ROOM CODE OR OPEN MATCH" : "SINGLE PLAYER    /    MISSION SELECT",
+                  selected == i ? SEA : DIM);
+            if (selected == i)
+                label(308, y + 17, 2, ">", SEA);
+        }
+        box(40, 305, 560, 1, RGB(54, 91, 117));
+        label(41, 324, 1, "UP/DOWN SELECT    " ACTION " OPEN    " BACK " EXIT", ICE);
+        if (music)
+            label(440, 324, 1, sound ? "LEFT/RIGHT MUSIC ON" : "LEFT/RIGHT MUSIC OFF", BLUE);
+        int k = frame();
+        if (k == LB_BACK)
+            break;
+        if (k == LB_UP || k == LB_DOWN)
+            selected ^= 1;
+        if (music && (k == LB_LEFT || k == LB_RIGHT)) {
+            sound = !sound;
+            if (sound)
+                hal_audio_play(music, 1);
+            else
+                hal_audio_stop(music);
+        }
+        if (k == LB_OK)
+            result = selected ? multiplayer(root) : campaign(root, background);
+        struct timespec delay = {0, 20000000};
+        nanosleep(&delay, NULL);
+    }
+    if (music) {
+        hal_audio_stop(music);
+        hal_audio_destroy_buffer(music);
+    }
+    hal_lobby_end();
+    free(background);
+    free(screen);
+    return result;
 }

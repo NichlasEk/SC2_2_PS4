@@ -6,5 +6,5 @@ enum { LB_W = 640, LB_H = 360 };
 int hal_lobby_begin(void);
 int hal_lobby_frame(const uint32_t *rgba);
 void hal_lobby_end(void);
-int sc2_run_lobby(const char *root);
+int sc2_frontend(const char *root, int start_in_lobby);
 #endif
