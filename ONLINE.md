@@ -139,3 +139,14 @@ The PS4 watchdog now records the latest game fiber import separately from
 the main thread's wait. This is a last-seen location, not a stack trace.
 Retest fresh Simple64 matches before rematches. The relationship between
 the missing synchronization and the console stalls is still unconfirmed.
+
+### Physical PS4 and Linux rematch, 2026-12-12
+
+Alpha 4c (be7bb86) passed one fresh Simple64 launch followed by one
+host-initiated rematch. The installed PS4 package matched SHA-256
+`e3273f2bbd3fdf94d0d4a3ed6cb5d304612d573eb57a2a9cfebcb45868be5c36`.
+The PS4 host left the first match at turn 1936 to request Rematch. Linux
+automatically joined the new room. The player confirmed gameplay on PS4
+and the relay reached turn 391 with both players and zero reported desyncs.
+The PS4 crash log was unchanged through the initial rematch check.
+This single run does not establish repeatability or isolate the earlier fault.
