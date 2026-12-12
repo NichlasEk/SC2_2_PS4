@@ -1,5 +1,6 @@
 #include "recomp_hal.h"
 #include "lobby.h"
+#include "ps4_diagnostics.h"
 #include "ps4_overlay.h"
 #include "sc2_audio_sortie.h"
 
@@ -1021,6 +1022,8 @@ void hal_sc2_get_cursor(int *x, int *y) {
     if (y) *y = g_mouse_y;
 }
 
+int hal_sc2_fps_enabled(void) { return g_ovl_fps_hud; }
+
 int hal_sc2_overlay_render(uint32_t *rgba, int w, int h, float fps, float ms) {
     if (!rgba || w <= 0 || h <= 0) return 0;
     return ovl_render_rgba(rgba, w, h, fps, ms);
@@ -1226,7 +1229,7 @@ int __wrap_pthread_once(pthread_once_t *once_control, void (*init_routine)(void)
 
 /* Only forward shader compilation breadcrumbs. Draw calls also use this logger. */
 void __wrap_vk_ps4_log(const char *fmt, ...) {
-    if (!fmt || strncmp(fmt, "compile_shader:", sizeof("compile_shader:") - 1) != 0)
+    if (!ps4_debug_enabled || !fmt || strncmp(fmt, "compile_shader:", sizeof("compile_shader:") - 1) != 0)
         return;
 
     char message[160];

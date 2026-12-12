@@ -155,7 +155,12 @@ static void journal_defaut(const char *fmt, ...)
     va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); putchar('\n'); fflush(stdout);
 }
 d3dv_journal_fn d3dv_journal = journal_defaut;
+#ifdef __PS4__
+#include "ps4_diagnostics.h"
+#define LOG(...) do { if (ps4_debug_enabled) d3dv_journal(__VA_ARGS__); } while (0)
+#else
 #define LOG(...) d3dv_journal(__VA_ARGS__)
+#endif
 
 /* ---- chargement dynamique ------------------------------------------------- */
 static PFN_vkGetInstanceProcAddr gipa;
@@ -1649,7 +1654,7 @@ typedef struct {
 static ps4_perf_t g_ps4_perf;
 /* Compare draw timer overhead in the same scene. Keep normal telemetry on
  * each reported frame in both modes. Update the switch once per Present. */
-static int ps4_time_draws = 1;
+static int ps4_time_draws;
 enum { TIMING_START = 1400, TIMING_BLOCK = 100, TIMING_END = 1800 };
 
 static int full_draw_timing(uint64_t frame)
@@ -2949,13 +2954,14 @@ static int ps4_swapchain_present(int id) {
     if (!ps4_swapchain_init() || id < 0 || id >= V.nc) return soumettre();
     extern void hal_sc2_get_cursor(int *x, int *y) __attribute__((weak));
     extern int  hal_sc2_overlay_render(uint32_t *rgba, int w, int h, float fps, float ms) __attribute__((weak));
+    extern int hal_sc2_fps_enabled(void);
     static uint64_t s_hud_t0 = 0;
     static uint32_t s_hud_frames = 0;
     static float    s_hud_fps = 0.0f, s_hud_ms = 0.0f;
-    {
+    if (hal_sc2_fps_enabled()) {
         uint64_t now_us = sceKernelGetProcessTime();
         if (!s_hud_t0) s_hud_t0 = now_us;
-        s_hud_frames++;
+        else s_hud_frames++;
         uint64_t dt_us = now_us - s_hud_t0;
         if (dt_us >= 400000ull) {
             s_hud_ms  = (float)dt_us / ((float)s_hud_frames * 1000.0f);
@@ -2963,6 +2969,9 @@ static int ps4_swapchain_present(int id) {
             s_hud_t0 = now_us;
             s_hud_frames = 0;
         }
+    } else {
+        s_hud_t0 = s_hud_frames = 0;
+        s_hud_fps = s_hud_ms = 0.0f;
     }
     int ovl_state = (P4.ovl_pipe && P4.ovl_map && P4.ovl_view && hal_sc2_overlay_render)
                   ? hal_sc2_overlay_render((uint32_t *)P4.ovl_map, (int)PS4_OVL_W, (int)PS4_OVL_H, s_hud_fps, s_hud_ms)
@@ -3071,7 +3080,7 @@ D3DV_RT_FN(int, d3dv_present)(int id, const char *chemin, double moy[3])
         uint32_t now_ms = hal_get_time_ms ? hal_get_time_ms() : 0u;
         /* Always flip at full speed (60 FPS for intro video, loading screens, and menus). */
         uint32_t interval_ms = 0u;
-        if (V.n_present <= 5 || V.n_present == 20 || (V.n_present % 250) == 0) {
+        if (ps4_debug_enabled && (V.n_present <= 5 || V.n_present == 20 || (V.n_present % 250) == 0)) {
             LOG("[VK-PS4] present #%llu (npipe=%d, reels=%llu, dt=%u)",
                 (unsigned long long)V.n_present, R.npipe, (unsigned long long)R.n_reels, now_ms - s_ps4_last_flip);
             if ((V.n_present % 500) == 0) {
@@ -3092,7 +3101,7 @@ D3DV_RT_FN(int, d3dv_present)(int id, const char *chemin, double moy[3])
             terrain_mark = ps4_layer_probe ? terrain_mark + 1 : 0;
             terrain_draws = 0;
         }
-        if (!ps4_layer_probe && V.n_present % 25 == 0) {
+        if (ps4_debug_enabled && !ps4_layer_probe && V.n_present % 25 == 0) {
             ps4_layer_probe = unlink("/data/sc2/layer-probe.flag") == 0;
         }
         if (ps4_scene_capture && id >= 0 && id < V.nc) {
@@ -3124,8 +3133,10 @@ D3DV_RT_FN(int, d3dv_present)(int id, const char *chemin, double moy[3])
         } else {
             r = soumettre();
         }
-        ps4_timing_window(V.n_present, g_ps4_perf.draws);
-        double pnow = maintenant_ms();
+        if (ps4_fps_sampling && (V.n_present == 1 || V.n_present % 250 == 0))
+            ps4_fps_sample(V.n_present, sceKernelGetProcessTime());
+        if (ps4_debug_enabled) ps4_timing_window(V.n_present, g_ps4_perf.draws);
+        double pnow = ps4_debug_enabled ? maintenant_ms() : 0.0;
         double frame_ms = g_ps4_perf.last_present_ms > 0.0 ? (pnow - g_ps4_perf.last_present_ms) : 0.0;
         g_ps4_perf.last_present_ms = pnow;
         extern uint64_t sc2_take_frame_compile_us(void);
@@ -3136,7 +3147,7 @@ D3DV_RT_FN(int, d3dv_present)(int id, const char *chemin, double moy[3])
                 (unsigned long long)compile_us, (unsigned long long)g_ps4_perf.queue_idle_us,
                 (unsigned long long)g_ps4_perf.flip_us);
         }
-        int log_perf = (R.npipe >= 10) ? ((V.n_present % 25) == 0) : ((V.n_present % 250) == 0);
+        int log_perf = ps4_debug_enabled && V.n_present % (R.npipe >= 10 ? 25 : 250) == 0;
         extern uint64_t vk_ps4_take_upload_coords_saved(void);
         uint64_t upload_coords_saved = vk_ps4_take_upload_coords_saved();
         if (log_perf && frame_ms > 0.0)
@@ -4846,7 +4857,7 @@ D3DV_RT_FN(int, d3dv_dessiner)(const d3dv_dessin *d)
     int r = -1;
 #ifdef __PS4__
     extern volatile int g_ps4_draw_stage;
-    const int measure_backend = V.n_present % 25 == 24;
+    const int measure_backend = ps4_debug_enabled && V.n_present % 25 == 24;
     uint64_t stamp[9], constants_end, vertices_end;
     uint32_t submissions_before, reserve_submissions;
     if (measure_backend) stamp[0] = sceKernelGetProcessTime();

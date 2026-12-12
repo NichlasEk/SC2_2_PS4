@@ -1,5 +1,8 @@
 #include "sc2_host.h"
 #include <unistd.h>
+#ifdef __PS4__
+#include "ps4_diagnostics.h"
+#endif
 
 uintptr_t g_hote_delta = 0;
 static __thread RecompCpu *g_active_cpu = NULL;
@@ -19,10 +22,11 @@ void sc2_log(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
 #ifdef __PS4__
-    extern void ps4_trace(const char *msg);
     char buf[512];
-    vsnprintf(buf, sizeof(buf), fmt, ap);
-    ps4_trace(buf);
+    if (ps4_debug_enabled) {
+        vsnprintf(buf, sizeof(buf), fmt, ap);
+        ps4_trace(buf);
+    }
 #else
     vfprintf(stderr, fmt, ap);
     fprintf(stderr, "\n");
@@ -40,11 +44,10 @@ void sc2_stop(int code, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
 #ifdef __PS4__
-    extern void ps4_trace(const char *msg);
     char buf[512];
     int n = snprintf(buf, sizeof(buf), "[sc2-d3d9 STOP %d] ", code);
     if (n > 0 && n < (int)sizeof(buf)) vsnprintf(buf + n, sizeof(buf) - (size_t)n, fmt, ap);
-    ps4_trace(buf);
+    ps4_fatal(buf);
 #else
     fprintf(stderr, "[sc2-d3d9 STOP %d] ", code);
     vfprintf(stderr, fmt, ap);

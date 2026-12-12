@@ -12,21 +12,10 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <orbis/libkernel.h>
-static int g_ps4_debug_log = 0;
-static int g_ps4_log_fd = -1;
-void ps4_trace(const char *msg) {
-    if (!g_ps4_debug_log || !msg) return;
-    if (g_ps4_log_fd < 0) {
-        g_ps4_log_fd = open("/data/sc2/recomp.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
-    }
-    if (g_ps4_log_fd >= 0) {
-        size_t n = strlen(msg);
-        if (n) (void)write(g_ps4_log_fd, msg, n);
-        (void)write(g_ps4_log_fd, "\n", 1);
-    }
-}
+#include "ps4_diagnostics.h"
 void ps4_log_memory(const char *event)
 {
+    if (!ps4_debug_enabled) return;
     size_t flexible = 0, largest = 0;
     off_t offset = 0;
     int fr = sceKernelAvailableFlexibleMemorySize((size_t)&flexible);
@@ -60,7 +49,7 @@ static void ps4_wd_sigusr1(int sig) {
              (unsigned long)bt[3], (unsigned long)bt[4], (unsigned long)bt[5],
              (unsigned long)bt[6], (unsigned long)bt[7], (unsigned long)bt[8],
              (unsigned long)bt[9]);
-    ps4_trace(m);
+    ps4_fault(m);
 }
 static void *ps4_hang_watchdog_thread(void *arg) {
     (void)arg;
@@ -88,7 +77,7 @@ static void *ps4_hang_watchdog_thread(void *arg) {
                          "[WATCHDOG] HANG frame=%llu stalled=%ds phase=%s flip=%s draw_stage=%d detail=0x%08x ret=0x%08x",
                          (unsigned long long)cur, stalled_sec, ph ? ph : "?", fl ? fl : "?",
                          g_ps4_draw_stage, (unsigned)g_ps4_wd_detail, (unsigned)g_ps4_wd_ret);
-                ps4_trace(m);
+                ps4_fault(m);
                 if (stalled_sec == 24) {
                     pthread_kill(g_recomp_main_thread, SIGUSR1);
                 }
@@ -107,7 +96,7 @@ static void ps4_crash_sig(int sig) {
              sig, recomp_cur_tid(), (unsigned long long)g_ps4_wd_frame,
              g_ps4_draw_stage, (unsigned)g_mt_active_job, g_mt_worker_in,
              g_ps4_wd_phase ? g_ps4_wd_phase : "?");
-    ps4_trace(m0);
+    ps4_fatal(m0);
     recomp_dump_call_ring();
     void **fp = (void **)__builtin_frame_address(0);
     uintptr_t bt[6] = { 0 };
@@ -122,7 +111,7 @@ static void ps4_crash_sig(int sig) {
              sig, g_ps4_draw_stage, (void *)&ps4_crash_sig,
              (unsigned long)bt[0], (unsigned long)bt[1], (unsigned long)bt[2],
              (unsigned long)bt[3], (unsigned long)bt[4], (unsigned long)bt[5]);
-    ps4_trace(m);
+    ps4_fault(m);
     _exit(128 + sig);
 }
 #endif
@@ -140,17 +129,16 @@ extern void recomp_set_game_root(const char *root);
 int main(int argc, char **argv) {
     g_recomp_main_thread = pthread_self();
 #ifdef __PS4__
-    g_ps4_debug_log = 1;
-    unlink("/data/sc2/recomp.log");
+    ps4_diagnostics_init();
     signal(SIGSEGV, ps4_crash_sig);
     signal(SIGBUS,  ps4_crash_sig);
     signal(SIGILL,  ps4_crash_sig);
     signal(SIGABRT, ps4_crash_sig);
     signal(SIGUSR1, ps4_wd_sigusr1);
-    if (freopen("/data/sc2/stderr.log", "w", stderr)) {
+    if (ps4_debug_enabled && freopen("/data/sc2/stderr.log", "w", stderr)) {
         setvbuf(stderr, NULL, _IONBF, 0);
     }
-    if (freopen("/data/sc2/stdout.log", "w", stdout)) {
+    if (ps4_debug_enabled && freopen("/data/sc2/stdout.log", "w", stdout)) {
         setvbuf(stdout, NULL, _IONBF, 0);
     }
     ps4_trace("[1] SC2 main() entered");
@@ -165,7 +153,7 @@ int main(int argc, char **argv) {
     recomp_set_game_root(root_dir);
 #ifdef SC2_PS4_LOW720
     if (setenv("SC2_GPU_PROFIL", "low720", 1) != 0) {
-        ps4_trace("[quality] Low720Explicit: cannot select profile");
+        ps4_fault("[quality] Low720Explicit: cannot select profile");
         return 1;
     }
     ps4_trace("[quality] Low720Explicit selected");
@@ -304,7 +292,8 @@ int main(int argc, char **argv) {
     if (!cpu.mem) {
         cpu.mem_size = 512u * 1024u * 1024u;
         cpu.mem = (uint8_t *)calloc(1, cpu.mem_size);
-        ps4_trace(cpu.mem ? "[2] arena OK: 512 MB calloc" : "[2-ERR] arena FAILED");
+        if (cpu.mem) ps4_trace("[2] arena OK: 512 MB calloc");
+        else ps4_fault("[2-ERR] arena FAILED");
     }
 #else
     cpu.mem = (uint8_t *)calloc(1, cpu.mem_size);
@@ -347,7 +336,7 @@ int main(int argc, char **argv) {
     uint32_t entry = 0;
     if (recomp_load_pe_ex(&cpu, exe_path, 0, &entry) != 0) {
 #ifdef __PS4__
-        ps4_trace("[3-ERR] recomp_load_pe_ex FAILED");
+        ps4_fault("[3-ERR] recomp_load_pe_ex FAILED");
 #endif
         fprintf(stderr, "[recomp] Failed to load %s\n", exe_path);
         hal_shutdown();

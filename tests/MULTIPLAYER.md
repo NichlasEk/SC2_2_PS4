@@ -39,3 +39,16 @@ On hardware compare BOOT, Map init and Synced logs on both sides. Move a worker 
 A PS4 host (Protoss) and Linux guest (Terran) entered the same invite room on Simple64_WoL at normal speed. Both confirmed Ready and started with seed 1965791945. The player confirmed gameplay. All 18 shared input digest samples through tick 1700 matched, ending at 3fb9ab1f. Both clients sent and received commands. This covers LAN gameplay with the PS4 hosting.
 
 Alpha 2 removes the green ES SYNC overlay during play. The lockstep test checks that normal play and waiting produce no banner and a deliberate desync still produces a stop warning. Check the in-game view on hardware after installing the new package.
+
+## Alpha 3c quiet PS4 build
+
+With no diagnostic flags, the FPS HUD starts hidden and the game leaves existing recomp.log, stdout.log and stderr.log files untouched. Their contents can be from an earlier build. Use **L3 + R3 → FPS HUD → Cross** to toggle the counter for this session. Close the menu with Circle. A stopped lockstep session still shows its warning. Crash and watchdog reports append to /data/sc2/crash.log.
+
+For a matched performance test, use the same Simple64_WoL map, camera, speed, faction, graphics preset and similar unit counts. Record the HUD state. Use one of these optional modes under /data/sc2/ and restart after changing flags.
+
+- **fps-sample.flag** writes only timing windows to fps.log every 250 presents when used on its own. Skip the first partial window and loading screens. Compare 10 consecutive windows using total frames divided by the sum of each window's frames / fps. The values measure game presents, not physical display refreshes.
+- **debug.flag** enables detailed logging to recomp.log, stdout.log and stderr.log plus draw and worker profiling. Existing profile.flag, scene-probes.flag and layer-probe.flag also enable debug at boot. Start in debug mode before triggering a layer probe during a session.
+
+Remove the flags for a quiet run. No flags are installed by the package. Run `sh tests/ps4_diagnostics.sh` on Linux to test file routing, simulated crash messages, FPS calculations and the PS4 overlay code.
+
+In the 2026-12-12 Alpha 3 LAN match on physical PS4, two 2,500-frame windows ending at presents 6325 and 15275 averaged 51.39 and 47.27 FPS respectively. Workloads varied during play. A comparison with Alpha 3c needs a separate hardware run.

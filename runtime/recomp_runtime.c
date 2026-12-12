@@ -1,7 +1,7 @@
 #ifdef __PS4__
 #include "ps4_guest_profile.h"
 #include <orbis/libkernel.h>
-extern void ps4_trace(const char *msg);
+#include "ps4_diagnostics.h"
 #endif
 #include "recomp_import_handlers.h"
 #include "recomp_cpu.h"
@@ -420,7 +420,7 @@ uint32_t recomp_heap_alloc(RecompCpu *cpu, uint32_t size, int zero_init) {
             extern void ps4_trace(const char *msg);
             char oom[128];
             snprintf(oom, sizeof(oom), "[OOM] requested=%u cursor=0x%08x mem_size=0x%08x", size, g_heap_cursor, cpu->mem_size);
-            ps4_trace(oom);
+            ps4_fault(oom);
         }
 #endif
         return 0;
@@ -1142,7 +1142,7 @@ static __attribute__((noinline)) void dispatch_uncached(RecompCpu *cpu, uint32_t
                  recomp_cur_tid(), addr, cpu->esp,
                  (cpu->esp <= cpu->mem_size - 4u) ? mem_r32(cpu, cpu->esp) : 0u,
                  cpu->eax, cpu->ecx);
-        ps4_trace(um);
+        ps4_fatal(um);
         recomp_dump_call_ring();
     }
 #endif
@@ -1166,7 +1166,7 @@ __attribute__((noinline)) void recomp_call(RecompCpu *cpu, uint32_t addr)
             char bm[200];
             snprintf(bm, sizeof(bm), "[BAD-ESP] tid=%u esp=0x%08x ebp=0x%08x target=0x%08x",
                      recomp_cur_tid(), cpu->esp, cpu->ebp, addr);
-            ps4_trace(bm);
+            ps4_fatal(bm);
         }
 #endif
         recomp_dump_call_ring();
@@ -1539,6 +1539,7 @@ static void *sample_guest_thread(void *arg)
 
 void sc2_ps4_profile_guest(RecompCpu *cpu)
 {
+    if (!ps4_debug_enabled) return;
     static int started;
     if (__atomic_exchange_n(&started, 1, __ATOMIC_RELAXED)) return;
     OrbisPthread thread;

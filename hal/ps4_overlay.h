@@ -17,7 +17,7 @@ static int      g_ovl_es_cursor = 0;    /* 0..6 inside EutherSphere Lobby */
 static int      g_ovl_cursor = 0;
 static int      g_ovl_aspect_43 = 0;    /* kept for hal_ps4_vk.c compat */
 static int      g_ovl_cursor_speed = 1; /* 0 = Slow, 1 = Normal, 2 = Fast */
-static int      g_ovl_fps_hud = 1;      /* 0 = Off, 1 = On (live FPS/ms in top-left) */
+static int      g_ovl_fps_hud = 0;      /* 0 = Off, 1 = On (live FPS/ms in top-left) */
 static int      g_ovl_map_idx = 0;      /* default: 00 Main Menu (Normal Start) */
 static int      g_ovl_gfx_preset = 1;   /* 0 = LOW, 1 = MEDIUM, 2 = HIGH */
 static int      g_ovl_dirty = 1;        /* 1 = redraw RGBA buffer */

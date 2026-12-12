@@ -45,6 +45,7 @@ static const sc2_spv_shader SC2_SHADERS_SPV[1] = { { 0 } };
 #include <orbis/libkernel.h>
 #include <time.h>
 #include "ps4_guest_profile.h"
+#include "ps4_diagnostics.h"
 #ifdef SC2_AUDIO_THREAD
 #include "sc2_audio_int.h"
 #endif
@@ -598,7 +599,7 @@ static uint32_t m_Present(CPU *c, uint32_t s, const uint32_t *a)
         sc2_trace("[D3D9] Present : FRAME n°%u présentée (%s, appelant 0x%08X)", n,
                 d3dv_actif() ? "back buffer Vulkan" : "device factice", rd32(c->esp));
 #ifdef __PS4__
-    if (n == 5u || n == 200u) {
+    if (ps4_debug_enabled && (n == 5u || n == 200u)) {
         extern void ps4_trace(const char *msg);
         char mtbuf[192];
         snprintf(mtbuf, sizeof(mtbuf),
@@ -3119,6 +3120,7 @@ void sc2_worker_checkpoint(void)
 
 void sc2_worker_enter(Sc2WorkerClock *worker, uint32_t tid, uint32_t entry)
 {
+    if (!ps4_debug_enabled) return;
     if (scePthreadGetcpuclockid(scePthreadSelf(), &worker->clock)) {
         sc2_log("[worker-self] tid=%u clock unavailable", tid);
         return;
@@ -3288,7 +3290,7 @@ static __attribute__((noinline)) int sc2_com_call_slow(CPU *c, com_class *k, com
     uint32_t r = m->fn(c, self, a);
 #ifdef __PS4__
     if (m->fn == m_Present) {
-        sample_present(c, entered, sampled, ret);
+        if (ps4_debug_enabled) sample_present(c, entered, sampled, ret);
     } else if (sampled) {
         uint64_t end = sceKernelGetProcessTime();
         if (sample_indexed) {

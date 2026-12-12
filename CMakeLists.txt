@@ -83,6 +83,7 @@ if(CMAKE_CROSSCOMPILING)
     add_executable(sc2_recomp
         ${RECOMP_RUNTIME_SOURCES}
         hal/hal_ps4_vk.c
+        runtime/ps4_diagnostics.c
         hal/ps4_shader_cache.c
     )
 

@@ -1,0 +1,52 @@
+#!/bin/sh
+# Exercise the exact PS4 log routing code on a host, one process per launch.
+set -eu
+cd "$(dirname "$0")/.."
+src=$PWD
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+unset SC2_PROFILE_GUEST
+cat > "$tmp/main.c" <<'C'
+#include "ps4_diagnostics.h"
+#include <assert.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {
+    ps4_diagnostics_init();
+    assert(ps4_debug_enabled == atoi(argv[1]));
+    assert(ps4_fps_sampling == atoi(argv[2]));
+    ps4_trace("routine");
+    ps4_fps_sample(250, 1000000);
+    ps4_fps_sample(500, 6000000);
+    if (argc > 3) {
+        ps4_fault("watchdog");
+        ps4_trace("routine after watchdog");
+        ps4_fatal("simulated crash");
+        ps4_trace("call ring");
+    }
+}
+C
+${CC:-cc} -std=c11 -Wall -Wextra -Werror -Iruntime "-DSC2_DIAG_ROOT=\"$tmp/\"" \
+    runtime/ps4_diagnostics.c "$tmp/main.c" -o "$tmp/diagnostics"
+cd "$tmp"
+./diagnostics 0 0
+test ! -e recomp.log && test ! -e fps.log && test ! -e crash.log || exit 1
+echo previous >recomp.log
+./diagnostics 0 0 fatal
+test "$(cat recomp.log)" = previous
+printf 'watchdog\nsimulated crash\ncall ring\n' > expected
+cmp expected crash.log
+touch fps-sample.flag
+./diagnostics 0 1
+test "$(cat fps.log)" = '[real-fps] #500 avg_ms=20.0 fps=50.00 (frames=250)'
+test "$(cat recomp.log)" = previous
+rm fps-sample.flag
+for flag in debug profile layer-probe scene-probes; do
+    touch "$flag.flag"
+    ./diagnostics 1 0
+    test "$(cat recomp.log)" = routine
+    rm "$flag.flag"
+done
+cmp expected crash.log
+echo "Quiet, crash, watchdog, FPS sampling and debug modes OK"
+${CC:-cc} -std=gnu11 -O1 -ffunction-sections -Wl,--gc-sections "$src/tests/ps4_overlay.c" -o overlay
+./overlay
