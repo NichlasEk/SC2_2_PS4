@@ -238,16 +238,16 @@ int hal_sc2_mix_frames(uint32_t rate) {
     if (!g_audio_running || rate < 8000 || rate > 96000 ||
         __atomic_load_n(&g_pcm_failed, __ATOMIC_RELAXED)) return -1;
     scePthreadMutexLock(&g_audio_mutex);
-    uint32_t queued = g_pcm.write - g_pcm.read;
+    uint32_t frames = sc2_pcm_refill(&g_pcm, rate);
     scePthreadMutexUnlock(&g_audio_mutex);
-    return (int)sc2_pcm_needed(queued, rate);
+    return (int)frames;
 }
 
 /* Single producer (AudioOut) and single reader (watchdog). Hand off one
  * snapshot at a time without making rendering or audio wait for log I/O. */
 static struct {
     uint32_t ms, rate, fill, gaps, shortfall, drops, produced, output, max_gap_us;
-    uint32_t frame, gameplay;
+    uint32_t frame, gameplay, target;
     int ready;
 } g_audio_sample;
 
@@ -255,12 +255,12 @@ void hal_sc2_audio_stats_poll(void) {
     if (!__atomic_load_n(&g_audio_sample.ready, __ATOMIC_ACQUIRE)) return;
     extern uint32_t sc2_ps4_clipped_samples;
     char msg[320];
-    snprintf(msg, sizeof msg, "ms=%u rate=%u queued=%u underruns=%u shortfall_frames=%u dropped=%u produced=%u output=%u max_gap_us=%u clipped_samples=%u frame=%u gameplay=%u",
+    snprintf(msg, sizeof msg, "ms=%u rate=%u queued=%u underruns=%u shortfall_frames=%u dropped=%u produced=%u output=%u max_gap_us=%u clipped_samples=%u frame=%u gameplay=%u target=%u",
             g_audio_sample.ms, g_audio_sample.rate, g_audio_sample.fill, g_audio_sample.gaps,
             g_audio_sample.shortfall, g_audio_sample.drops, g_audio_sample.produced,
             g_audio_sample.output, g_audio_sample.max_gap_us,
             __atomic_load_n(&sc2_ps4_clipped_samples, __ATOMIC_RELAXED),
-            g_audio_sample.frame, g_audio_sample.gameplay);
+            g_audio_sample.frame, g_audio_sample.gameplay, g_audio_sample.target);
     __atomic_store_n(&g_audio_sample.ready, 0, __ATOMIC_RELEASE);
     ps4_audio_log(msg);
 }
@@ -351,6 +351,7 @@ static void *ps4_audio_thread_fn(void *arg) {
                 g_audio_sample.gameplay = __atomic_load_n(&sc2_ps4_audio_gameplay, __ATOMIC_RELAXED);
                 g_audio_sample.ms = (uint32_t)(now / 1000);
                 g_audio_sample.rate = g_pcm.rate;
+                g_audio_sample.target = g_pcm.target;
                 g_audio_sample.fill = g_pcm.write - g_pcm.read;
                 g_audio_sample.gaps = g_pcm.underruns;
                 g_audio_sample.shortfall = g_pcm.missing;

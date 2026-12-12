@@ -7,19 +7,42 @@ typedef struct {
     int16_t samples[SC2_PCM_RING_FRAMES * 2u];
     uint32_t read, write, dropped;
     uint32_t rate, phase;
+    uint32_t target, stable_since, last_underruns;
     uint32_t underruns, missing, held, ramp;
     int playing;
     int16_t prev[2];
 } Sc2Pcm;
 
-/* Size a mixer job from the AudioOut queue, in source-rate frames. Eight
- * 512-frame periods cover a 50 ms guest frame plus scheduling jitter.
- * Ignore sub-period rounding residue until another period is consumed. */
+/* Output frames at 48 kHz. Keep the existing eight-period reserve in
+ * normal play. A slow guest frame can span more than eight periods. */
 #define SC2_PCM_TARGET 4096u
-static inline uint32_t sc2_pcm_needed(uint32_t queued, uint32_t rate)
+#define SC2_PCM_MAX_TARGET 8192u
+
+/* Called with the audio mutex held, only for gameplay mixer requests.
+ * Measure recovery in consumed PCM, independent of FPS and update count.
+ * Shrinking the target lets AudioOut drain the excess at its normal rate. */
+static inline uint32_t sc2_pcm_refill(Sc2Pcm *q, uint32_t rate)
 {
-    if (queued > SC2_PCM_TARGET - 256u) return 0;
-    return ((SC2_PCM_TARGET - queued) * rate + 47999u) / 48000u;
+    uint32_t queued = q->write - q->read;
+    if (!q->target) {
+        q->target = SC2_PCM_TARGET;
+        q->stable_since = q->read;
+    } else if (q->underruns != q->last_underruns || queued < 768u) {
+        q->target += q->underruns != q->last_underruns ? 2048u : 1024u;
+        if (q->target > SC2_PCM_MAX_TARGET) q->target = SC2_PCM_MAX_TARGET;
+        q->stable_since = q->read;
+    } else if (queued < 1792u) {
+        q->stable_since = q->read;
+    } else if (q->read - q->stable_since >= 48000u) {
+        if (q->target > SC2_PCM_TARGET) q->target -= 512u;
+        q->stable_since = q->read;
+    }
+    q->last_underruns = q->underruns;
+    /* Ignore resampling residue. The mixer also caps each job at 11025
+     * source frames, which matters at high input rates. */
+    if (queued > q->target - 256u) return 0;
+    uint32_t frames = ((q->target - queued) * rate + 47999u) / 48000u;
+    return frames > 11025u ? 11025u : frames;
 }
 
 /* Caller holds the audio mutex. Keep the fractional source position across

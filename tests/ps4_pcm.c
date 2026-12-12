@@ -2,6 +2,7 @@
 #include "../hal/ps4_pcm.h"
 #include <assert.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 static int16_t tone[2 * 12001];
@@ -76,13 +77,13 @@ int main(void)
         memset(&split, 0, sizeof split);
         unsigned consumed = 0, source = 0;
         for (unsigned step = 0; step < 800; ++step) {
-            unsigned n = sc2_pcm_needed(split.write - split.read, rates[r]);
+            unsigned n = sc2_pcm_refill(&split, rates[r]);
             assert(n <= 11025);
             sc2_pcm_push(&split, tone, n, rates[r]);
             source += n;
             unsigned queued = split.write - split.read;
-            assert(queued >= SC2_PCM_TARGET - 6 && queued <= SC2_PCM_TARGET + 6);
-            assert(sc2_pcm_needed(queued, rates[r]) == 0);
+            assert(queued >= split.target - 6 && queued <= split.target + 6);
+            assert(sc2_pcm_refill(&split, rates[r]) == 0);
             for (unsigned block = 0; block < step % 8; ++block) {
                 memset(mix, 0, sizeof mix);
                 sc2_pcm_mix(&split, mix);
@@ -92,5 +93,44 @@ int main(void)
             assert(fabs((source - 1) * 48000.0 / rates[r] - split.write) < 1.0);
         }
     }
-    assert(sc2_pcm_needed(SC2_PCM_RING_FRAMES, 44100) == 0);
+    split.write = split.read + SC2_PCM_RING_FRAMES;
+    assert(sc2_pcm_refill(&split, 44100) == 0);
+
+    /* Synthetic 14 s stretch at ~10 FPS, then recovery. The fixed baseline
+     * implements the 5k request rule. Identical output cadence for both. */
+    memset(&whole, 0, sizeof whole);
+    memset(&split, 0, sizeof split);
+    split.underruns = 25; /* old loading gaps must not raise the initial target */
+    split.read = split.write = UINT32_MAX - 10000;
+    unsigned peak = 0;
+    for (unsigned step = 0; step < 500; ++step) {
+        unsigned queued = whole.write - whole.read;
+        unsigned fixed = queued > 4096 - 256 ? 0 : ((4096 - queued) * 44100 + 47999) / 48000;
+        unsigned adaptive = sc2_pcm_refill(&split, 44100);
+        if (!step) assert(adaptive == fixed);
+        if (split.target > peak) peak = split.target;
+        assert(split.target >= SC2_PCM_TARGET && split.target <= SC2_PCM_MAX_TARGET);
+        sc2_pcm_push(&whole, tone, fixed, 44100);
+        sc2_pcm_push(&split, tone, adaptive, 44100);
+        unsigned periods = step < 140 ? 7 + step % 6 : 3;
+        for (unsigned i = 0; i < periods; ++i) {
+            memset(mix, 0, sizeof mix);
+            sc2_pcm_mix(&whole, mix);
+            memset(mix, 0, sizeof mix);
+            sc2_pcm_mix(&split, mix);
+        }
+    }
+    printf("underruns: fixed=%u adaptive=%u peak=%u final=%u dropped=%u\n",
+           whole.underruns, split.underruns - 25, peak, split.target, split.dropped);
+    assert(whole.underruns > 80 && split.underruns - 25 < 5);
+    assert(!split.dropped && peak > SC2_PCM_TARGET && split.target == SC2_PCM_TARGET);
+
+    /* Repeated long gaps must never overrun the mixer scratch buffer. */
+    for (unsigned i = 0; i < 10; ++i) {
+        split.read = split.write;
+        ++split.underruns;
+        assert(sc2_pcm_refill(&split, 96000) <= 11025);
+        assert(split.target <= SC2_PCM_MAX_TARGET);
+    }
+    assert(split.target == SC2_PCM_MAX_TARGET);
 }
