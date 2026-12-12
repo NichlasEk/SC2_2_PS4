@@ -139,5 +139,10 @@ rematch after turn 1477. Linux accepted via Ctrl+F9 and joined the new
 room 2420. Both clients shared game ID `sc2-next-fccf83e4-55ebcf67`.
 At turn 200 Linux reported digest df45c0bb, one command sent and four
 received. The relay reached turn 217 with zero desyncs and the PS4 crash
-log was unchanged. A second consecutive rematch and repeated cold starts
-remain to be checked on hardware.
+log was unchanged. The PS4 host requested another rematch at turn 981.
+Linux accepted via Ctrl+F9. Both players entered room 2029 with game ID
+`sc2-next-fccf83e4-ae0b3576`. Linux reported digest 2005482a at turn 200
+with one command sent and two received. At turn 234 the relay still
+reported zero desyncs and the PS4 crash log was unchanged. This covers
+three LAN starts with two consecutive host-initiated rematches in one
+session. Repeated cold starts remain to be checked on hardware.
