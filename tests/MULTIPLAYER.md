@@ -127,3 +127,12 @@ Repeat the Simple64 hardware check above. If it stalls, save the new
 watchdog line before restarting. The fiber field is the last observed
 import, and a nonzero cs_wait indicates a fiber in slow acquisition of
 a critical section. Neither field alone establishes deadlock.
+
+On 2026-12-12, Simple64 LAN room 4316 paired a physical PS4 with Linux.
+The installed package matched Alpha 5b (SHA-256
+`7d32065dc50834b3be126537aa3ca6ce59a2b55e3a61c21d10de7f7b31964e70`).
+The PS4 log grew from 3205 to 3343 bytes with both the callback rejection
+and the invalid list head rejection. Play continued past both guards.
+Linux reported turn 300 with digest 177cddd7 and four commands in each
+direction. The relay reached turn 362 with zero desyncs. This single
+start leaves repeated launches and hardware rematches to verify.
