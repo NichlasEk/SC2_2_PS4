@@ -28,12 +28,12 @@ static es_client_t *g_es = NULL;
 static int          g_es_inited = 0;
 static int          g_es_online = 0;
 static int          g_es_auto_room = 0;
-enum boot_role { BOOT_NONE, BOOT_HOST, BOOT_GUEST };
+enum boot_role { BOOT_NONE, BOOT_HOST, BOOT_GUEST, BOOT_WATCH };
 static enum boot_role g_boot_role;
 static char g_game_id[ES_MAX_GAME_ID] = "sc2-wol";
 static int g_boot_confirmed;
 static int g_boot_poll_rooms;
-static int g_invite, g_manual_ready;
+static int g_invite, g_manual_ready, g_has_spectator;
 static uint16_t g_join_code;
 static uint32_t g_ping_ms;
 static const char *g_pair_error;
@@ -151,7 +151,7 @@ static void ls_fail(const char *reason) {
 
 static void ls_receive(const es_event_t *ev) {
     if (!g_es_in_match || g_ls_error || ev->u.bundle.tick < g_ls_tick) return;
-    if (ev->u.bundle.tick != g_ls_tick || !g_ls_turn_sent) {
+    if (ev->u.bundle.tick != g_ls_tick || (!g_ls_turn_sent && g_boot_role != BOOT_WATCH)) {
         ls_fail("UNEXPECTED TURN");
         return;
     }
@@ -370,6 +370,8 @@ void sc2_es_pump(void) {
     es_event_t ev;
     int drained = 0;
     while (drained++ < 16) {
+        /* Let TCP queue future spectator turns until the simulation consumes this one. */
+        if (g_boot_role == BOOT_WATCH && g_ls_pending.type != ES_EVT_NONE) break;
         int r = es_poll(g_es, &ev);
         if (r == 0) break;
         if (r < 0) {
@@ -390,11 +392,16 @@ void sc2_es_pump(void) {
             snprintf(msg, sizeof(msg), "[euthersphere] ONLINE! peer=#%u (udp=%u)",
                      g_es_peer_id, ev.u.connected.udp_port);
             es_log(msg);
-            if (g_invite && !(ev.u.connected.capabilities & ES_CAP_INVITE)) {
+            if (g_boot_role && g_es_env_mode == ES_MATCH_COOP_MIRROR &&
+                !(ev.u.connected.capabilities & ES_CAP_WATCH)) {
+                g_pair_error = "UPDATE RELAY FOR CO-OP";
+            } else if (g_invite && !(ev.u.connected.capabilities & ES_CAP_INVITE)) {
                 g_pair_error = "UPDATE RELAY FOR ROOM CODES";
             } else if (g_join_code) {
                 g_es_auto_room = 0;
-                if (es_join_room_by_code(g_es, g_join_code, NULL)) g_pair_error = "JOIN FAILED";
+                int rc = g_boot_role == BOOT_WATCH ? es_watch_by_code(g_es, g_join_code, NULL)
+                                                  : es_join_room_by_code(g_es, g_join_code, NULL);
+                if (rc) g_pair_error = "JOIN FAILED";
             } else if (g_es_auto_room) es_list_rooms(g_es);
             break;
 
@@ -425,8 +432,10 @@ void sc2_es_pump(void) {
                     g_boot_poll_rooms = 1;
                 } else {
                     es_log("[euthersphere] Creating new SC2 room 'SC2 PS4-PC Lobby'");
+                    unsigned flags = ES_MODE_LOCKSTEP | (g_invite ? ES_CREATE_INVITE : 0);
+                    if (g_invite && g_es_env_mode == ES_MATCH_COOP_MIRROR) flags |= ES_CREATE_WATCHABLE;
                     es_create_room(g_es, "SC2 PS4-PC Lobby", g_game_id, g_es_map_name,
-                                   NULL, (es_net_mode_t)(ES_MODE_LOCKSTEP | (g_invite ? ES_CREATE_INVITE : 0)), 2, 16);
+                                   NULL, (es_net_mode_t)flags, 2, 16);
                 }
             }
             break;
@@ -454,6 +463,7 @@ void sc2_es_pump(void) {
             g_es_room_id      = ev.u.room_state.room_id;
             g_es_host_id      = ev.u.room_state.host_peer_id;
             g_es_room_code    = ev.u.room_state.room_code;
+            g_has_spectator = ev.u.room_state.has_spectator;
             g_es_room_players = ev.u.room_state.player_count;
             g_es_room_max     = ev.u.room_state.max_players;
             g_es_in_match     = ev.u.room_state.in_match;
@@ -475,7 +485,7 @@ void sc2_es_pump(void) {
                     g_es_local_slot  = i;
                 }
             }
-            if (!g_es_applied_env_prefs && g_es_room_id != 0) {
+            if (g_boot_role != BOOT_WATCH && !g_es_applied_env_prefs && g_es_room_id != 0) {
                 g_es_applied_env_prefs = 1;
                 if (g_es_env_race >= 0) race = (uint8_t)g_es_env_race;
                 if (g_manual_ready && g_es_local_ready) es_set_ready(g_es, 0);
@@ -495,7 +505,7 @@ void sc2_es_pump(void) {
 #endif
             }
 #ifdef __PS4__
-            if (changed && !g_es_in_match && g_es_host_id != g_es_peer_id && g_es_local_ready)
+            if (g_boot_role != BOOT_WATCH && changed && !g_es_in_match && g_es_host_id != g_es_peer_id && g_es_local_ready)
                 es_set_ready(g_es, 0);
 #else
             (void)changed;
@@ -518,7 +528,7 @@ void sc2_es_pump(void) {
                 break;
             }
             if (g_boot_role && (g_boot_confirmed || ev.u.match_started.room_id != g_es_room_id ||
-                ev.u.match_started.player_count != 2 || g_es_match_mode != ES_MATCH_MELEE_1V1)) {
+                ev.u.match_started.player_count != 2 || g_es_match_mode != g_es_env_mode)) {
                 ls_fail("INVALID MATCH START");
                 break;
             }
@@ -572,11 +582,17 @@ void sc2_es_pump(void) {
 static int boot_identity(const char *root, const char *map) {
     static const char *files[] = {"MapInfo", "Objects", "MapScript.galaxy"};
     uint32_t hash = es_fnv1a_32(map, strlen(map));
-    for (unsigned i = 0; i < sizeof(files)/sizeof(files[0]); ++i) {
+    int coop = !strncmp(map, "Campaign/", 9);
+    unsigned count_files = coop ? 2 : sizeof(files)/sizeof(files[0]);
+    for (unsigned i = 0; i < count_files; ++i) {
         char path[1024];
-        int n = snprintf(path, sizeof(path), "%s/Maps/%s/%s", root, map, files[i]);
+        int n;
+        if (!coop) n = snprintf(path, sizeof(path), "%s/Maps/%s/%s", root, map, files[i]);
+        else if (!i) n = snprintf(path, sizeof(path), "%s/Campaigns/Liberty.SC2Campaign/Base.SC2Maps", root);
+        else n = snprintf(path, sizeof(path), "%s/Maps/%s", root, map);
         if (n < 0 || (size_t)n >= sizeof(path)) return -1;
         FILE *f = fopen(path, "rb");
+        if (!f && coop && i == 1) continue; /* Optional loose override. */
         if (!f) return -1;
         uint8_t bytes[4096];
         size_t count;
@@ -587,7 +603,7 @@ static int boot_identity(const char *root, const char *map) {
         if (failed) return -1;
         hash = (hash ^ 0xffu) * 16777619u;
     }
-    snprintf(g_game_id, sizeof(g_game_id), "sc2-wol-start1-%08x", hash);
+    snprintf(g_game_id, sizeof(g_game_id), coop ? "sc2-wol-coop1-%08x" : "sc2-wol-start1-%08x", hash);
     return 0;
 }
 
@@ -624,12 +640,15 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
     if (!g_es_inited) load_config(&ignored);
     g_pair_error = NULL;
     g_ping_ms = 0;
+    g_has_spectator = 0;
     g_es_inited = 1;
     g_manual_ready = wait != NULL;
-    g_boot_role = choice->host ? BOOT_HOST : BOOT_GUEST;
+    g_boot_role = choice->spectator ? BOOT_WATCH : choice->host ? BOOT_HOST : BOOT_GUEST;
+    g_es_local_ready = 0;
+    g_es_local_slot = 0;
     g_invite = choice->invite;
     g_join_code = g_invite && !choice->host ? choice->code : 0;
-    g_es_env_mode = ES_MATCH_MELEE_1V1;
+    g_es_env_mode = choice->coop ? ES_MATCH_COOP_MIRROR : ES_MATCH_MELEE_1V1;
     g_es_env_race = g_es_local_race = choice->race;
     g_es_game_speed = choice->speed;
     const char *map = choice->map;
@@ -637,17 +656,19 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
         g_pair_error = "ENTER FOUR DIGITS";
         goto failed;
     }
+    if (choice->spectator && (!choice->coop || !choice->invite || choice->host)) goto failed;
+    if (choice->coop && (!choice->invite || strncmp(map, "Campaign/", 9))) goto failed;
     if (strlen(map) >= sizeof(g_es_map_name) || boot_identity(root, map)) {
         g_pair_error = "MAP FILES MISSING";
         goto failed;
     }
     strcpy(g_es_map_name, map);
-    g_es_match_mode = ES_MATCH_MELEE_1V1;
+    g_es_match_mode = (uint8_t)g_es_env_mode;
     if (connect_now()) {
         g_pair_error = "NO RELAY - CHECK LAN OR BRIDGE";
         goto failed;
     }
-    es_log("[euthersphere] Waiting for matching 1v1 before loading map");
+    es_log("[euthersphere] Waiting for matching pair before loading map");
     struct timespec delay = {0, 10000000};
     unsigned limit = !wait && g_boot_role == BOOT_HOST ? 1500 : 90000;
     uint32_t began = lobby_ms(), last_ping = began - 1500;
@@ -683,7 +704,7 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
             g_es_auto_room = 1;
             if (es_list_rooms(g_es)) goto failed;
         }
-        if (g_boot_role == BOOT_HOST && g_es_match_mode == ES_MATCH_MELEE_1V1 &&
+        if (g_boot_role == BOOT_HOST && g_es_match_mode == g_es_env_mode &&
             g_es_room_players == 2 && g_es_peers[0].ready && g_es_peers[1].ready &&
             !g_es_match_requested && sc2_es_launch_match() != 0) goto failed;
         nanosleep(&delay, NULL);
@@ -693,7 +714,7 @@ failed:
     g_es_env_mode = g_es_env_race = -1;
     g_es_match_mode = g_es_match_requested = 0;
     g_invite = g_join_code = g_manual_ready = 0;
-    es_log("[euthersphere] 1v1 start cancelled - no matching pair");
+    es_log("[euthersphere] start cancelled - no matching pair");
     if (g_es) es_disconnect(g_es);
     g_boot_confirmed = g_boot_poll_rooms = 0;
     memset(g_es_peers, 0, sizeof(g_es_peers));
@@ -808,6 +829,7 @@ static uint16_t serialize_sc2_msg(RecompCpu *cpu, uint32_t msg_ptr, uint8_t *out
 }
 
 static void ls_queue_order(RecompCpu *cpu, uint32_t msg_ptr) {
+    if (g_boot_role == BOOT_WATCH) return;
     if (g_ls_error) return;
     uint8_t wire[0x384];
     uint16_t n = serialize_sc2_msg(cpu, msg_ptr, wire, sizeof(wire));
@@ -906,6 +928,7 @@ static int deserialize_and_push_sc2_msg(RecompCpu *cpu, uint32_t session_va,
 static void flush_local_turn_to_server(void) {
     if (!g_es_in_match || g_ls_turn_sent || g_ls_error) return;
     if (!g_ls_tick) g_ls_digest = ls_initial_digest();
+    if (g_boot_role == BOOT_WATCH) return;
     if (es_send_lockstep_turn(g_es, g_ls_tick, g_ls_digest, g_ls_tx_buf, g_ls_tx_len) != 0) {
         /* A partial TCP frame cannot be retried on this stream. */
         ls_fail("SEND FAILED");
@@ -1077,6 +1100,8 @@ void sc2_es_get_lobby(sc2_es_lobby_snapshot_t *out) {
     out->starting     = g_es_match_requested;
     out->stopped      = g_ls_error != NULL;
     out->is_host      = (g_es_online && g_es_host_id == g_es_peer_id) ? 1 : 0;
+    out->has_spectator = g_has_spectator;
+    out->spectator = g_boot_role == BOOT_WATCH;
     out->waiting_peer = g_ls_waiting_peer;
     out->peer_id      = g_es_peer_id;
     out->room_id      = g_es_room_id;
@@ -1102,6 +1127,7 @@ void sc2_es_set_race(uint8_t race) {
 }
 
 void sc2_es_toggle_ready(void) {
+    if (g_boot_role == BOOT_WATCH) return;
     if (g_es && g_es_online && g_es_room_id && !g_es_in_match && !g_es_match_requested)
         es_set_ready(g_es, !g_es_local_ready);
 }

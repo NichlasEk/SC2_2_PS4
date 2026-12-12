@@ -10,6 +10,8 @@ extern "C" {
 
 /* WELCOME +10 advertises support for the high bit of CREATE_ROOM mode. */
 #define ES_CAP_INVITE 1u
+#define ES_CAP_WATCH 2u
+#define ES_CREATE_WATCHABLE 0x40u
 #define ES_CREATE_INVITE 0x80u
 #define ES_MAGIC                0x53455545u /* "EUES" */
 #define ES_PROTO_VERSION        1u
@@ -65,6 +67,7 @@ typedef enum {
     ES_MSG_JOIN_BY_CODE    = 0x001A,
     ES_MSG_UPDATE_SETTINGS = 0x001B,
     ES_MSG_SET_RACE        = 0x001C,
+    ES_MSG_WATCH_BY_CODE   = 0x001D,
 
     ES_MSG_LOCKSTEP_TURN   = 0x0020,
     ES_MSG_LOCKSTEP_BUNDLE = 0x0021,
@@ -215,6 +218,7 @@ typedef struct {
     uint8_t  max_players;
     uint8_t  player_count;
     uint8_t  in_match;
+    uint8_t  has_spectator;
     uint16_t tick_hz;
     uint16_t room_code; /* 4-digit cross-play join code (1000..9999) */
     uint8_t  game_speed;

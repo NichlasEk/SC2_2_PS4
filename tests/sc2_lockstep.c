@@ -29,6 +29,13 @@ int main(void) {
     assert(es_poll(g_es, &ev) == 0);
     assert(write(pair[1], frame + 15, sizeof(frame)-15) == sizeof(frame)-15);
     assert(es_poll(g_es, &ev) == 1 && ev.type == ES_EVT_LOCKSTEP_BUNDLE);
+    g_boot_role = BOOT_WATCH;
+    flush_local_turn_to_server();
+    assert(!g_ls_turn_sent);
+    ls_receive(&ev);
+    assert(g_ls_pending.type == ES_EVT_LOCKSTEP_BUNDLE && !g_ls_error);
+    ls_reset_session();
+    g_boot_role = BOOT_NONE;
     flush_local_turn_to_server();
     assert(g_ls_turn_sent);
     ls_receive(&ev);

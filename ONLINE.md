@@ -36,3 +36,14 @@ Start the Linux build with `build-gcc/sc2_recomp --menu` or use `python3 tools/p
 Up/down chooses Campaign or Multiplayer. Left/right toggles menu music. Confirm with Cross or Enter. Circle or Escape returns from a submenu or exits at the top. In Campaign use left/right to change pages. Each selected mission starts fresh. This version has no automatic campaign progression. Restart after gameplay to return to the frontend.
 
 The Linux test launched The Outlaws from Base.SC2Maps and reached the playable map. Two Linux clients selected Multiplayer and matched turn 100 input digest d3c9dd74. Other campaign missions and the new menu on physical PS4 still need playtesting.
+
+## Alpha 3b co-op and spectators
+
+Run the latest EutherSphere relay and select **Co-op** in the shared menu. Linux users can run `python3 tools/play-online.py lan --menu` with an existing LAN server. Choose the same mission on all machines. Try **02 The Outlaws** first.
+
+1. The host chooses **Create with code** and shares the four digits with the second player and any invited viewers.
+2. The second player chooses **Join with code**. Both players control the same side.
+3. Before both players confirm Ready, the viewer chooses **Watch with code** and confirms **Watch match**. Players see **Spectator connected** when a viewer is present.
+4. Only the two players confirm Ready. The observer loads the same mission using local game data and receives the ordered command stream. The spectator has a local view of the shared side. A slow viewer can fall behind or disconnect. Joining after start is unsupported.
+
+Use matching Base.SC2Maps and loose mission overrides. A four-digit code is an invitation for players and viewers. Use a trusted relay. This feature is experimental. The three-client test on Linux reached turn 200 on The Outlaws with identical command digests, including through a local TLS bridge. The observer received 70 commands and sent zero. This does not establish full simulation equality, mission completion, PS4 co-op or performance across the public internet.

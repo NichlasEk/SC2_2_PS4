@@ -24,6 +24,7 @@ typedef struct {
     int      starting;
     int      stopped;
     int      is_host;
+    int      spectator, has_spectator;
     int      waiting_peer;
     uint32_t peer_id;
     uint32_t room_id;
@@ -44,7 +45,7 @@ typedef struct {
 typedef struct {
     char map[64];
     uint16_t code;
-    uint8_t host, invite, race, speed;
+    uint8_t host, invite, race, speed, coop, spectator;
 } sc2_es_selection_t;
 
 /* Called during pairing. Negative cancels, positive toggles ready. */
