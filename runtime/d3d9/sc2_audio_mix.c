@@ -1013,17 +1013,27 @@ static uint32_t m_update(CPU *c, const uint32_t *a)
 #endif
         jouer_tests(c);
         sc2_dsp_test(c);                                         /* passe 7w7 : diagnostic SC2_DSP_TEST=film */
+#ifdef __PS4__
+        /* Keep the DSP clock tied to submitted PCM. A guest update is not
+         * evidence that the hardware has consumed another block. */
+        extern int hal_sc2_mix_frames(uint32_t rate);
+        int requested = hal_sc2_mix_frames((uint32_t)X.freq);
+        uint32_t n;
+        if (requested >= 0) {
+            n = (uint32_t)requested;
+        } else {
+            /* Keep callbacks progressing even without a working sound port. */
+            static uint64_t previous_us;
+            uint64_t now = sceKernelGetProcessTime();
+            uint64_t elapsed = previous_us ? now - previous_us : 0;
+            previous_us = now;
+            n = (uint32_t)((elapsed > 250000 ? 250000 : elapsed) * X.freq / 1000000);
+        }
+#else
         struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
         if (!X.t0ok) { X.t0 = t; X.t0ok = 1; }
         double dt = (double)(t.tv_sec - X.t0.tv_sec) + (double)(t.tv_nsec - X.t0.tv_nsec) * 1e-9;
         X.t0 = t;
-#ifdef __PS4__
-        /* Retain fractional frames instead of losing up to one per update. */
-        static double remainder;
-        double frames = dt * X.freq + remainder;
-        uint32_t n = (uint32_t)frames;
-        remainder = frames - n;
-#else
         uint32_t n = (uint32_t)(dt * X.freq);
 #endif
         if (n > (uint32_t)X.freq / 4) n = (uint32_t)X.freq / 4;

@@ -69,4 +69,28 @@ int main(void)
     for (int i = 0; i < 4; ++i) assert(!sc2_pcm_mix(&split, mix));
     assert(sc2_pcm_mix(&split, mix));
     assert(split.underruns == 2 && mix[398] == 0 && mix[399] == 0);
+
+    /* Vary update cadence from repeated calls within one output period to
+     * seven periods between updates. Only consumed frames should be replaced. */
+    for (unsigned r = 0; r < sizeof rates / sizeof rates[0]; ++r) {
+        memset(&split, 0, sizeof split);
+        unsigned consumed = 0, source = 0;
+        for (unsigned step = 0; step < 800; ++step) {
+            unsigned n = sc2_pcm_needed(split.write - split.read, rates[r]);
+            assert(n <= 11025);
+            sc2_pcm_push(&split, tone, n, rates[r]);
+            source += n;
+            unsigned queued = split.write - split.read;
+            assert(queued >= SC2_PCM_TARGET - 6 && queued <= SC2_PCM_TARGET + 6);
+            assert(sc2_pcm_needed(queued, rates[r]) == 0);
+            for (unsigned block = 0; block < step % 8; ++block) {
+                memset(mix, 0, sizeof mix);
+                sc2_pcm_mix(&split, mix);
+                consumed += 512;
+            }
+            assert(split.read == consumed && !split.dropped && !split.underruns);
+            assert(fabs((source - 1) * 48000.0 / rates[r] - split.write) < 1.0);
+        }
+    }
+    assert(sc2_pcm_needed(SC2_PCM_RING_FRAMES, 44100) == 0);
 }

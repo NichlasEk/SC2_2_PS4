@@ -12,6 +12,16 @@ typedef struct {
     int16_t prev[2];
 } Sc2Pcm;
 
+/* Size a mixer job from the AudioOut queue, in source-rate frames. Eight
+ * 512-frame periods cover a 50 ms guest frame plus scheduling jitter.
+ * Ignore sub-period rounding residue until another period is consumed. */
+#define SC2_PCM_TARGET 4096u
+static inline uint32_t sc2_pcm_needed(uint32_t queued, uint32_t rate)
+{
+    if (queued > SC2_PCM_TARGET - 256u) return 0;
+    return ((SC2_PCM_TARGET - queued) * rate + 47999u) / 48000u;
+}
+
 /* Caller holds the audio mutex. Keep the fractional source position across
  * callbacks, including the interval from the last sample to the next block.
  * One source frame spans 48000 phase units. */

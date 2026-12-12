@@ -225,6 +225,19 @@ static const uint32_t    g_out_rate = 48000u;
 
 /* Lock-protected 48 kHz stereo PCM ring buffer for SC2 FMOD Ex output */
 static Sc2Pcm g_pcm;
+static int g_pcm_failed;
+
+/* Only the mixer produces PCM. AudioOut may drain the queue between this
+ * snapshot and submission, which only creates more headroom. */
+int hal_sc2_mix_frames(uint32_t rate) {
+    if (!g_audio_running || rate < 8000 || rate > 96000 ||
+        __atomic_load_n(&g_pcm_failed, __ATOMIC_RELAXED)) return -1;
+    scePthreadMutexLock(&g_audio_mutex);
+    uint32_t queued = g_pcm.write - g_pcm.read;
+    scePthreadMutexUnlock(&g_audio_mutex);
+    return (int)sc2_pcm_needed(queued, rate);
+}
+
 /* Single producer (AudioOut) and single reader (watchdog). Hand off one
  * snapshot at a time without making rendering or audio wait for log I/O. */
 static struct {
@@ -262,7 +275,7 @@ static void *ps4_audio_thread_fn(void *arg) {
     ps4_thread_role = "audio-out";
     /* Avoid inheriting the loading thread's core 0 affinity. */
     extern void ps4_pin_cores(uint64_t mask);
-    ps4_pin_cores(0x20u);
+    ps4_pin_cores(0x3eu);
 #endif
     (void)arg;
     int16_t out[512 * 2];
@@ -351,6 +364,7 @@ static void *ps4_audio_thread_fn(void *arg) {
         }
         int rc = sceAudioOutOutput(g_audio_port, out);
         if (rc < 0) {
+            __atomic_store_n(&g_pcm_failed, 1, __ATOMIC_RELAXED);
             char msg[96];
             snprintf(msg, sizeof msg, "[audio-ERR] sceAudioOutOutput=0x%x", (unsigned)rc);
             ps4_trace(msg);
@@ -401,6 +415,7 @@ static void ps4_audio_init(void) {
         return;
     }
     memset(&g_pcm, 0, sizeof g_pcm);
+    __atomic_store_n(&g_pcm_failed, 0, __ATOMIC_RELAXED);
     g_audio_stop = 0;
     if (scePthreadCreate(&g_audio_thread, NULL, ps4_audio_thread_fn, NULL, "recomp_audio") == 0) {
         g_audio_running = 1;
