@@ -153,3 +153,37 @@ synthetic UI stages. The browser index holds views into the verified cache.
 The comparison covers selection and ordering only. Shader translation,
 SPIR-V and GCN compilation, executable generation and final package assembly
 are still required for the public single-ISO flow.
+
+## EutherPort Alpha 1 · clean Linux build and transfer checks
+
+The test used a source-only checkout, pinned dependencies fetched into
+a separate directory, OpenOrbis and the US DVD ISO. No pre-existing game,
+shader packs, Melee maps or local release cache were used. The Linux ISO
+command produced the 39 retail files, 75,798 SPIR-V entries and 71,597
+unique GCN entries with no shader failures. All 41 data hashes matched
+the private console trial. Both the local game and its paired receiver
+passed package validation. The game executable differs from the private
+MenuFix executable. Physical boot and network play on this exact build
+still need testing.
+
+The ISO build took about 20 minutes on the test PC, excluding installation
+of the SDK and software prerequisites. Allow additional time for downloads,
+compilation, verification and console transfer. Timings depend on hardware.
+
+- The paired Firefox test started with an empty host destination. All
+  42 files (9,498,416,351 bytes) passed receiver verification, with zero skipped.
+- The public data receiver passed Firefox resume testing with the new
+  graphics packs and 41 matching files, including eight preloaded archives.
+  The public package passed extraction and an allowlist audit of 15 files.
+- The Linux installer opened from a Git archive in Firefox with a blank
+  console address and rejected a wrong disc. FTP transfer planning was
+  tested separately with a simulated endpoint. Windows 11 remains untested.
+
+Run the paired test with Python 3.11+ and Playwright Firefox.
+
+```sh
+python3 tests/eutherport_paired.py build-ps4/eutherport-iso/release
+python3 tests/eutherport_private_iso.py "/path/to/US-DVD.iso" --public --resume \
+    --kit build-ps4/eutherport-iso/release
+python3 tests/eutherport_public_package.py "/path/to/extracted/uroot"
+```

@@ -1,5 +1,7 @@
 # StarCraft II on PS4
 
+[Svensk snabbstart](docs/START-SV.md)
+
 Play the *Wings of Liberty* campaign with a controller, share command of an army in co-op, or face a friend in 1v1. This experimental port uses static recompilation of Base15405. PS4 and Linux clients can play together through [EutherSphere](https://github.com/NichlasEk/EutherSphere).
 
 **[Download EutherPort Alpha 1](https://github.com/NichlasEk/SC2_2_PS4/releases/tag/eutherport-alpha1)** · [Installation](eutherport/README.md) · [Network guide](ONLINE.md) · [Melee maps](MELEE_MAPS.md) · [Campaign tests](MISSIONS.md)
@@ -59,6 +61,8 @@ The bridge connects outbound over WSS on port 443. Keep FTP, the installer and r
 Both views come from the host PS4 during an Alpha 5c match. The consoles shared a home network and connected to the public relay at `apothictech.se` through one EutherPort bridge. The guest took over a minute to load. Once both players were in, they reported smooth gameplay.
 
 ## Test status
+
+A clean Linux build from the US DVD produced a local game package and a paired receiver. Firefox transferred all 42 files to an empty host destination. The 41 data files match the private test. The newly compiled game executable differs and still needs a PS4 boot test.
 
 A private single-ISO installer completed a clean transfer on PS4 and the tester reported a successful launch. That build included locally compiled components. The downloadable data receiver was checked separately in Firefox against the host receiver. Physical testing of the public package and a match across separate internet connections are still pending.
 

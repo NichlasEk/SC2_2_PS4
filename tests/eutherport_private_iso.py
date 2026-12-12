@@ -16,8 +16,10 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("iso", type=Path)
 parser.add_argument("--resume", action="store_true", help="Preload large archives via the block protocol")
 parser.add_argument("--public", action="store_true", help="Exercise the public data-only installer")
+parser.add_argument("--kit", type=Path, help="Local kit containing Local/sc2")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1] / "build-ps4" / ("eutherport-public" if args.public else "eutherport-private-iso")
+kit = args.kit.resolve(strict=True) if args.kit else root.parent / "eutherport-local/release"
 index = json.loads((root / "media.json").read_text())
 block = 4194304
 
@@ -54,7 +56,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp, sync_playwright() as pw:
             assert page.locator("#pickPacks").is_visible()
             page.locator("#packs").set_input_files(str(root / "media.json"))
             assert not page.evaluate("validGraphics()")
-            packs = [str(root.parent / "eutherport-local/release/Local" / k)
+            packs = [str(kit / "Local" / k)
                      for k, item in index.items() if item["source"] == "graphics"]
             page.locator("#packs").set_input_files(packs)
             assert page.evaluate("validGraphics()")
@@ -73,7 +75,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp, sync_playwright() as pw:
                     continue
                 print("Preloading", name, flush=True)
                 path = "/block?path=" + quote(name, safe="") + "&at="
-                with (root.parent / "eutherport-local/release/Local" / name).open("rb") as f:
+                with (kit / "Local" / name).open("rb") as f:
                     header = f.read(block)
                     post(path + str(2 * block), b"bad", 400)
                     for at in range(block, info["size"], block):

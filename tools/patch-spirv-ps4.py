@@ -144,6 +144,8 @@ def main():
     max_b_seen = 0
 
     for i in range(n):
+        if i % 2500 == 0:
+            print(f"Preparing PS4 shaders · {i}/{n}", flush=True)
         ent = bytearray(data[64 + i * SPV_PACK_ENTREE : 64 + (i + 1) * SPV_PACK_ENTREE])
         h, ps, nent, nconst, nmots, nmots_o, pad, off_spv = struct.unpack("<QBBHIIIQ", ent[:32])
 

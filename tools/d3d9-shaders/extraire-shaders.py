@@ -56,6 +56,8 @@ def main():
         except (struct.error, IndexError):
             continue
         vus[h] = [off, 1, ps, ver, n, ninstr]
+        if len(vus) % 5000 == 0:
+            print(f"Reading shader cache · {off * 100 // len(d)}% · {len(vus)} unique programs", flush=True)
         with open(os.path.join(out, 'cache', f"{'ps' if ps else 'vs'}_{h:016x}.bin"), 'wb') as f:
             f.write(code)
     with open(os.path.join(out, 'index-cache.tsv'), 'w') as f:
