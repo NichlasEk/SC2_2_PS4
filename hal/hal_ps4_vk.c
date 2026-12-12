@@ -225,21 +225,23 @@ static const uint32_t    g_out_rate = 48000u;
 
 /* Lock-protected 48 kHz stereo PCM ring buffer for SC2 FMOD Ex output */
 static Sc2Pcm g_pcm;
-static uint32_t g_stats_ms;
+/* Single producer (AudioOut) and single reader (watchdog). Hand off one
+ * snapshot at a time without making rendering or audio wait for log I/O. */
+static struct {
+    uint32_t ms, rate, fill, gaps, shortfall, drops, produced, output, max_gap_us;
+    int ready;
+} g_audio_sample;
 
-/* Called by the presenter, independently of controller polling. */
-void hal_sc2_audio_stats_poll(uint32_t now) {
-    if (!g_audio_running || now - g_stats_ms < 5000u) return;
-    g_stats_ms = now;
+void hal_sc2_audio_stats_poll(void) {
+    if (!__atomic_load_n(&g_audio_sample.ready, __ATOMIC_ACQUIRE)) return;
     extern uint32_t sc2_ps4_clipped_samples;
-    scePthreadMutexLock(&g_audio_mutex);
-    uint32_t fill = g_pcm.write - g_pcm.read, rate = g_pcm.rate;
-    uint32_t gaps = g_pcm.underruns, shortfall = g_pcm.missing, drops = g_pcm.dropped;
-    scePthreadMutexUnlock(&g_audio_mutex);
-    char msg[192];
-    snprintf(msg, sizeof msg, "ms=%u rate=%u queued=%u underruns=%u shortfall_frames=%u dropped=%u clipped_samples=%u",
-            now, rate, fill, gaps, shortfall, drops,
+    char msg[256];
+    snprintf(msg, sizeof msg, "ms=%u rate=%u queued=%u underruns=%u shortfall_frames=%u dropped=%u produced=%u output=%u max_gap_us=%u clipped_samples=%u",
+            g_audio_sample.ms, g_audio_sample.rate, g_audio_sample.fill, g_audio_sample.gaps,
+            g_audio_sample.shortfall, g_audio_sample.drops, g_audio_sample.produced,
+            g_audio_sample.output, g_audio_sample.max_gap_us,
             __atomic_load_n(&sc2_ps4_clipped_samples, __ATOMIC_RELAXED));
+    __atomic_store_n(&g_audio_sample.ready, 0, __ATOMIC_RELEASE);
     ps4_audio_log(msg);
 }
 
@@ -258,12 +260,17 @@ extern void ps4_trace(const char *msg);
 static void *ps4_audio_thread_fn(void *arg) {
 #ifdef __PS4__
     ps4_thread_role = "audio-out";
+    /* Avoid inheriting the loading thread's core 0 affinity. */
+    extern void ps4_pin_cores(uint64_t mask);
+    ps4_pin_cores(0x20u);
 #endif
     (void)arg;
     int16_t out[512 * 2];
     float mix[512 * 2];
     int reported_pcm = 0;
-
+    const int sampling = ps4_audio_sampling();
+    uint64_t last_us = 0;
+    uint32_t output = 0, max_gap_us = 0;
 
     for (;;) {
         scePthreadMutexLock(&g_audio_mutex);
@@ -315,6 +322,24 @@ static void *ps4_audio_thread_fn(void *arg) {
                 b->play_pos += step;
             }
         }
+        if (sampling) {
+            uint64_t now = sceKernelGetProcessTime();
+            if (last_us && now - last_us > max_gap_us) max_gap_us = (uint32_t)(now - last_us);
+            last_us = now;
+            if (!__atomic_load_n(&g_audio_sample.ready, __ATOMIC_ACQUIRE)) {
+                g_audio_sample.ms = (uint32_t)(now / 1000);
+                g_audio_sample.rate = g_pcm.rate;
+                g_audio_sample.fill = g_pcm.write - g_pcm.read;
+                g_audio_sample.gaps = g_pcm.underruns;
+                g_audio_sample.shortfall = g_pcm.missing;
+                g_audio_sample.drops = g_pcm.dropped;
+                g_audio_sample.produced = g_pcm.write + g_pcm.dropped;
+                g_audio_sample.output = output;
+                g_audio_sample.max_gap_us = max_gap_us;
+                max_gap_us = 0;
+                __atomic_store_n(&g_audio_sample.ready, 1, __ATOMIC_RELEASE);
+            }
+        }
         int fmod_signal = sc2_pcm_mix(&g_pcm, mix) && !reported_pcm;
         scePthreadMutexUnlock(&g_audio_mutex);
 
@@ -331,6 +356,7 @@ static void *ps4_audio_thread_fn(void *arg) {
             ps4_trace(msg);
             break;
         }
+        output += 512;
         if (fmod_signal) {
             for (unsigned i = 0; i < 512 * 2; ++i) {
                 if (out[i]) {
@@ -378,7 +404,6 @@ static void ps4_audio_init(void) {
     g_audio_stop = 0;
     if (scePthreadCreate(&g_audio_thread, NULL, ps4_audio_thread_fn, NULL, "recomp_audio") == 0) {
         g_audio_running = 1;
-        g_stats_ms = 0;
         sc2_audio_sortie_definir(hal_sc2_audio_cb, NULL);
         snprintf(msg, sizeof(msg), "  [audio] OK port=%d (48kHz stereo, vol=0dB)", g_audio_port);
         ps4_audio_log(msg);

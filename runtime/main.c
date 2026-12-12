@@ -65,6 +65,10 @@ static void *ps4_hang_watchdog_thread(void *arg) {
     int stalled_sec = 0;
     for (;;) {
         sleep(2);
+        if (ps4_audio_sampling()) {
+            extern void hal_sc2_audio_stats_poll(void);
+            hal_sc2_audio_stats_poll();
+        }
         uint64_t cur = g_ps4_wd_frame;
         if (cur <= 10) {
             last_frame = cur;

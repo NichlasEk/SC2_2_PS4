@@ -6,6 +6,15 @@ Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`
 Verification covers the gameplay described in each row. Full playthroughs are
 recorded separately where confirmed.
 
+## Alpha 5h All In loading retest
+
+On 2026-12-12 the installed Alpha 5h package stalled on frame 65 of All In
+for at least 72 seconds after presentation. The earlier successful test
+below still applies to its original build. Retest loading and gameplay on
+Alpha 5i. During loading, the audio queue reported 173,075 dropped stereo
+frames, two underruns and zero clipped samples at 21.042 s. These counts
+include any silence. The cause of the stall remains open.
+
 ## Alpha 5c return to menu retest
 
 On 2026-12-12, a player returned from a PS4 to PS4 Online match to the
