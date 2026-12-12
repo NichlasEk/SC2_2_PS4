@@ -1271,6 +1271,7 @@ int hal_lobby_frame(const uint32_t *pixels) {
         }
         hal_present();
     }
+    if (edge & ORBIS_PAD_BUTTON_SQUARE) return LB_NETWORK;
     if (edge & ORBIS_PAD_BUTTON_CIRCLE) return LB_BACK;
     if (edge & ORBIS_PAD_BUTTON_CROSS) return LB_OK;
     if (edge & ORBIS_PAD_BUTTON_UP) return LB_UP;

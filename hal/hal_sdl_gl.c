@@ -1217,6 +1217,7 @@ int hal_lobby_frame(const uint32_t *pixels) {
         case SDLK_LEFT: return LB_LEFT;
         case SDLK_RIGHT: return LB_RIGHT;
         case SDLK_KP_ENTER: case SDLK_RETURN: return LB_OK;
+        case SDLK_n: return LB_NETWORK;
         case SDLK_ESCAPE: return LB_BACK;
         }
     }

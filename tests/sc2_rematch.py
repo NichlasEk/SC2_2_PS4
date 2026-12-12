@@ -1,5 +1,7 @@
 """Run three Simple64 games with two real Linux clients and a temporary relay."""
 from contextlib import ExitStack
+import argparse
+import sys
 import os
 from pathlib import Path
 import re
@@ -36,7 +38,7 @@ def launch(stack, *args, **kwargs):
 
 
 class Client:
-    def __init__(self, stack, work, name, port):
+    def __init__(self, stack, work, name, port, private=False):
         self.name = name
         root = work / name
         root.mkdir()
@@ -58,6 +60,8 @@ class Client:
         env.update(DISPLAY=number, SDL_VIDEODRIVER="x11", SDL_AUDIODRIVER="dummy",
                    SC2_FRAMES="0", SC2_SPIRV_PACK=str(PACK), EUTHERSPHERE_NAME=name,
                    EUTHERSPHERE_HOST=f"127.0.0.1:{port}")
+        if private:
+            env["EUTHERSPHERE_LOCAL_BRIDGE"] = "1"
         self.log = root / "client.log"
         with self.log.open("wb") as stream:
             self.process = launch(stack, GAME, "--menu", root, cwd=root, env=env,
@@ -90,18 +94,65 @@ class Client:
             time.sleep(.12)
 
 
-def run(work, stack):
+def tls_relay(stack, work, port):
+    sys.path.insert(0, str(ROOT / "tools"))
+    from online_bridge import Bridge, ES
+
+    cert, key = work / "cert.pem", work / "key.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-keyout", key, "-out", cert], check=True, stderr=subprocess.DEVNULL)
+    log = work / "relay.log"
+    with log.open("wb") as stream:
+        relay = launch(stack, sys.executable, ES / "online/relay.py", "serve", "--relay", RELAY,
+                       "--base", str(port), "--port", str(port+4), "--cert", cert, "--key", key,
+                       cwd=work, stdout=stream)
+    for _ in range(100):
+        if b"READY serve " in log.read_bytes():
+            break
+        if relay.poll() is not None:
+            raise RuntimeError("TLS relay exited during startup")
+        time.sleep(.1)
+    else:
+        raise TimeoutError("TLS relay startup")
+    remote = f"127.0.0.1:{port+4}"
+    shared, private = Bridge(), Bridge()
+    stack.callback(shared.stop)
+    stack.callback(private.stop)
+    try:
+        private.start(remote, lan=False)
+    except ValueError as exc:
+        if "Certificate verification failed" not in str(exc):
+            raise
+    else:
+        raise RuntimeError("Untrusted certificate accepted")
+    shared.start(remote, ca=cert)
+    private.start(remote, lan=False, ca=cert)
+    print("TLS certificate rejection and both bridge startups OK", flush=True)
+    return relay
+
+
+def run(work, stack, online):
     port = 31000 + os.getpid() % 10000
-    relay = launch(stack, RELAY, "--tcp-port", str(port), "--udp-port", str(port+1),
-                   "--discover-port", str(port+2), "--http-port", str(port+3),
-                   cwd=work, stdout=subprocess.DEVNULL)
-    host, guest = players = [Client(stack, work, name, port) for name in ("Host", "Guest")]
+    if online:
+        relay = tls_relay(stack, work, port)
+    else:
+        relay = launch(stack, RELAY, "--tcp-port", str(port), "--udp-port", str(port+1),
+                       "--discover-port", str(port+2), "--http-port", str(port+3),
+                       cwd=work, stdout=subprocess.DEVNULL)
+    host = Client(stack, work, "Host", port)
+    guest = Client(stack, work, "Guest", port, private=online)
+    players = [host, guest]
     if relay.poll() is not None:
         raise RuntimeError("Test relay exited during startup")
     time.sleep(.6)
     for client in players:
         client.keys("Down", "Return")
+    if online:
+        host.keys("n")  # Same discovery route as Square on the console.
     host.keys("Up", "Return")
+    if online:
+        host.wait(r"Connecting to [0-9.]+:24810 ")
     code, = host.wait(r"CODE (\d{4})")
     guest.keys("Right", "Down", "Down", "Right", "Down", "Return", *code, "Return")
 
@@ -113,6 +164,10 @@ def run(work, stack):
             first.wait(INIT)
             second.keys("Control_L+F9")
             second.wait(INIT)
+        if online:
+            if game:
+                host.wait(r"Connecting to [0-9.]+:24810 ")
+            guest.wait(r"Connecting to 127.0.0.1:24811 ")
         pairs = [p.wait(r"Room #(\d+) \[CODE (\d{4})\].*?\(2/2 players") for p in players]
         room, invite = pairs[0]
         if pairs[0] != pairs[1] or room in rooms or (not game and invite != code):
@@ -142,8 +197,11 @@ def run(work, stack):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--online", action="store_true", help="Use a temporary TLS relay and both Alpha 5 bridges")
+    args = parser.parse_args()
     for path in (GAME, RELAY, PACK, DATA / "Maps/Melee/Simple64_WoL.SC2Map/MapInfo"):
         if not path.is_file():
             raise SystemExit(f"Missing test prerequisite: {path}")
     with tempfile.TemporaryDirectory(prefix="sc2-rematch-") as directory, ExitStack() as stack:
-        run(Path(directory), stack)
+        run(Path(directory), stack, args.online)

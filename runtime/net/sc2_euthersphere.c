@@ -281,25 +281,30 @@ static void load_config(int *want_autoconnect) {
 #endif
 }
 
-static int connect_now(void) {
+static char connected_host[64];
+static int connect_now(int online) {
     if (!g_es) g_es = es_client_create();
     if (!g_es) return -1;
 
-    if (!g_es_has_manual_host || !g_es_host[0]) {
-        es_log("[euthersphere] Auto-scanning LAN for EutherSphere server (UDP :24802)...");
+    /* Online discovery must never fall back to a normal LAN match.
+     * Keep saved LAN preferences intact when switching between routes. */
+    uint16_t port = g_es_port;
+    snprintf(connected_host, sizeof(connected_host), "%s", g_es_host);
+#ifndef __PS4__
+    if (online && getenv("EUTHERSPHERE_LOCAL_BRIDGE")) {
+        strcpy(connected_host, "127.0.0.1");
+        port = 24811;
+    } else
+#endif
+    if (online || !g_es_has_manual_host || !g_es_host[0]) {
         es_server_info_t found[2];
-        int n = es_discover_lan(found, 2, 0u, 300);
-        if (n > 0) {
-            snprintf(g_es_host, sizeof(g_es_host), "%s", found[0].host);
-            g_es_port = found[0].tcp_port;
-            char dbuf[160];
-            snprintf(dbuf, sizeof(dbuf), "[euthersphere] Found '%s' at %s:%u!",
-                     found[0].server_name, g_es_host, g_es_port);
-            es_log(dbuf);
-        } else {
-            es_log("[euthersphere] No LAN server found");
+        int n = es_discover_lan(found, 2, online ? 24812 : 0, 500);
+        if (n <= 0) {
+            es_log(online ? "[euthersphere] No online bridge found" : "[euthersphere] No LAN server found");
             return -1;
         }
+        snprintf(connected_host, sizeof(connected_host), "%s", found[0].host);
+        port = found[0].tcp_port;
     }
 
 #ifdef __PS4__
@@ -312,10 +317,10 @@ static int connect_now(void) {
 
     char buf[160];
     snprintf(buf, sizeof(buf), "[euthersphere] Connecting to %s:%u as '%s'...",
-             g_es_host, g_es_port, g_es_name);
+             connected_host, port, g_es_name);
     es_log(buf);
 
-    if (es_connect(g_es, g_es_host, g_es_port, g_es_name, g_game_id, plat) != 0) {
+    if (es_connect(g_es, connected_host, port, g_es_name, g_game_id, plat) != 0) {
         es_log("[euthersphere] Connection failed (server unreachable)");
         return -1;
     }
@@ -355,7 +360,7 @@ void sc2_es_init(void) {
     g_es_inited = 1;
     int autoconnect = 0;
     load_config(&autoconnect);
-    if (autoconnect) connect_now();
+    if (autoconnect) connect_now(0);
 }
 
 int sc2_es_toggle_connect(void) {
@@ -382,7 +387,7 @@ int sc2_es_toggle_connect(void) {
     }
     int dummy = 0;
     load_config(&dummy);
-    return connect_now() == 0 ? 1 : -1;
+    return connect_now(0) == 0 ? 1 : -1;
 }
 
 void sc2_es_pump(void) {
@@ -695,8 +700,9 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
     }
     strcpy(g_es_map_name, map);
     g_es_match_mode = (uint8_t)g_es_env_mode;
-    if (connect_now()) {
-        g_pair_error = "NO RELAY - CHECK LAN OR BRIDGE";
+    if (connect_now(choice->online)) {
+        g_pair_error = choice->online ? "NO ONLINE BRIDGE - START EUTHERPORT ON YOUR LAN"
+                                      : "NO LAN SERVER - START A LAN RELAY";
         goto failed;
     }
     es_log("[euthersphere] Waiting for matching pair before loading map");
@@ -1150,7 +1156,7 @@ void sc2_es_get_lobby(sc2_es_lobby_snapshot_t *out) {
     out->match_mode   = g_es_match_mode;
     out->local_race   = g_es_local_race;
     out->local_ready  = g_es_local_ready;
-    snprintf(out->server_host, sizeof(out->server_host), "%s", g_es_host[0] ? g_es_host : "AUTO LAN");
+    snprintf(out->server_host, sizeof(out->server_host), "%s", connected_host[0] ? connected_host : "AUTO LAN");
     snprintf(out->map_name, sizeof(out->map_name), "%s", g_es_map_name);
     memcpy(out->players, g_es_peers, sizeof(out->players));
 }

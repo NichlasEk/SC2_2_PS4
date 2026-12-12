@@ -11,11 +11,15 @@
 #define NEXT "/data/sc2/frontend-next.txt"
 #endif
 
+int frontend_online;
 static const char *game_root;
 void frontend_set_root(const char *root) { game_root = root; }
 
 int frontend_resume(sc2_es_selection_t *pick) {
     char text[160];
+#ifndef __PS4__
+    frontend_online = getenv("EUTHERSPHERE_LOCAL_BRIDGE") != NULL;
+#endif
 #ifdef __PS4__
     FILE *f = fopen(NEXT, "r");
     if (!f)
@@ -34,7 +38,11 @@ int frontend_resume(sc2_es_selection_t *pick) {
     memset(pick, 0, sizeof(*pick));
     unsigned key, host, race, speed, coop;
     char map[64];
-    if (sscanf(text, "again %x %u %u %u %u %63[^\r\n]", &key, &host, &race, &speed, &coop, map) == 6 && key &&
+    const char *record = text;
+    frontend_online = !strncmp(text, "online ", 7);
+    if (frontend_online) record += 7;
+    pick->online = frontend_online;
+    if (sscanf(record, "again %x %u %u %u %u %63[^\r\n]", &key, &host, &race, &speed, &coop, map) == 6 && key &&
         host <= 1 && race <= 3 && speed <= 2 && coop <= 1 &&
         !strncmp(map, coop ? "Campaign/" : "Melee/", coop ? 9 : 6) && !strstr(map, "..") &&
         !strchr(map, '\\') && !strchr(strchr(map, '/') + 1, '/') && strlen(map) > 7 &&
@@ -53,12 +61,14 @@ int frontend_resume(sc2_es_selection_t *pick) {
 int frontend_restart(int rematch) {
     if (!game_root)
         return -1;
-    char text[160] = "menu";
+    char text[160];
+    const char *prefix = frontend_online ? "online " : "";
+    snprintf(text, sizeof(text), "%smenu", prefix);
     if (rematch) {
         sc2_es_selection_t next;
         if (!sc2_es_rematch(&next))
             return -2;
-        snprintf(text, sizeof(text), "again %08x %u %u %u %u %s", next.rematch, next.host, next.race,
+        snprintf(text, sizeof(text), "%sagain %08x %u %u %u %u %s", prefix, next.rematch, next.host, next.race,
                  next.speed, next.coop, next.map);
     }
 #ifdef __PS4__

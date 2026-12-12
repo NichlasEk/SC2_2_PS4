@@ -22,9 +22,11 @@
 #ifdef __PS4__
 #define ACTION "X"
 #define BACK "O"
+#define NETWORK_KEY "SQUARE"
 #else
 #define ACTION "ENTER"
 #define BACK "ESC"
+#define NETWORK_KEY "N"
 #endif
 
 static uint32_t *screen;
@@ -76,6 +78,7 @@ static void row(int i, int selected, const char *title, const char *value, int e
 static int waiting(const sc2_es_lobby_snapshot_t *s) {
     char line[96];
     base(s->room_id ? "MATCH LOBBY" : "FINDING ROOM");
+    label(270, 71, 1, frontend_online ? "ONLINE" : "LAN", SEA);
     if (s->room_code) {
         snprintf(line, sizeof(line), "CODE %04u", s->room_code);
         label(444, 65, 3, line, SEA);
@@ -170,6 +173,9 @@ static int multiplayer(const char *root, int coop) {
         int host = coop ? route == 0 : route % 2 == 0;
         int watching = coop && route == 2, needs_code = route == 1 || watching;
         base(coop ? "CO-OP CAMPAIGN" : "PLAY WITH A FRIEND");
+        box(355, 60, 251, 29, RGB(12, 35, 55));
+        label(367, 68, 2, frontend_online ? "ONLINE" : "LAN", SEA);
+        label(467, 72, 1, NETWORK_KEY "  SWITCH", BLUE);
         snprintf(map_text, sizeof(map_text), "%.27s", count ? maps[map] + 6 : "NO MAPS");
         char *ext = strstr(map_text, ".SC2Map");
         if (ext)
@@ -210,6 +216,11 @@ static int multiplayer(const char *root, int coop) {
         nanosleep(&delay, NULL);
         if (!k || quit)
             continue;
+        if (k == LB_NETWORK) {
+            frontend_online = !frontend_online;
+            if (count) error = "";
+            continue;
+        }
         if (count)
             error = "";
         if (digit >= 0) {
@@ -261,6 +272,7 @@ static int multiplayer(const char *root, int coop) {
             if (k != LB_OK || !count)
                 break;
             strcpy(pick.map, maps[map]);
+            pick.online = frontend_online;
             pick.host = host;
             pick.invite = coop || route < 2;
             pick.spectator = watching;
@@ -532,7 +544,7 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
     int sound = music != 0;
     while (!quit && !result) {
         backdrop(background);
-        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 04C", SEA);
+        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 05", SEA);
         label(40, 70, 4, "STARCRAFT II", ICE);
         label(42, 113, 2, "WINGS OF LIBERTY", BLUE);
         for (int i = 0; i < 4; i++) {

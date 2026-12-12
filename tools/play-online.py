@@ -3,14 +3,13 @@
 import argparse
 import os
 from pathlib import Path
-import select
+from online_bridge import Bridge, ES
 import socket
 import subprocess
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-ES = Path(os.environ.get("EUTHERSPHERE_DIR", ROOT.parent / "EutherSphere")).resolve()
 GAME = ROOT / "build-gcc/sc2_recomp"
 DATA = ROOT / "extracted/game"
 
@@ -21,7 +20,7 @@ def main():
     parser.add_argument("mode", choices=modes, nargs="?")
     parser.add_argument("--menu", action="store_true", help="Open the campaign and multiplayer menu")
     parser.add_argument("--remote", default=os.environ.get("ES_REMOTE"))
-    parser.add_argument("--ca", help="Private pilot CA file")
+    parser.add_argument("--ca", default=os.environ.get("ES_CA"), help="Private pilot CA file")
     args = parser.parse_args()
     if not args.mode:
         print("1  Starta LAN-server och spela på PC\n2  Spela på befintligt LAN"
@@ -44,24 +43,19 @@ def main():
     service = None
     if args.mode in ("host", "relay"):
         service = [ES / "build/euthersphere-server"]
-    if args.mode in ("online", "bridge"):
-        remote = args.remote or input("Serverns DNS-namn ").strip()
-        if not remote:
-            parser.error("Ange en server")
-        service = [sys.executable, ES / "online/relay.py", "bridge", "--remote", remote]
-        if args.ca:
-            service.extend(["--ca", args.ca])
-        if play:
-            service.extend(["--local-port", "24810"])
-            env["EUTHERSPHERE_HOST"] = "127.0.0.1:24810"
-        else:
-            service.append("--lan")
     child = None
+    bridge = Bridge()
     try:
         if args.mode in ("online", "bridge"):
-            child = subprocess.Popen(service, stdout=subprocess.PIPE, text=True)
-            if not select.select([child.stdout], [], [], 20)[0] or not child.stdout.readline().startswith("READY "):
-                parser.error("Kunde inte starta TLS-bryggan. Kontrollera server, certifikat och port.")
+            remote = args.remote or input("Serverns DNS-namn eller namn:port ").strip()
+            try:
+                child = bridge.start(remote, lan=not play, ca=args.ca)
+            except ValueError as error:
+                parser.error(str(error))
+            if play:
+                env["EUTHERSPHERE_LOCAL_BRIDGE"] = "1"
+                env["EUTHERSPHERE_HOST"] = "auto"
+            print(f"Online via {bridge.remote}", flush=True)
         elif service:
             child = subprocess.Popen(service)
             for _ in range(120):
@@ -80,6 +74,7 @@ def main():
             return child.wait()
         return subprocess.call([GAME, "--menu" if args.menu else "--lobby", DATA], cwd=ROOT, env=env)
     finally:
+        bridge.stop()
         if child and child.poll() is None:
             child.terminate()
             child.wait()
