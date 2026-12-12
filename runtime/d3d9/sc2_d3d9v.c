@@ -3025,7 +3025,8 @@ static int ps4_swapchain_present(int id) {
         vkCmdSetScissor(CB, 0, 1, &sc);
         vkCmdDraw(CB, 3, 1, 0, 0);
     }
-    if (P4.cursor_pipe && hal_sc2_get_cursor) {
+    /* Use the same loading threshold as the frame profiler. Keep input active. */
+    if (R.npipe >= 10 && P4.cursor_pipe && hal_sc2_get_cursor) {
         int mx, my;
         hal_sc2_get_cursor(&mx, &my);
         VkViewport pointer = { mx * (1920.0f / 1280.0f), my * (1080.0f / 720.0f),
