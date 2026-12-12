@@ -153,3 +153,14 @@ At turn 500 the PC logged digest 734ee0fd with one command sent and four
 received. The relay reached turn 540 with zero desyncs. The PS4 crash log
 was byte-identical to the pre-join snapshot. This verifies one application
 restart during the Alpha 5b test session.
+
+## Alpha 5b PS4 Online via local TLS
+
+On 2026-12-12 the physical PS4 hosted Simple64 room 9233 through the
+shared bridge. The Linux client joined through its private bridge on
+127.0.0.1:24811. The local TLS relay reported both players while the
+regular LAN relay had no peers. Linux logged turn 300 with digest
+7090a33c, one command sent and four received. At turn 315 the relay
+reported zero desyncs and the PS4 crash log matched the pre-join copy.
+TLS covered the bridge-to-server connections. Testing over separate
+internet connections remains open.
