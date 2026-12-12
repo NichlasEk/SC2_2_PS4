@@ -1,3 +1,4 @@
+#include "../progress.h"
 #include "../frontend.h"
 #include "sc2_euthersphere.h"
 #include "lobby.h"
@@ -436,10 +437,16 @@ static int campaign(const char *root, const uint32_t *background) {
         if (archive || installed(root, file))
             available[count++] = i;
     }
+    CampaignProgress progress = campaign_load(root);
+    int next = campaign_continue(progress, available, count);
+    for (int i = 0; i < count; i++)
+        if (available[i] == next) pos = i;
+    int warning = 0;
     while (!quit) {
         backdrop(background);
         label(34, 28, 1, "WINGS OF LIBERTY    /    CAMPAIGN", SEA);
-        label(34, 53, 3, "SELECT MISSION", ICE);
+        int resume = count && next == available[pos] && (progress.completed || progress.last);
+        label(34, 53, 3, resume ? "CONTINUE CAMPAIGN" : "SELECT MISSION", ICE);
         int start = (pos / 7) * 7;
         char line[80];
         snprintf(line, sizeof(line), "%02d / %02d", count ? pos + 1 : 0, count);
@@ -450,15 +457,21 @@ static int campaign(const char *root, const uint32_t *background) {
             if (i == pos)
                 box(34, y, 4, 27, SEA);
             label(48, y + 7, 2, g_sc2_builtin_maps[available[i]].label, i == pos ? ICE : DIM);
+            unsigned bit = 1u << available[i];
+            if (progress.completed & bit) label(481, y + 8, 1, "COMPLETED", SEA);
+            else if (available[i] == next) label(481, y + 8, 1, "NEXT", GOLD);
+            else if (progress.available & bit) label(481, y + 8, 1, "AVAILABLE", BLUE);
         }
         if (!count)
             label(34, 113, 2, "NO CAMPAIGN MAPS FOUND", GOLD);
         label(34, 316, 1, "UP/DOWN MISSION    LEFT/RIGHT PAGE    " ACTION " LAUNCH    " BACK " BACK", ICE);
-        label(34, 336, 1, "MISSIONS START FROM THE BEGINNING", DIM);
+        label(34, 336, 1, warning ? "BOOKMARK FAILED    " ACTION " LAUNCH ANYWAY" :
+              "MISSIONS START FROM THE BEGINNING    /    FREE SELECT", warning ? GOLD : DIM);
         int k = frame();
         if (k == LB_BACK)
             break;
         if (count) {
+            if (k && k != LB_OK) warning = 0;
             if (k == LB_DOWN || k == LB_UP)
                 pos = (pos + count + (k == LB_UP ? -1 : 1)) % count;
             if (k == LB_RIGHT)
@@ -466,6 +479,10 @@ static int campaign(const char *root, const uint32_t *background) {
             if (k == LB_LEFT)
                 pos = start ? start - 7 : ((count - 1) / 7) * 7;
             if (k == LB_OK) {
+                if (!warning && !campaign_bookmark(root, available[pos])) {
+                    warning = 1;
+                    continue;
+                }
                 snprintf(line, sizeof(line), "-run %s", g_sc2_builtin_maps[available[pos]].arg);
                 if (setenv("SC2_ARGS", line, 1))
                     return -1;
@@ -535,6 +552,11 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
                 label(308, y + 11, 2, ">", SEA);
         }
         if (*notice) label(41, 297, 1, notice, GOLD);
+#ifdef __PS4__
+        else label(41, 297, 1, "IN GAME    L3 + R3    MENU OR REMATCH", DIM);
+#else
+        else label(41, 297, 1, "IN GAME    CTRL F8 MENU    CTRL F9 REMATCH", DIM);
+#endif
         box(40, 305, 560, 1, RGB(54, 91, 117));
         label(41, 324, 1, "UP/DOWN SELECT    " ACTION " OPEN    " BACK " EXIT", ICE);
         if (music)

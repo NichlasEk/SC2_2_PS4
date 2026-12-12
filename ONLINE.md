@@ -1,6 +1,37 @@
-# EutherSphere Online Alpha 1
+# EutherSphere Online Alpha 4
 
-Private 1v1 playtest for Linux and PS4. Bring a matching game installation, local builds, shader packs and converted Maps/Melee folders on both devices. Keep game data, packages, compiled game code and personal profiles local. This checkout does not provision a public server.
+Private playtest for Linux and PS4. Bring a matching game installation, local builds, shader packs and converted Maps/Melee folders on both devices. Keep game data, packages, compiled game code and personal profiles local. This checkout does not provision a public server.
+
+## Alpha 4 launcher
+
+Start with Main menu on PS4 or `python3 tools/play-online.py lan --menu` on Linux.
+Existing direct campaign launches still work. Keep Alpha 3c available until
+the new launcher has been tested on your console.
+
+- **Campaign** opens on the last unfinished solo mission or the first available
+  unfinished mission in menu order. Continue starts that mission from the beginning.
+  The launcher reads the game's TCampaign.SC2Bank and keeps its selection in
+  Users/sc2-last-mission.txt. Completed and available markers depend on the
+  game recording them. All installed missions remain selectable for free play.
+- **Skirmish** runs offline. Choose a converted map, both races and one of five
+  difficulties. Start with Simple64_WoL. The launcher filters for supported
+  map layouts and uses private MapInfo and script copies in Temp.
+- **Return to Main Menu** leaves the current game and relaunches the engine.
+  On PS4 press L3 and R3 together, select the action and confirm twice with X.
+  On Linux Ctrl+F8 leaves immediately. Unsaved play is lost.
+- **Rematch** uses the same PS4 menu or Ctrl+F9 on Linux. Both players choose
+  Rematch, then both confirm Ready in the fresh room. Use EutherSphere f0c7bc3
+  or newer. A spectator needs a new invite before Ready. Back cancels waiting.
+
+### Verification
+
+Two Linux clients reached turn 100 with matching input digests in both games
+and returned to the launcher. A private map probe confirmed Protoss vs Zerg
+on Hard and resource gathering by the computer. A copied campaign profile
+with Liberation Day completed opened on The Outlaws before and after a menu
+return. Run `sh tests/campaign_progress.sh` for the campaign selection tests.
+Physical PS4 relaunch, a full AI game and persistence across a newly won
+campaign mission still need playtesting.
 
 ## Start a LAN game
 
@@ -8,7 +39,7 @@ Private 1v1 playtest for Linux and PS4. Bring a matching game installation, loca
 2. On the first Linux PC, run `python3 tools/play-online.py host`. This starts one relay and opens the lobby. Other PCs use `python3 tools/play-online.py lan`. For two consoles use `python3 tools/play-online.py relay` on a computer. Keep the relay running. Only run one LAN relay per network.
 3. For an existing PS4 installation, open `python3 tools/eutherport-installer/server.py`. Select **EutherSphere • 1v1 lobby** and the components to transfer. **Update converted Melee maps** copies map folders containing MapInfo, Objects and MapScript.galaxy. Uncheck the package when only updating maps or launch settings. Install the transferred package on the console. Saved 1v1 Melee launches also open the lobby. Campaign launches are unchanged.
 4. Choose **Create with code** and Simple64_WoL. Press Up from the top row to reach **Create room**, then confirm. Tell your friend the four digits. They choose **Join with code**, the same map, their race, then **Room code** and **Join room**. For open rooms use **Create open room** and **Find open room**.
-5. Check both player names and races. Both confirm Ready. Restart the game for a new match.
+5. Check both player names and races. Both confirm Ready. Use Rematch for another game with the same players.
 
 Use the D-pad or arrow keys to select and change values. Cross or Enter confirms, Circle or Escape backs out. For codes, confirm the field, select each digit with left/right and change it with up/down. A PC can type four digits.
 

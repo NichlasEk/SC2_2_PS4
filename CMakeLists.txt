@@ -58,6 +58,7 @@ endif()
 set(RECOMP_RUNTIME_SOURCES
     runtime/main.c
     runtime/frontend.c
+    runtime/progress.c
     runtime/recomp_runtime.c
     runtime/recomp_win32.c
     runtime/recomp_win32_sc.c
