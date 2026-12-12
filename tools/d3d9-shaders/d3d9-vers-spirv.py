@@ -303,7 +303,7 @@ class Traducteur:
                     r.add(p.num)
         return r
 
-    def glsl(self):
+    def glsl(self, color_outputs=()):
         self.traduire()
         declares = {reg for reg, _, _ in self.entrees}
         for n in sorted(self.regs_utilises(sm.INPUT) - declares):     # lus sans dcl
@@ -340,7 +340,7 @@ class Traducteur:
                     raise NonGere('varying t en double')
                 vus.add(2 + n)
                 tete.append(f'layout(location = {2 + n}) in vec4 t{n};')
-            couts = sorted({i.dst.num for i in self.ins if i.dst is not None and i.dst.type == sm.COLOROUT})
+            couts = sorted(set(color_outputs) | {i.dst.num for i in self.ins if i.dst is not None and i.dst.type == sm.COLOROUT})
             for k in couts:
                 tete.append(f'layout(location = {k}) out vec4 oC{k};')
             if any(i.dst is not None and i.dst.type == sm.MISC for i in self.ins) or 'vPos' in ' '.join(self.lignes):

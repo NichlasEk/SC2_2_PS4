@@ -10,6 +10,7 @@ Usage:
     python3 tools/d3d9-shaders/build_spv_pack.py <shaders_dir> <out.pak> [-j N] [--skip-val]
 """
 import argparse
+import ctypes
 import importlib.util
 import os
 import struct
@@ -35,21 +36,65 @@ def _load_translator():
 _MOD = None
 
 
-def _init_worker():
-    global _MOD
+_compile = None
+
+
+def _init_worker(library=None):
+    global _MOD, _compile
+    if library:
+        _compile = ctypes.CDLL(library).compile_shader
+        _compile.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_size_t)]
+        _compile.restype = ctypes.c_void_p
     _MOD = _load_translator()
+
+
+# Fixed-function UI passes created at runtime, absent from baselineCache.
+UI_KEYS = (0xfe1eb3817fe96add, 0xd22b23e991b089a2, 0xf8715a957d2dd418)
+
+
+def ui_pass(key):
+    pixel = key != UI_KEYS[2]
+    # Empty shader model 2 program. Use the translator's standard ABI and epilogue.
+    t = _MOD.Traducteur(struct.pack("<II", 0xffff0200 if pixel else 0xfffe0200, 0xffff))
+    t.entrees = [(0, 0, 0)]
+    if key == UI_KEYS[0]:
+        t.lignes = ["    oC0 = v0;"]
+    elif pixel:
+        t.entrees_t = [0]
+        t.samplers = {0: 2}
+        t.temps.add(0)
+        t.lignes = ["    r0 = texture(s0, vec4(t0).xy);", "    r0 = r0 * v0;", "    oC0 = r0;"]
+    else:
+        t.entrees.extend([(1, 10, 0), (2, 5, 0)])
+        t.temps.add(0)
+        t.lignes = ["    r0 = v0.yyyy * K.c[1];",
+                    "    r0 = v0.xxxx * K.c[0] + r0;",
+                    "    r0 = v0.zzzz * K.c[2] + r0;",
+                    "    oPos = r0 + K.c[3];",
+                    "    ov[0] = v1 * K.c[4];", "    ov[2] = v2;"]
+    return t
 
 
 def _translate_one(args):
     path, fname, skip_val = args
-    code = open(path, "rb").read()
-    h = _MOD.fnv1a64(code)
     try:
-        t = _MOD.Traducteur(code)
-        glsl = t.glsl()
+        if path is None:
+            h = int(fname[3:-4], 16)
+            t = ui_pass(h)
+        else:
+            code = open(path, "rb").read()
+            h = _MOD.fnv1a64(code)
+            t = _MOD.Traducteur(code)
+        glsl = t.glsl((0,)) if path is None and t.ps else t.glsl()
     except Exception as e:
         return None, (fname, f"glsl: {e}")
 
+    if _compile and skip_val:
+        size = ctypes.c_size_t()
+        ptr = _compile(glsl.encode(), int(t.ps), ctypes.byref(size))
+        if ptr:
+            return _entry(t, h, ctypes.string_at(ptr, size.value))
+        # Fall back to the CLI for diagnostics.
     ext = ".frag" if t.ps else ".vert"
     with tempfile.TemporaryDirectory() as tmp:
         gpath = os.path.join(tmp, "s" + ext)
@@ -71,6 +116,11 @@ def _translate_one(args):
                 return None, (fname, f"spirv-val: {msg[-1] if msg else 'fail'}")
         spv = open(spath, "rb").read()
 
+    return _entry(t, h, spv)
+
+
+def _entry(t, h, spv):
+    fname = f"{h:016x}"
     if len(spv) < 4 or (len(spv) & 3) != 0:
         return None, (fname, "invalid spv size")
     if struct.unpack_from("<I", spv, 0)[0] != 0x07230203:
@@ -144,26 +194,46 @@ def main():
     ap.add_argument("out_pak")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 8)
     ap.add_argument("--skip-val", action="store_true")
+    ap.add_argument("--compiler-library", help="Use glslang_worker.so with --skip-val")
+    ap.add_argument("--boot-list", help="Include runtime UI passes and write a boot subset")
+    ap.add_argument("--boot-output")
     args = ap.parse_args()
+    if bool(args.boot_list) != bool(args.boot_output):
+        ap.error("Set --boot-list and --boot-output together")
 
     files = sorted(
         f for f in os.listdir(args.shaders_dir)
         if f.endswith(".bin") and f[:3] in ("vs_", "ps_")
     )
-    print(f"[spv-pack] Translating {len(files)} shaders with {args.jobs} workers...")
     t0 = time.time()
     work = [(os.path.join(args.shaders_dir, f), f, args.skip_val) for f in files]
+    if args.boot_list:
+        # Same unsupported SM2 loop programs omitted in the tested 5l pack.
+        unsupported = {"vs_06b1fbd215286417.bin", "vs_142e67baf6da1eaa.bin"}
+        work = [item for item in work if item[1] not in unsupported]
+        for key in UI_KEYS:
+            name = ("vs" if key == UI_KEYS[2] else "ps") + f"_{key:016x}.bin"
+            if name not in files:
+                work.append((None, name, args.skip_val))
+    print(f"[spv-pack] Translating {len(work)} shaders with {args.jobs} workers...")
     ok, fail = [], []
-    with ProcessPoolExecutor(max_workers=args.jobs, initializer=_init_worker) as ex:
+    with ProcessPoolExecutor(max_workers=args.jobs, initializer=_init_worker, initargs=(args.compiler_library,)) as ex:
         for i, (res, err) in enumerate(ex.map(_translate_one, work, chunksize=8), 1):
             if res is not None:
                 ok.append(res)
             else:
                 fail.append(err)
-            if i % 500 == 0 or i == len(files):
+            if i % 500 == 0 or i == len(work):
                 dt = time.time() - t0
-                print(f"[spv-pack] {i}/{len(files)} ({len(ok)} ok, {len(fail)} skipped) in {dt:.1f}s", flush=True)
+                print(f"[spv-pack] {i}/{len(work)} ({len(ok)} ok, {len(fail)} skipped) in {dt:.1f}s", flush=True)
 
+    if args.boot_list:
+        with open(args.boot_list) as stream:
+            wanted = set(stream.read().splitlines())
+        subset = [e for e in ok if ("ps" if e[1] else "vs") + f"_{e[0]:016x}.bin" in wanted]
+        if len(subset) != len(wanted) or not wanted or fail:
+            raise SystemExit(f"Boot shaders {len(subset)}/{len(wanted)}, failures {fail[:5]}")
+        write_pack(subset, args.boot_output)
     n, sz = write_pack(ok, args.out_pak)
     print(f"[spv-pack] Wrote {args.out_pak}: {n} entries, {sz / 1048576.0:.2f} MiB ({time.time() - t0:.1f}s)")
 
