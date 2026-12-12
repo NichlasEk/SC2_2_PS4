@@ -62,7 +62,7 @@
     object-fit: cover;
   }
   .hero-meta { font-size: 12px; line-height: 1.45; color: #c7e4f8; }
-  .hero-meta strong { color: #fff; font-size: 13px; letter-spacing: 0.6px; display: block; margin-bottom: 2px; }
+  .hero-meta > strong { color: #fff; font-size: 13px; letter-spacing: 0.6px; display: block; margin-bottom: 2px; }
   .brand h1 { margin: 0; font-size: 18px; letter-spacing: 1.4px; color: #fff; }
   .brand small { display: block; color: var(--cyan); font-size: 11px; letter-spacing: 1.8px; text-transform: uppercase; }
 
@@ -185,7 +185,7 @@
     <div class="badge"><img src="../assets/art.png" onerror="this.onerror=null;this.src='/build/art.png'" alt="SC2 PS4"></div>
     <div>
       <h1>EUTHERPORT · STARCRAFT II PS4</h1>
-      <small id="subTitle">EPRT00007 &bull; Zero-Copyright WASM Builder &amp; PS4 Provisioner</small>
+      <small id="subTitle">EPRT00007 &bull; Alpha 5l • Private LAN installer</small>
     </div>
   </div>
 
@@ -220,13 +220,13 @@
       <img class="hero-art" src="../assets/art.png" onerror="this.onerror=null;this.src='/build/art.png'" alt="EutherPort Cover">
       <div class="hero-meta">
         <strong>StarCraft II: Wings of Liberty · PS4</strong>
-        <span data-i18n="zeroBanner"><strong>100% Zero-Copyright:</strong> Din webbläsare lyfter &amp; kompilerar din egen lagliga <code>SC2.exe</code> i WASM (med IndexedDB-cache) och strömmar speldata direkt till din PS4 via LAN.</span>
+        <span data-i18n="zeroBanner">Välj den förberedda mappen <strong>Alpha5l</strong> på datorn. PS4 kontrollerar varje fil med SHA-256 och tar bara emot det som saknas eller skiljer sig.</span>
       </div>
     </div>
 
     <div class="dropzone" id="dropzone">
-      <h3 data-i18n="dropTitle">Välj din StarCraft II: Wings of Liberty-mapp</h3>
-      <p data-i18n="dropSub">Behöver Versions/Base15405/SC2.exe + Campaigns/, Mods/, Maps/</p>
+      <h3 data-i18n="dropTitle">Välj mappen Alpha5l</h3>
+      <p data-i18n="dropSub">Innehåller sc2/ och pkg/. Sparfiler och inställningar bevaras.</p>
       <div class="row" style="justify-content:center;">
         <button class="btn btn-primary" id="btnPickFolder" style="flex:0 1 auto;" data-i18n="pickFolder">Välj spelmapp</button>
         <input type="file" id="folderInput" webkitdirectory directory multiple style="display:none;">
@@ -236,12 +236,13 @@
 
     <div class="steps">
       <div class="step active" id="st1" data-i18n="step1">1. Spelfiler</div>
-      <div class="step" id="st2" data-i18n="step2">2. WASM-bygge</div>
+      <div class="step" id="st2" data-i18n="step2">2. Kontroll</div>
       <div class="step" id="st3" data-i18n="step3">3. LAN-data</div>
-      <div class="step" id="st4" data-i18n="step4">4. fPKG PS4</div>
+      <div class="step" id="st4" data-i18n="step4">4. GoldHEN</div>
     </div>
 
     <div class="row" style="margin-bottom:10px;">
+      <button class="btn" hidden id="btnCancel" data-i18n="cancel">Avbryt</button>
       <button class="btn btn-primary" id="btnDeploy" disabled data-i18n="btnDeploy">Starta installation till PS4</button>
     </div>
 
@@ -297,12 +298,12 @@ const I18N = {
   sv: {
     jukeboxLabel: "SYNTH-JUKEBOX (4 SPÅR)",
     panelTitle: "PS4-Installationskonsol",
-    zeroBanner: "<strong>100% Zero-Copyright:</strong> Din webbläsare bygger din egen lagliga <code>SC2.exe</code> i WASM (med IndexedDB-cache) och strömmar speldata direkt till din PS4 via LAN. Spela <em>Hold Zero Hour</em> medan det jobbar!",
-    dropTitle: "Välj din StarCraft II: Wings of Liberty-mapp",
-    dropSub: "Behöver Versions/Base15405/SC2.exe samt Campaigns/, Mods/, Maps/",
+    zeroBanner: "Välj den förberedda mappen <strong>Alpha5l</strong> på datorn. PS4 kontrollerar varje fil med SHA-256 och tar bara emot det som saknas eller skiljer sig.",
+    dropTitle: "Välj mappen Alpha5l",
+    dropSub: "Innehåller sc2/ och pkg/. Sparfiler och inställningar bevaras.",
     pickFolder: "Välj spelmapp",
-    step1: "1. Spelfiler", step2: "2. WASM-bygge", step3: "3. LAN-data", step4: "4. fPKG PS4",
-    btnDeploy: "Starta installation till PS4",
+    step1: "1. Spelfiler", step2: "2. Kontroll", step3: "3. LAN-data", step4: "4. GoldHEN",
+    cancel: "Avbryt", btnDeploy: "Starta installation till PS4",
     waiting: "Väntar på spelmapp...",
     kSpeed: "Hastighet", kFiles: "Filer", kSkipped: "Hoppade över",
     gameTitle: "Hold Zero Hour — Bunkerförsvar",
@@ -317,12 +318,12 @@ const I18N = {
   en: {
     jukeboxLabel: "SYNTH JUKEBOX (4 TRACKS)",
     panelTitle: "PS4 Provisioning Console",
-    zeroBanner: "<strong>100% Zero-Copyright:</strong> Your browser builds your own legal <code>SC2.exe</code> in WASM (with IndexedDB cache) and streams game data straight to your PS4 over LAN. Play <em>Hold Zero Hour</em> while it works!",
-    dropTitle: "Select your StarCraft II: Wings of Liberty folder",
-    dropSub: "Needs Versions/Base15405/SC2.exe plus Campaigns/, Mods/, Maps/",
+    zeroBanner: "Select the prepared <strong>Alpha5l</strong> folder on your PC. Your PS4 checks each file with SHA-256 and receives only missing or changed files.",
+    dropTitle: "Select the Alpha5l folder",
+    dropSub: "Contains sc2/ and pkg/. Saves and settings are preserved.",
     pickFolder: "Select Game Folder",
-    step1: "1. Game Files", step2: "2. WASM Build", step3: "3. LAN Data", step4: "4. fPKG PS4",
-    btnDeploy: "Start PS4 Installation",
+    step1: "1. Game Files", step2: "2. File check", step3: "3. LAN Data", step4: "4. GoldHEN",
+    cancel: "Cancel", btnDeploy: "Start PS4 Installation",
     waiting: "Waiting for game folder...",
     kSpeed: "Speed", kFiles: "Files", kSkipped: "Skipped",
     gameTitle: "Hold Zero Hour — Bunker Defense",
@@ -342,6 +343,7 @@ function applyLang() {
   document.documentElement.lang = lang;
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const k = el.getAttribute("data-i18n");
+    if (k === "waiting" && (selection || busy || complete)) return;
     if (dict[k]) el.innerHTML = dict[k];
   });
   document.getElementById("langSv").classList.toggle("active", lang === "sv");
@@ -505,116 +507,135 @@ function drawFft() {
 }
 
 /* ============================================================================
- * 3. EUTHERPORT PS4 PROVISIONER CLIENT (/status, /has, /upload/file, /upload/eboot.bin)
+ * 3. EutherPort private LAN installer
  * ============================================================================ */
-let selectedFiles = [];
-let sc2ExeFile = null;
+const el = id => document.getElementById(id);
+const tr = (sv, en) => lang === "en" ? en : sv;
+let inventory, selection, busy = false, complete = false, currentRequest;
 
-function setStep(activeIdx) {
-  for (let i = 1; i <= 4; i++) {
-    const el = document.getElementById("st" + i);
-    el.classList.toggle("done", i < activeIdx);
-    el.classList.toggle("active", i === activeIdx);
+function setStep(step) {
+  for (let i = 1; i <= 4; ++i) {
+    el("st"+i).classList.toggle("done", i < step);
+    el("st"+i).classList.toggle("active", i === step);
   }
 }
-
-function handleFiles(fileList) {
-  selectedFiles = [];
-  sc2ExeFile = null;
-  const keepPrefixes = ["campaigns/", "mods/", "maps/", "versions/", "battle.net/", "support/"];
-  for (const f of fileList) {
-    const raw = (f.webkitRelativePath || f.name).replace(/\\/g, "/");
-    const parts = raw.split("/");
-    const rel = parts.length > 1 ? parts.slice(1).join("/") : raw;
-    const low = rel.toLowerCase();
-    if (low.endsWith("versions/base15405/sc2.exe") || low === "sc2.exe") {
-      sc2ExeFile = f;
-    }
-    if (keepPrefixes.some((p) => low.startsWith(p))) {
-      selectedFiles.push({ file: f, rel });
-    }
-  }
-  const info = document.getElementById("pickedInfo");
-  const totalGb = selectedFiles.reduce((a, x) => a + x.file.size, 0) / (1024 * 1024 * 1024);
-  if (selectedFiles.length > 0) {
-    info.textContent = `${selectedFiles.length} files (${totalGb.toFixed(2)} GB) | SC2.exe: ${sc2ExeFile ? "OK" : "MISSING"}`;
-    document.getElementById("btnDeploy").disabled = false;
-    addLog(`Selected ${selectedFiles.length} game files (${totalGb.toFixed(2)} GB).`);
-  } else {
-    info.textContent = "No SC2 data folders found (Campaigns/, Mods/, Versions/).";
-    document.getElementById("btnDeploy").disabled = true;
-  }
+function controls() {
+  el("btnDeploy").disabled = busy || complete || !selection;
+  el("btnPickFolder").disabled = busy || complete || !inventory;
+  el("btnCancel").hidden = !busy;
 }
-
-const folderInput = document.getElementById("folderInput");
-document.getElementById("btnPickFolder").onclick = () => folderInput.click();
-folderInput.onchange = (e) => handleFiles(e.target.files);
-const dz = document.getElementById("dropzone");
-dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("drag"); };
-dz.ondragleave = () => dz.classList.remove("drag");
-dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove("drag"); if (e.dataTransfer.files) handleFiles(e.dataTransfer.files); };
-
-document.getElementById("btnDeploy").onclick = async () => {
-  if (!selectedFiles.length) return;
-  document.getElementById("btnDeploy").disabled = true;
-  setStep(3);
-  const t0 = performance.now();
-  let bytesDone = 0, skipped = 0;
-  const totalBytes = selectedFiles.reduce((a, x) => a + x.file.size, 0);
-
-  for (let i = 0; i < selectedFiles.length; i++) {
-    const { file, rel } = selectedFiles[i];
-    document.getElementById("curFile").textContent = rel;
-    try {
-      const hr = await fetch(`/has?path=${encodeURIComponent(rel)}&size=${file.size}`);
-      if (hr.ok) {
-        const hj = await hr.json();
-        if (hj.has) {
-          skipped++;
-          bytesDone += file.size;
-          document.getElementById("stSkip").textContent = String(skipped);
-          document.getElementById("stFiles").textContent = `${i + 1} / ${selectedFiles.length}`;
-          const pct = totalBytes ? (bytesDone * 100) / totalBytes : 100;
-          document.getElementById("progFill").style.width = pct.toFixed(1) + "%";
-          document.getElementById("pctText").textContent = pct.toFixed(1) + "%";
-          continue;
-        }
-      }
-      const ur = await fetch(`/upload/file?path=${encodeURIComponent(rel)}`, { method: "POST", body: file });
-      if (!ur.ok) throw new Error(`HTTP ${ur.status} on ${rel}`);
-      bytesDone += file.size;
-      const dt = Math.max(0.1, (performance.now() - t0) / 1000);
-      const mbps = (bytesDone / (1024 * 1024)) / dt;
-      document.getElementById("stSpeed").textContent = mbps.toFixed(1) + " MB/s";
-      document.getElementById("stFiles").textContent = `${i + 1} / ${selectedFiles.length}`;
-      const pct = totalBytes ? (bytesDone * 100) / totalBytes : 100;
-      document.getElementById("progFill").style.width = pct.toFixed(1) + "%";
-      document.getElementById("pctText").textContent = pct.toFixed(1) + "%";
-    } catch (err) {
-      addLog("ERROR: " + err.message);
-      document.getElementById("btnDeploy").disabled = false;
-      return;
-    }
-  }
-  setStep(4);
-  addLog("All game files streamed to PS4 /data/sc2/! Ready for fPKG assembly.");
-};
-
-async function pollPs4Status() {
-  const el = document.getElementById("ps4Link");
+async function request(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error("HTTP " + response.status + " " + await response.text());
+  return response.json();
+}
+async function connect() {
+  controls();
   try {
-    const r = await fetch("/status");
-    if (r.ok) {
-      el.textContent = "PS4: ONLINE";
-      el.style.color = "var(--green)";
-      return;
-    }
-  } catch (e) {}
-  el.textContent = "PS4: STANDALONE PREVIEW";
-  el.style.color = "var(--amber)";
+    inventory = await request("/media.json");
+    el("ps4Link").textContent = "PS4 • ALPHA 5l";
+    el("ps4Link").style.color = "var(--green)";
+    controls();
+  } catch (e) {
+    el("ps4Link").textContent = "PS4 OFFLINE";
+    addLog(e.message);
+    setTimeout(connect, 4000);
+  }
 }
-pollPs4Status();
-setInterval(pollPs4Status, 4000);
+function handleFiles(files) {
+  if (busy || complete || !inventory) return;
+  const byName = new Map(Array.from(files, f => [f.webkitRelativePath.split("/").slice(1).join("/"), f]));
+  const names = Object.keys(inventory).sort((a,b) => Number(a.startsWith("pkg/")) - Number(b.startsWith("pkg/")));
+  const wrong = names.filter(name => byName.get(name)?.size !== inventory[name].size);
+  selection = null;
+  if (wrong.length) {
+    el("pickedInfo").textContent = tr("Saknas eller fel storlek", "Missing or wrong size") + " (" + wrong.length + ") • " + wrong[0];
+    el("curFile").textContent = tr("Kontrollera mappen", "Check the folder");
+    el("stFiles").textContent = "0 / " + names.length;
+    setStep(1);
+  } else {
+    selection = names.map(name => ({ name, file: byName.get(name) }));
+    const total = selection.reduce((sum, item) => sum + item.file.size, 0);
+    el("pickedInfo").textContent = names.length + tr(" filer", " files") + " • " + (total / 1e9).toFixed(2) + " GB • Alpha 5l";
+    el("curFile").textContent = tr("Redo för överföring", "Ready to transfer");
+    el("stFiles").textContent = "0 / " + names.length;
+    setStep(2);
+  }
+  controls();
+}
+el("btnPickFolder").onclick = () => el("folderInput").click();
+el("folderInput").onchange = e => handleFiles(e.target.files);
+
+function upload(path, file, signal, progress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    signal.addEventListener("abort", abort);
+    xhr.onloadend = () => signal.removeEventListener("abort", abort);
+    xhr.open("POST", path);
+    xhr.upload.onprogress = e => progress(e.loaded);
+    xhr.onload = () => xhr.status === 200 ? resolve() : reject(new Error(xhr.responseText || "HTTP " + xhr.status));
+    xhr.onerror = () => reject(new Error(tr("Anslutningen bröts", "Connection lost")));
+    xhr.onabort = () => reject(new Error("Cancelled"));
+    xhr.send(file);
+  });
+}
+el("btnCancel").onclick = () => currentRequest?.abort();
+el("btnDeploy").onclick = async () => {
+  if (busy || !selection || complete) return;
+  busy = true;
+  currentRequest = new AbortController();
+  const { signal } = currentRequest;
+  controls();
+  setStep(3);
+  const total = selection.reduce((sum, item) => sum + item.file.size, 0);
+  let done = 0, skipped = 0, count = 0;
+  const progress = bytes => {
+    const pct = Math.min(100, 100 * (done + bytes) / total).toFixed(1) + "%";
+    el("progFill").style.width = pct;
+    el("pctText").textContent = pct;
+    el("stFiles").textContent = count + " / " + selection.length;
+    el("stSkip").textContent = skipped;
+  };
+  progress(0);
+  try {
+    for (const {name,file} of selection) {
+      const query = "?path=" + encodeURIComponent(name);
+      el("curFile").textContent = "SHA-256 • " + name;
+      el("stSpeed").textContent = "—";
+      const result = await request("/has" + query, {signal});
+      if (result.has) {
+        ++skipped;
+      } else {
+        const start = performance.now();
+        el("curFile").textContent = "LAN • " + name;
+        await upload("/upload/file" + query, file, signal, bytes => {
+          progress(bytes);
+          el("stSpeed").textContent = (bytes / Math.max(1, performance.now()-start) / 1000).toFixed(1) + " MB/s";
+        });
+      }
+      ++count;
+      done += file.size;
+      progress(0);
+    }
+    const result = await request("/finish", {method:"POST", signal});
+    if (!result.done) throw new Error("Incomplete");
+    complete = true;
+    setStep(4);
+    el("curFile").textContent = tr("Verifierat på PS4", "Verified on PS4");
+    const next = tr("Stäng EutherPort och välj paketet i GoldHEN Package Installer.", "Close EutherPort and select the package in GoldHEN Package Installer.");
+    el("pickedInfo").textContent = next + " StarCraft2-PS4-Online-Alpha5l.pkg";
+    addLog(next);
+  } catch (err) {
+    const reason = signal.aborted ? tr("Avbruten", "Cancelled") : err.message;
+    addLog(el("curFile").textContent + " • " + reason);
+    el("curFile").textContent = reason + tr(" • Försök igen för att fortsätta", " • Retry to resume");
+  } finally {
+    busy = false;
+    controls();
+  }
+};
+connect();
 
 /* ============================================================================
  * 4. HOLD ZERO HOUR — TERRAN BUNKER DEFENSE ARCADE GAME

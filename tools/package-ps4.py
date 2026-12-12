@@ -29,13 +29,21 @@ def main() -> None:
     args = ap.parse_args()
 
     recomp_dir = Path(__file__).resolve().parents[1]
-    sdk = Path(os.environ.get("OO_PS4_TOOLCHAIN", "/opt/openorbis/OpenOrbis/PS4Toolchain"))
-    tool = find_pkgtool(sdk)
-
     eboot = recomp_dir / "build-ps4/runtime/eboot.bin"
     if not eboot.is_file():
         raise SystemExit(f"Missing {eboot} — run tools/build-ps4.sh first")
+    files = {}
+    for name in ("icon0.png", "pic1.png"):
+        image = recomp_dir / "assets" / name
+        if image.is_file():
+            files["sce_sys/" + name] = image
+    package(eboot, files, args, "StarCraft2-PS4-NoData.pkg")
 
+
+def package(eboot: Path, extra_files: dict, args, output: str) -> None:
+    recomp_dir = Path(__file__).resolve().parents[1]
+    sdk = Path(os.environ.get("OO_PS4_TOOLCHAIN", "/opt/openorbis/OpenOrbis/PS4Toolchain"))
+    tool = find_pkgtool(sdk)
     dist = recomp_dir / "build-ps4/dist"
     dist.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix="sc2-pkg-", dir=recomp_dir / "build-ps4"))
@@ -64,12 +72,8 @@ def main() -> None:
         if src.is_file():
             copy(src, rel)
 
-    icon = recomp_dir / "assets/icon0.png"
-    pic1 = recomp_dir / "assets/pic1.png"
-    if icon.is_file():
-        copy(icon, "sce_sys/icon0.png")
-    if pic1.is_file():
-        copy(pic1, "sce_sys/pic1.png")
+    for rel, src in extra_files.items():
+        copy(src, rel)
 
     # Generate param.sfo
     sfo = stage / "sce_sys/param.sfo"
@@ -120,7 +124,7 @@ def main() -> None:
 
     run(tool, "pkg_build", "project.gp4", stage)
 
-    pkg_out = dist / "StarCraft2-PS4-NoData.pkg"
+    pkg_out = dist / output
     shutil.copyfile(stage / f"{args.content_id}.pkg", pkg_out)
     run(tool, "pkg_validate", pkg_out)
 

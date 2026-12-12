@@ -16,6 +16,7 @@ Both views come from the host PS4 during an Alpha 5c match. The consoles shared 
 
 Bring a matching game installation. Game data and PS4 packages are kept outside this repository.
 
+- **[EutherPort PS4 installer](eutherport/README.md)** uses a private, prepared Alpha 5l folder and Firefox on the local network.
 - **[Installation and multiplayer](ONLINE.md)** covers EutherPort, LAN and Online setup. Press **Square** on PS4 or **N** on Linux to switch between LAN and Online.
 - **[Campaign mission tracker](MISSIONS.md)** lists hardware test results, performance and missions awaiting a retest.
 - **[Melee maps](MELEE_MAPS.md)** explains how to prepare matching maps for both players.

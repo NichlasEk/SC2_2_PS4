@@ -4,7 +4,10 @@ Private playtest for Linux and PS4. Bring a matching game installation, local bu
 
 ## Alpha 5 quick start
 
-Use matching Alpha 5c clients. Keep the Alpha 4c package available for rollback.
+Alpha 5l is the retained campaign build. Use matching clients for multiplayer.
+The [standalone PS4 installer](eutherport/README.md) accepts a prepared
+private Alpha 5l folder. The following instructions cover the PC FTP tool.
+Keep your previous working package available for rollback.
 The PS4 package contains no game data. For an existing installation, run
 `tools/eutherport-installer/launch.sh` and choose **Update package only**.
 For a new drive, choose **First install**. This sends the game, converted
@@ -69,7 +72,7 @@ Discovery uses UDP 24802 and game traffic uses TCP 24800. A saved manual address
 Use **apothictech.se** for public play. No account or invitation key is
 required. A four-digit room code selects a room and offers no privacy
 guarantee. Use a nickname. The bridge connects over WSS on port 443
-through the site's HTTPS proxy. Use Alpha 5c on both sides for Online play.
+through the site's HTTPS proxy. Use the same build on both sides for Online play.
 Online schedules commands five simulation turns ahead to overlap network
 round trips. At 30 turns per second this adds about 167 ms of input delay.
 LAN keeps its existing turn timing. Private Online relays must advertise

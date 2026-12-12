@@ -1,0 +1,43 @@
+"""Build the standalone EPRT00007 receiver without bundling the game."""
+from argparse import ArgumentParser, Namespace
+from pathlib import Path
+import json
+import os
+import runpy
+import subprocess
+from prepare import OUT, ROOT, PACKAGE, PIN, prepare
+
+DEFAULT = "/run/media/nichlas/Kingston1TB/EutherPort/PS4/OrbisRecompProvisioner"
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--provisioner", type=Path, default=os.environ.get("EUTHERPORT_ROOT", DEFAULT))
+    ep = parser.parse_args().provisioner.resolve(strict=True)
+    os.environ.setdefault("OO_PS4_TOOLCHAIN", "/opt/openorbis/OpenOrbis/PS4Toolchain")
+    if not (OUT / "Alpha5l").exists():
+        prepare()
+    inventory = json.loads((OUT / "media.json").read_text())
+    expected = "".join(f"{e['size']} {e['sha']} {name}\n" for name, e in inventory.items())
+    if inventory["pkg/" + PACKAGE]["sha"] != PIN or expected != (OUT / "allowed.tsv").read_text():
+        raise SystemExit("Incorrect 5l inventory")
+    for sub in ("host", "ps4"):
+        opts = [f"-DCMAKE_TOOLCHAIN_FILE={ep}/cmake/OrbisToolchain.cmake"] if sub == "ps4" else []
+        subprocess.run(["cmake", "-S", ROOT / "eutherport/installer", "-B", OUT / sub, "-G", "Ninja",
+                        f"-DEUTHERPORT_ROOT={ep}", "-DCMAKE_BUILD_TYPE=Release", *opts], check=True)
+        subprocess.run(["cmake", "--build", OUT / sub, "--target", "sc2_installer", "-j4"], check=True)
+
+    assets = ROOT / "eutherport/assets"
+    files = {"sce_sys/icon0.png": assets / "art.png",
+             "assets/art.png": assets / "art.png", "assets/bg.jpg": assets / "bg.jpg",
+             "sc2-hyperion.mod": assets / "sc2-hyperion.mod",
+             "site.html": ROOT / "eutherport/installer/site.html",
+             "allowed.tsv": OUT / "allowed.tsv", "media.json": OUT / "media.json"}
+    metadata = Namespace(title="EutherPort - StarCraft II Installer", title_id="EPRT00007",
+                         content_id="IV0000-EPRT00007_00-EUTHERPORTSC2001")
+    pack = runpy.run_path(str(ROOT / "tools/package-ps4.py"))["package"]
+    pack(OUT / "ps4/app/eboot.bin", files, metadata, "EutherPort-SC2-Installer-Alpha5l.pkg")
+
+
+if __name__ == "__main__":
+    main()
