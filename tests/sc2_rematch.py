@@ -1,0 +1,149 @@
+"""Run three Simple64 games with two real Linux clients and a temporary relay."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import re
+import select
+import subprocess
+import tempfile
+import time
+
+from Xlib import X, XK, display
+from Xlib.ext import xtest
+
+ROOT = Path(__file__).resolve().parents[1]
+GAME = ROOT / "build-gcc/sc2_recomp"
+DATA = ROOT / "extracted/game"
+PACK = ROOT / "extracted/sc2-spirv-full.pak"
+RELAY = ROOT.parent / "EutherSphere/build/euthersphere-server"
+INIT = r"SDL2\+OpenGL initialized"
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def launch(stack, *args, **kwargs):
+    process = subprocess.Popen(args, **kwargs)
+    stack.callback(stop, process)
+    return process
+
+
+class Client:
+    def __init__(self, stack, work, name, port):
+        self.name = name
+        root = work / name
+        root.mkdir()
+        for folder in ("Users", "Temp"):
+            (root / folder).mkdir()
+        for asset in DATA.iterdir():
+            if asset.name.lower() not in {"users", "temp", "saves", "logs"}:
+                (root / asset.name).symlink_to(asset)
+        # Xvfb selects an unused display. Never send input to the user's desktop.
+        server = launch(stack, "Xvfb", "-displayfd", "1", "-noreset", "-screen", "0",
+                        "1024x768x24", "-nolisten", "tcp", stdout=subprocess.PIPE)
+        if not select.select([server.stdout], [], [], 10)[0]:
+            raise TimeoutError("Xvfb startup")
+        number = ":" + str(int(server.stdout.readline()))
+        self.x = display.Display(number)
+        stack.callback(self.x.close)
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("SC2_", "EUTHERSPHERE_"))}
+        env.update(DISPLAY=number, SDL_VIDEODRIVER="x11", SDL_AUDIODRIVER="dummy",
+                   SC2_FRAMES="0", SC2_SPIRV_PACK=str(PACK), EUTHERSPHERE_NAME=name,
+                   EUTHERSPHERE_HOST=f"127.0.0.1:{port}")
+        self.log = root / "client.log"
+        with self.log.open("wb") as stream:
+            self.process = launch(stack, GAME, "--menu", root, cwd=root, env=env,
+                                  stderr=stream, stdout=subprocess.DEVNULL)
+        self.offset = 0
+        self.wait(INIT)
+
+    def wait(self, pattern, seconds=45):
+        deadline = time.monotonic() + seconds
+        with self.log.open("rb") as stream:
+            while time.monotonic() < deadline and self.process.poll() is None:
+                stream.seek(self.offset)
+                data = stream.read()
+                match = re.search(pattern.encode(), data)
+                if match:
+                    self.offset += match.end()
+                    return tuple(s.decode() for s in match.groups())
+                time.sleep(.15)
+        raise RuntimeError(f"{self.name} failed waiting for {pattern}, exit={self.process.poll()}")
+
+    def keys(self, *keys):
+        for chord in keys:
+            codes = [self.x.keysym_to_keycode(XK.string_to_keysym(k))
+                     for k in chord.split("+")]
+            for code in codes:
+                xtest.fake_input(self.x, X.KeyPress, code)
+            for code in reversed(codes):
+                xtest.fake_input(self.x, X.KeyRelease, code)
+            self.x.sync()
+            time.sleep(.12)
+
+
+def run(work, stack):
+    port = 31000 + os.getpid() % 10000
+    relay = launch(stack, RELAY, "--tcp-port", str(port), "--udp-port", str(port+1),
+                   "--discover-port", str(port+2), "--http-port", str(port+3),
+                   cwd=work, stdout=subprocess.DEVNULL)
+    host, guest = players = [Client(stack, work, name, port) for name in ("Host", "Guest")]
+    if relay.poll() is not None:
+        raise RuntimeError("Test relay exited during startup")
+    time.sleep(.6)
+    for client in players:
+        client.keys("Down", "Return")
+    host.keys("Up", "Return")
+    code, = host.wait(r"CODE (\d{4})")
+    guest.keys("Right", "Down", "Down", "Right", "Down", "Return", *code, "Return")
+
+    rooms = set()
+    for game in range(3):
+        if game:
+            first, second = players if game == 1 else players[::-1]
+            first.keys("Control_L+F9")
+            first.wait(INIT)
+            second.keys("Control_L+F9")
+            second.wait(INIT)
+        pairs = [p.wait(r"Room #(\d+) \[CODE (\d{4})\].*?\(2/2 players") for p in players]
+        room, invite = pairs[0]
+        if pairs[0] != pairs[1] or room in rooms or (not game and invite != code):
+            raise RuntimeError("Expected two players in the same fresh room")
+        rooms.add(room)
+        guest.keys("Return")
+        host.keys("Return")
+        prefix = "sc2-next-" if game else "sc2-wol-start1-"
+        boots = [p.wait(rf"BOOT room={invite} slot={slot} id=({prefix}\S+) fixedseed=(\d+)\s")
+                 for slot, p in enumerate(players)]
+        if boots[0] != boots[1]:
+            raise RuntimeError("Game ID or seed mismatch")
+        ticks = [p.wait(r"Synced tick=100 inputs=([0-9a-f]{8})") for p in players]
+        if ticks[0] != ticks[1]:
+            raise RuntimeError("Turn 100 input digest mismatch")
+        print(f"Game {game+1}/3, room #{room}, turn 100, digest {ticks[0][0]} OK", flush=True)
+
+    for client in players:
+        client.keys("Control_L+F8")
+        client.wait(INIT)
+    # Verify both menus accept input by opening multiplayer again.
+    time.sleep(.6)
+    for client in players:
+        client.keys("Down", "Return", "Up", "Return")
+        client.wait(r"Room #\d+ \[CODE \d{4}\].*?\(1/2 players")
+    print("Both clients returned to interactive menus OK")
+
+
+if __name__ == "__main__":
+    for path in (GAME, RELAY, PACK, DATA / "Maps/Melee/Simple64_WoL.SC2Map/MapInfo"):
+        if not path.is_file():
+            raise SystemExit(f"Missing test prerequisite: {path}")
+    with tempfile.TemporaryDirectory(prefix="sc2-rematch-") as directory, ExitStack() as stack:
+        run(Path(directory), stack)

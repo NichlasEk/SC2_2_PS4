@@ -10,6 +10,26 @@ EUTHERSPHERE_MODE=1v1 sh tests/sc2_relay.sh
 
 On 2026-12-11 both modes completed 200 turns per client. Both processes detected the deliberate input digest mismatch before applying orders on turn 200. The tests use real TCP, the SC2 bridge and the EutherSphere server. Guest calls for serialization, decoding and simulation are stubs. The digest covers lobby settings, map path and ordered inputs. Different map contents under the same name or diverging world state can go undetected.
 
+## Alpha 4c consecutive rematches
+
+Run `python3 tests/sc2_rematch.py` from the checkout root. This Linux test
+needs Python Xlib with XTEST, Xvfb, a working Vulkan driver, the sibling
+EutherSphere build and the local game installation. Build the client first
+with `ninja -C build-gcc sc2_recomp`. The test uses the full Linux shader
+pack in `extracted/sc2-spirv-full.pak` and the converted Simple64_WoL map.
+
+The test starts a temporary relay on separate ports, two virtual displays
+and two clients with fresh Users and Temp directories. It joins by invite,
+starts a host-first rematch, then a guest-first rematch. Each game must use
+a new room and both clients must agree on game ID, seed and turn 100 input
+digest. Finally both clients return to the menu and create separate rooms
+to prove the menus respond. The test removes its temporary files on exit.
+
+For a console release check, repeat the sequence with a physical PS4 host
+and a Linux guest. Verify both displays show the same unit movements after
+each load. Compare the console crash log before and after the run. Record
+console results separately from the Linux test.
+
 ## Online Alpha 1
 
 Use the [lobby and installer guide](../ONLINE.md). The following automated host flow requires an empty /data/sc2/legacy_lockstep.flag file on Alpha 1 and a saved Melee launch.
