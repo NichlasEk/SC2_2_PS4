@@ -91,3 +91,20 @@ uses a temporary certificate and TLS relay, checks rejection before adding
 the test CA, then connects a Linux host via Online discovery and a guest
 via a private bridge. It repeats both rematch orders. No public game service
 or physical console is required for these checks.
+
+## Alpha 5a PS4 loading check
+
+On 2026-12-12 the Alpha 5 Simple64 LAN game in room 2603 reached 2/2,
+then the PC reported HOST LEFT at tick 0. The PS4 crash log ended with
+a null call at return address 00f19925, ECX and ESI both 8, EAX 0.
+The Base15405 list walker calls a second virtual method during cleanup.
+Alpha 5a returns false before both passes when the head is 8 and the
+vtable and method slot are null. The origin of the bad pointer remains
+unknown. A bad node later in a valid list is outside this guard.
+
+Run `sh tests/sc2_callback.sh` for the isolated wrapper check. On hardware
+record the initial crash.log length, start LAN Simple64 as PS4 Terran
+with PC Protoss, check advancing turns on both screens, then repeat with
+a rematch and a fresh launch. Check only newly appended log entries for
+`[alpha5a]` and `[UNKNOWN-TARGET]`. A clean run without the marker does
+not establish that the guard ran.

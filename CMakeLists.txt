@@ -170,6 +170,7 @@ if(CMAKE_CROSSCOMPILING)
         "-Wl,-pie,--gc-sections,--eh-frame-hdr,-z,max-page-size=0x4000"
         "-Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_lock,--wrap=pthread_mutex_trylock,--wrap=pthread_mutex_unlock,--wrap=pthread_mutexattr_init,--wrap=pthread_mutexattr_settype,--wrap=pthread_mutexattr_destroy,--wrap=pthread_cond_init,--wrap=pthread_condattr_init,--wrap=pthread_condattr_setclock,--wrap=pthread_condattr_destroy,--wrap=pthread_once,--wrap=vk_ps4_log,--wrap=vk_ps4_log_raw"
         "-Wl,--wrap=psbc_compile_shader"
+        "-Wl,--wrap=fn_00f19900"
         "-Wl,--script=${OO_PS4_TOOLCHAIN}/link.x"
         "-L${OO_PS4_TOOLCHAIN}/lib"
         "${OO_PS4_TOOLCHAIN}/lib/crt1.o"

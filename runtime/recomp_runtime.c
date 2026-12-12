@@ -1646,3 +1646,23 @@ void recomp_cpuid(RecompCpu *cpu) {
         break;
     }
 }
+
+#ifdef __PS4__
+/* Base15405 list finalization calls two virtual methods per node. A head
+ * of 8 with a null vtable traps at 00f19925, then would trap again on
+ * cleanup. Fail the whole boolean operation before entering either pass. */
+extern void __real_fn_00f19900(RecompCpu *, uint8_t *);
+void __wrap_fn_00f19900(RecompCpu *cpu, uint8_t *mem) {
+    if (cpu->ecx == 8u && cpu->mem_size >= 36u &&
+        mem_r32(cpu, 8u) == 0 && mem_r32(cpu, 32u) == 0 &&
+        (uint64_t)cpu->esp + 4u <= cpu->mem_size) {
+        static unsigned reported;
+        if (!__atomic_exchange_n(&reported, 1u, __ATOMIC_RELAXED))
+            ps4_fault("[alpha5a] rejected invalid list head=8 fn=00f19900");
+        cpu->eax = 0;
+        cpu->esp += 4u;
+        return;
+    }
+    __real_fn_00f19900(cpu, mem);
+}
+#endif
