@@ -211,3 +211,18 @@ At turn 400 Linux reported digest 79cbf19d, 31 commands sent and four
 received. The PS4 crash log was unchanged and the console player
 confirmed the match felt playable. Both devices used the same home
 network to reach the public service. Separate ISP testing remains open.
+
+## Alpha 5c PS4 to PS4 Online
+
+On 2026-12-12 two physical PS4 consoles on the same home network used
+one EutherPort bridge connected to apothictech.se:443. The joining
+console stayed on Loading while units on the host stood still. Both
+TCP connections remained open. The bridge saw over 80 seconds without
+new game traffic from the joining console before traffic resumed in
+both directions on the same connections. The players confirmed smooth
+gameplay after loading. No server-side turn rate was measured here.
+
+The second console was undergoing a full file readback during loading.
+The campaign asset archive failed its first checksum after interrupted
+transfers. The cause of the long load is unresolved. Repeat the cold
+start after verification with FTP idle, then test across separate networks.
