@@ -532,7 +532,7 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
     int sound = music != 0;
     while (!quit && !result) {
         backdrop(background);
-        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 04B", SEA);
+        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 04C", SEA);
         label(40, 70, 4, "STARCRAFT II", ICE);
         label(42, 113, 2, "WINGS OF LIBERTY", BLUE);
         for (int i = 0; i < 4; i++) {

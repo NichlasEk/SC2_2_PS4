@@ -61,6 +61,7 @@ set(RECOMP_RUNTIME_SOURCES
     runtime/progress.c
     runtime/recomp_runtime.c
     runtime/recomp_win32.c
+    runtime/guest_mutex.c
     runtime/recomp_win32_sc.c
     runtime/recomp_sc2_shims.c
     runtime/recomp_com.c

@@ -27,6 +27,8 @@ void ps4_log_memory(const char *event)
              event, fr, flexible, dr, largest);
     ps4_trace(line);
 }
+__thread int ps4_game_fiber;
+uint64_t ps4_last_fiber_import;
 volatile int g_ps4_draw_stage = 0;
 volatile uint64_t g_ps4_wd_frame = 0;
 const char *volatile g_ps4_wd_phase = "boot";
@@ -82,6 +84,14 @@ static void *ps4_hang_watchdog_thread(void *arg) {
                          (unsigned long long)cur, stalled_sec, ph ? ph : "?", fl ? fl : "?",
                          g_ps4_draw_stage, (unsigned)g_ps4_wd_detail, (unsigned)g_ps4_wd_ret);
                 ps4_fault(m);
+                uint64_t last = __atomic_load_n(&ps4_last_fiber_import, __ATOMIC_RELAXED);
+                if (last) {
+                    extern const char *recomp_import_name(uint32_t idx);
+                    const char *name = recomp_import_name((uint32_t)(last >> 32));
+                    snprintf(m, sizeof(m), "[WATCHDOG-FIBER] last_import=%.80s ret=%08x",
+                             name ? name : "?", (uint32_t)last);
+                    ps4_fault(m);
+                }
                 if (stalled_sec == 24) {
                     pthread_kill(g_recomp_main_thread, SIGUSR1);
                 }

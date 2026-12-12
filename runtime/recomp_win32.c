@@ -1,3 +1,4 @@
+#include "guest_mutex.h"
 #include "frontend.h"
 #include "recomp_import_handlers.h"
 #include "recomp_cpu.h"
@@ -487,6 +488,12 @@ static void ensure_process_strings(RecompCpu *cpu) {
 }
 
 void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
+#ifdef __PS4__
+    extern __thread int ps4_game_fiber;
+    extern uint64_t ps4_last_fiber_import;
+    if (ps4_game_fiber && (uint64_t)cpu->esp + 4 <= cpu->mem_size)
+        __atomic_store_n(&ps4_last_fiber_import, ((uint64_t)imp_idx << 32) | mem_r32(cpu, cpu->esp), __ATOMIC_RELAXED);
+#endif
     RecompFn handler = recomp_import_handler(imp_idx);
     if (handler) {
         handler(cpu);
@@ -1130,6 +1137,10 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
     if (strcmp(name, "DeleteFileA") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_w32_lbl[imp_idx], &&L_w32_58, __ATOMIC_RELAXED); L_w32_58:; stdcall_ret(cpu, 1, 1); return; }
     if (strcmp(name, "CloseHandle") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_w32_lbl[imp_idx], &&L_w32_59, __ATOMIC_RELAXED); L_w32_59:;
         uint32_t h = arg32(cpu, 0);
+        if (guest_mutex_handle(h)) {
+            stdcall_ret(cpu, 1, guest_mutex_close(h));
+            return;
+        }
         if (h >= FILE_HANDLE_BASE && h < FILE_HANDLE_BASE + MAX_OPEN_FILES) {
             pthread_mutex_lock(&g_files_mtx);
             uint32_t i = h - FILE_HANDLE_BASE;
@@ -1388,8 +1399,23 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
     }
     if (strcmp(name, "GetCurrentProcess") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_w32_lbl[imp_idx], &&L_w32_86, __ATOMIC_RELAXED); L_w32_86:; stdcall_ret(cpu, 0, 0xFFFFFFFFu); return; }
     if (strcmp(name, "SetPriorityClass") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_w32_lbl[imp_idx], &&L_w32_87, __ATOMIC_RELAXED); L_w32_87:; stdcall_ret(cpu, 2, 1); return; }
-    if (strcmp(name, "CreateMutexA") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_w32_lbl[imp_idx], &&L_w32_88, __ATOMIC_RELAXED); L_w32_88:; g_last_error = 0; stdcall_ret(cpu, 3, 0x20000001u); return; }
-    if (strcmp(name, "ReleaseMutex") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_w32_lbl[imp_idx], &&L_w32_89, __ATOMIC_RELAXED); L_w32_89:; stdcall_ret(cpu, 1, 1); return; }
+    if (strcmp(name, "CreateMutexA") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_w32_lbl[imp_idx], &&L_w32_88, __ATOMIC_RELAXED); L_w32_88:;
+        uint32_t va = arg32(cpu, 2);
+        if (va && (va >= cpu->mem_size || !memchr(cpu->mem + va, 0, cpu->mem_size - va))) {
+            g_last_error = 87;
+            stdcall_ret(cpu, 3, 0);
+            return;
+        }
+        uint32_t h = guest_mutex_create(arg32(cpu, 1) != 0, va ? (char *)cpu->mem + va : NULL, &g_last_error);
+        stdcall_ret(cpu, 3, h);
+        return;
+    }
+    if (strcmp(name, "ReleaseMutex") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_w32_lbl[imp_idx], &&L_w32_89, __ATOMIC_RELAXED); L_w32_89:;
+        int ok = guest_mutex_release(arg32(cpu, 0));
+        if (!ok) g_last_error = 288;
+        stdcall_ret(cpu, 1, ok);
+        return;
+    }
     if (strcmp(name, "GlobalMemoryStatus") == 0) { if (imp_idx < 4096u) __atomic_store_n(&g_w32_lbl[imp_idx], &&L_w32_90, __ATOMIC_RELAXED); L_w32_90:;
         uint32_t ptr = arg32(cpu, 0);
         if (ptr) {

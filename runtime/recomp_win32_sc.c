@@ -1,3 +1,4 @@
+#include "guest_mutex.h"
 #ifdef __PS4__
 #include "ps4_guest_profile.h"
 #include "ps4_diagnostics.h"
@@ -174,6 +175,7 @@ static void trace_crt_thread_wait(uint32_t h, uint32_t ms, const char *api) {
 #endif
 
 uint32_t recomp_wait_for_single_object(uint32_t h, uint32_t ms) {
+    if (guest_mutex_handle(h)) return guest_mutex_wait(h, ms);
 #ifdef __PS4__
     trace_crt_thread_wait(h, ms, "single");
 #endif
@@ -1074,8 +1076,15 @@ int recomp_win32_sc_dispatch(RecompCpu *cpu, uint32_t imp_idx, const char *dll, 
             ret = 0x102u; /* WAIT_TIMEOUT */
             for (;;) {
                 int all_sig = 1;
+                uint32_t held[64], nheld = 0;
                 for (uint32_t i = 0; i < cnt; ++i) {
                     uint32_t h = mem_r32(cpu, phandles + i * 4u);
+                    if (guest_mutex_handle(h)) {
+                        if (guest_mutex_wait(h, 0) != 0) all_sig = 0;
+                        else if (!wait_all) { ret = i; goto wfmo_done; }
+                        else held[nheld++] = h;
+                        continue;
+                    }
                     if (h >= SEMAPHORE_HANDLE_BASE && h < SEMAPHORE_HANDLE_BASE + MAX_WIN32_SEMS) {
                         Win32Sem *s = &g_sems[h - SEMAPHORE_HANDLE_BASE];
                         if (s->inited) {
@@ -1130,6 +1139,7 @@ int recomp_win32_sc_dispatch(RecompCpu *cpu, uint32_t imp_idx, const char *dll, 
                     ret = 0u;
                     break;
                 }
+                while (nheld) guest_mutex_release(held[--nheld]);
                 if (ms == 0u) break;
                 if (ms != 0xFFFFFFFFu && (hal_get_time_ms() - start_t) >= ms) break;
                 struct timespec ts = {0, 1000000L}; /* 1 ms */

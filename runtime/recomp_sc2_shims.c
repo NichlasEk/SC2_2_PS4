@@ -48,6 +48,8 @@ static uint32_t g_main_fiber_tid = 0;
 
 static void *fiber_thread_entry(void *arg) {
 #ifdef __PS4__
+    extern __thread int ps4_game_fiber;
+    ps4_game_fiber = 1;
     ps4_thread_role = "fiber";
 #endif
     Win32Fiber *f = (Win32Fiber *)arg;

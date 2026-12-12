@@ -117,3 +117,25 @@ to test the calling convention, including a normal call and near misses.
 Start a fresh Simple64 match twice before retrying Rematch. Record the
 room, whether both machines can move units, and any new crash log entries.
 A clean run without a rejection does not establish that the guard ran.
+
+## Alpha 4c loading investigation
+
+The installed Alpha 4b package stalled at frame 36 in a fresh PS4-hosted
+Simple64 game. Both clients joined and the relay stayed at turn zero.
+No callback rejection was logged. Both this run and the Alpha 4a frame 38
+stall retained the same last main-thread wait at 0x011fed6f. The phase
+had already advanced beyond the wait, so that address alone cannot
+identify the blocked code.
+
+The previous CreateMutexA implementation returned one constant handle.
+WaitForSingleObject and ReleaseMutex reported success without locking it.
+Alpha 4c implements process-local mutexes with guest thread ownership,
+recursive acquisition, timeout and wakeup. Fibers of one guest thread
+share ownership. Named opens share a reference-counted handle. Abandoned
+owner recovery and cross-process named objects remain unsupported.
+Run `sh tests/guest_mutex.sh` to check the synchronization behavior.
+
+The PS4 watchdog now records the latest game fiber import separately from
+the main thread's wait. This is a last-seen location, not a stack trace.
+Retest fresh Simple64 matches before rematches. The relationship between
+the missing synchronization and the console stalls is still unconfirmed.
