@@ -3,6 +3,7 @@
  * job only when the submitting update is the sole active FMOD call. */
 #ifdef __PS4__
 #include "ps4_guest_profile.h"
+#include "ps4_diagnostics.h"
 #endif
 
 static uint64_t audio_now(void)
@@ -258,6 +259,9 @@ static uint64_t audio_cpu(clockid_t id, int *valid)
 
 static void *audio_loop(void *unused)
 {
+#ifdef __PS4__
+    ps4_thread_role = "mixer";
+#endif
     (void)unused;
     clockid_t id = CLOCK_THREAD_CPUTIME_ID;
     int valid = 1;

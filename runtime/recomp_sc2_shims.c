@@ -1,5 +1,6 @@
 #ifdef __PS4__
 #include "ps4_guest_profile.h"
+#include "ps4_diagnostics.h"
 #endif
 #include "recomp_import_handlers.h"
 #include "recomp_cpu.h"
@@ -46,6 +47,9 @@ extern __thread uint32_t g_recomp_tid_override;
 static uint32_t g_main_fiber_tid = 0;
 
 static void *fiber_thread_entry(void *arg) {
+#ifdef __PS4__
+    ps4_thread_role = "fiber";
+#endif
     Win32Fiber *f = (Win32Fiber *)arg;
     g_cur_fiber = f;
     if (g_main_fiber_tid) g_recomp_tid_override = g_main_fiber_tid;
@@ -436,6 +440,9 @@ static void trace_worker(uint32_t tid, uint32_t entry, const char *event, int st
 #endif
 
 static void *sc2_beginthreadex_entry(void *arg) {
+#ifdef __PS4__
+    ps4_thread_role = "beginthreadex";
+#endif
     Sc2ThreadArgs *ta = (Sc2ThreadArgs *)arg;
     extern void recomp_init_thread_teb(RecompCpu *tcpu);
     extern __thread uint32_t g_recomp_tid_override;

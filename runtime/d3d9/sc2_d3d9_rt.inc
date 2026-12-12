@@ -251,6 +251,9 @@ static int rt_try_enqueue_tex_reupload(uint64_t cle, int genre, uint32_t w, uint
 
 static void *rt_worker_main(void *arg)
 {
+#ifdef __PS4__
+    ps4_thread_role = "renderer";
+#endif
     (void)arg;
     extern void ps4_pin_cores(uint64_t mask);
     ps4_pin_cores(0x02u); /* Pin Vulkan Render Thread to Jaguar Core 1 */

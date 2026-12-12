@@ -512,6 +512,15 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
     int selected = start_in_lobby, result = 0;
     uint32_t music = 0;
     const char *notice = "";
+    if (start_in_lobby && !resume->rematch)
+        result = multiplayer(root, 0);
+    /* Match normal menu startup and audio teardown on a warm relaunch. */
+    if (!quit && !result) {
+        sky(background);
+        music = score();
+        if (music)
+            hal_audio_play(music, 1);
+    }
     if (resume->rematch) {
         selected = resume->coop ? 2 : 1;
         coop_lobby = resume->coop;
@@ -519,18 +528,11 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
         hal_lobby_frame(screen);
         if (sc2_es_pair(root, resume, waiting) > 0) result = 1;
         else notice = sc2_es_pair_error();
-    } else if (start_in_lobby)
-        result = multiplayer(root, 0);
-    if (!quit && !result) {
-        sky(background);
-        music = score();
-        if (music)
-            hal_audio_play(music, 1);
     }
     int sound = music != 0;
     while (!quit && !result) {
         backdrop(background);
-        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 04", SEA);
+        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 04A", SEA);
         label(40, 70, 4, "STARCRAFT II", ICE);
         label(42, 113, 2, "WINGS OF LIBERTY", BLUE);
         for (int i = 0; i < 4; i++) {

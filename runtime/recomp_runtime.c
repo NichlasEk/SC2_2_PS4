@@ -510,6 +510,13 @@ static __thread uint32_t g_call_ring[16];
 static __thread uint32_t g_call_ring_pos = 0;
 
 #ifdef __PS4__
+/* Main TLS stays alive for the lifetime of the guest. A native worker
+ * can fault before its own first guest dispatch, leaving its ring empty. */
+static uint32_t *main_ring, *main_pos;
+void recomp_register_main_ring(void) {
+    main_pos = &g_call_ring_pos;
+    __atomic_store_n(&main_ring, g_call_ring, __ATOMIC_RELEASE);
+}
 static RecompCpu *profile_cpu;
 enum GapPhase { GP_UNKNOWN, GP_DISPATCH, GP_GUEST, GP_IMPORT, GP_COUNT };
 static unsigned gap_phase;
@@ -606,6 +613,15 @@ void recomp_dump_call_ring(void) {
     fprintf(stderr, "\n");
 #ifdef __PS4__
     ps4_trace(buf);
+    uint32_t *ring = __atomic_load_n(&main_ring, __ATOMIC_ACQUIRE);
+    if (ring && ring != g_call_ring) {
+        uint32_t pos_main = __atomic_load_n(main_pos, __ATOMIC_RELAXED);
+        pos = snprintf(buf, sizeof(buf), "[main-ring]");
+        for (unsigned i = 0; i < 16; ++i)
+            pos += snprintf(buf + pos, sizeof(buf) - pos, " %08x",
+                            __atomic_load_n(&ring[(pos_main + i) & 15u], __ATOMIC_RELAXED));
+        ps4_trace(buf);
+    }
     if (scene_list_trace.fn) {
         snprintf(buf, sizeof(buf),
                  "[scene-list] fn=%08x caller=%08x list=%08x header_valid=%u base=%08x size=%u capacity=%u index=%u returned=%u result=%08x",
@@ -1181,7 +1197,13 @@ __attribute__((noinline)) void recomp_call(RecompCpu *cpu, uint32_t addr)
         sc2_worker_checkpoint();
     }
 #endif
+#ifdef __PS4__
+    uint32_t ring_pos = __atomic_load_n(&g_call_ring_pos, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_call_ring[ring_pos & 15u], addr, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_call_ring_pos, ring_pos + 1, __ATOMIC_RELAXED);
+#else
     g_call_ring[g_call_ring_pos++ & 15u] = addr;
+#endif
     if ((cpu->call_count & 0x3FFFFFu) == 0u && getenv("SC2_HEARTBEAT")) {
         fprintf(stderr, "[HB %llu] ", (unsigned long long)cpu->call_count);
         recomp_dump_call_ring();

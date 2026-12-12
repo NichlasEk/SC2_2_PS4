@@ -10,7 +10,19 @@ cat > "$tmp/main.c" <<'C'
 #include "ps4_diagnostics.h"
 #include <assert.h>
 #include <stdlib.h>
+#include <pthread.h>
+#include <string.h>
+static void *worker(void *arg) {
+    assert(!ps4_thread_role);
+    ps4_thread_role = "mixer";
+    return arg;
+}
 int main(int argc, char **argv) {
+    pthread_t thread;
+    ps4_thread_role = "main";
+    assert(!pthread_create(&thread, NULL, worker, NULL));
+    assert(!pthread_join(thread, NULL));
+    assert(!strcmp(ps4_thread_role, "main"));
     ps4_diagnostics_init();
     assert(ps4_debug_enabled == atoi(argv[1]));
     assert(ps4_fps_sampling == atoi(argv[2]));
@@ -26,7 +38,7 @@ int main(int argc, char **argv) {
 }
 C
 ${CC:-cc} -std=c11 -Wall -Wextra -Werror -Iruntime "-DSC2_DIAG_ROOT=\"$tmp/\"" \
-    runtime/ps4_diagnostics.c "$tmp/main.c" -o "$tmp/diagnostics"
+    runtime/ps4_diagnostics.c -pthread "$tmp/main.c" -o "$tmp/diagnostics"
 cd "$tmp"
 ./diagnostics 0 0
 test ! -e recomp.log && test ! -e fps.log && test ! -e crash.log || exit 1

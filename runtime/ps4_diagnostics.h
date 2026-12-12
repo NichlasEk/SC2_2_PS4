@@ -3,6 +3,8 @@
 
 extern int ps4_debug_enabled;
 extern int ps4_fps_sampling;
+/* Static labels only. No per-frame I/O, even during a rematch. */
+extern __thread const char *ps4_thread_role;
 void ps4_diagnostics_init(void);
 void ps4_trace(const char *msg);
 void ps4_fault(const char *msg);

@@ -1,5 +1,6 @@
 #ifdef __PS4__
 #include "ps4_guest_profile.h"
+#include "ps4_diagnostics.h"
 #endif
 #include "recomp_import_handlers.h"
 #include "recomp_hal.h"
@@ -430,6 +431,9 @@ void recomp_init_thread_teb(RecompCpu *tcpu) {
 }
 
 static void *sc_guest_thread_trampoline(void *arg) {
+#ifdef __PS4__
+    ps4_thread_role = "guest-thread";
+#endif
     ScThreadArgs a = *(ScThreadArgs *)arg;
     free(arg);
     ps4_pin_cores(0x1Cu); /* PS4 Jaguar Cores 2-4 for SC2 guest workers */
@@ -521,6 +525,9 @@ static MmTimerSlot g_mm_timers[MAX_MM_TIMERS];
 static pthread_mutex_t g_mm_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 static void *mm_timer_thread(void *arg) {
+#ifdef __PS4__
+    ps4_thread_role = "timer";
+#endif
     MmTimerSlot *s = (MmTimerSlot *)arg;
     RecompCpu tcpu;
     memset(&tcpu, 0, sizeof(tcpu));

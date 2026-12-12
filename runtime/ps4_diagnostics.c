@@ -10,6 +10,7 @@
 #define SC2_DIAG_ROOT "/data/sc2/"
 #endif
 
+__thread const char *ps4_thread_role;
 int ps4_debug_enabled;
 int ps4_fps_sampling;
 static int debug_fd = -1, sample_fd = -1;

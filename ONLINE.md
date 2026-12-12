@@ -78,3 +78,24 @@ Run the latest EutherSphere relay and select **Co-op** in the shared menu. Linux
 4. Only the two players confirm Ready. The observer loads the same mission using local game data and receives the ordered command stream. The spectator has a local view of the shared side. A slow viewer can fall behind or disconnect. Joining after start is unsupported.
 
 Use matching Base.SC2Maps and loose mission overrides. A four-digit code is an invitation for players and viewers. Use a trusted relay. This feature is experimental. The three-client test on Linux reached turn 200 on The Outlaws with identical command digests, including through a local TLS bridge. The observer received 70 commands and sent zero. This does not establish full simulation equality, mission completion, PS4 co-op or performance across the public internet.
+
+## Alpha 4a rematch investigation
+
+On the installed Alpha 4 package, the physical PS4 host and Linux guest
+played 4,441 turns on Simple64. Both rejoined the same new room. After Ready,
+the PS4 logged SIGSEGV at frame 0, before the relay processed a turn in the
+second game. The faulting thread's guest call ring was empty. The relay
+reported no desync. The faulting instruction and cause remain unknown.
+
+Alpha 4a initializes the same menu background and music on rematch as on a
+normal menu launch. This tests a startup difference. Two Linux clients
+reached turn 100 with matching input digests in each game when the host
+requested the rematch first and the guest confirmed Ready first.
+
+For the hardware retest, leave debug off. Host Simple64 on PS4, play until
+both sides are moving, choose Rematch on PS4 first, then on Linux. Confirm
+Ready on Linux before PS4. Check for gameplay on both displays in game two.
+If it fails, save the newest block in /data/sc2/crash.log. The alpha4a line
+identifies the thread role, main thread ID, rematch state, arena size and
+last wait context. A worker crash can also include the main guest dispatch
+history. Old crash records remain in the file across launches.

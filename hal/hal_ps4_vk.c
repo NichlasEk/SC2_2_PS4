@@ -241,6 +241,9 @@ static void hal_sc2_audio_cb(const int16_t *pcm, size_t n_frames, void *ctx);
 extern void ps4_trace(const char *msg);
 
 static void *ps4_audio_thread_fn(void *arg) {
+#ifdef __PS4__
+    ps4_thread_role = "audio-out";
+#endif
     (void)arg;
     int16_t out[512 * 2];
     float mix[512 * 2];

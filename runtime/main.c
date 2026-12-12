@@ -53,6 +53,9 @@ static void ps4_wd_sigusr1(int sig) {
     ps4_fault(m);
 }
 static void *ps4_hang_watchdog_thread(void *arg) {
+#ifdef __PS4__
+    ps4_thread_role = "watchdog";
+#endif
     (void)arg;
     extern pthread_t g_recomp_main_thread;
     uint64_t last_frame = 0;
@@ -87,6 +90,9 @@ static void *ps4_hang_watchdog_thread(void *arg) {
     }
     return NULL;
 }
+extern uint32_t g_recomp_mem_size;
+static int ps4_rematch_boot;
+static uint32_t ps4_main_tid;
 static void ps4_crash_sig(int sig) {
     extern uint32_t recomp_cur_tid(void);
     extern void recomp_dump_call_ring(void);
@@ -98,6 +104,10 @@ static void ps4_crash_sig(int sig) {
              g_ps4_draw_stage, (unsigned)g_mt_active_job, g_mt_worker_in,
              g_ps4_wd_phase ? g_ps4_wd_phase : "?");
     ps4_fatal(m0);
+    snprintf(m0, sizeof(m0), "[alpha4a] role=%s main_tid=%u rematch=%d arena_mb=%u detail=%08x ret=%08x",
+             ps4_thread_role ? ps4_thread_role : "external", ps4_main_tid, ps4_rematch_boot,
+             g_recomp_mem_size >> 20, (unsigned)g_ps4_wd_detail, (unsigned)g_ps4_wd_ret);
+    ps4_fault(m0);
     recomp_dump_call_ring();
     void **fp = (void **)__builtin_frame_address(0);
     uintptr_t bt[6] = { 0 };
@@ -130,6 +140,7 @@ extern void recomp_set_game_root(const char *root);
 int main(int argc, char **argv) {
     g_recomp_main_thread = pthread_self();
 #ifdef __PS4__
+    ps4_thread_role = "main";
     ps4_diagnostics_init();
     signal(SIGSEGV, ps4_crash_sig);
     signal(SIGBUS,  ps4_crash_sig);
@@ -236,6 +247,9 @@ int main(int argc, char **argv) {
     frontend_set_root(root_dir);
     sc2_es_selection_t resume = {0};
     if (frontend_resume(&resume)) {
+#ifdef __PS4__
+        ps4_rematch_boot = resume.rematch != 0;
+#endif
         menu = 1;
         lobby = 0;
         setenv("SC2_ARGS", "", 1);
@@ -333,6 +347,11 @@ int main(int argc, char **argv) {
     mem_w32(&cpu, cpu.fs_teb + 0x18u, cpu.fs_teb);
     mem_w32(&cpu, cpu.fs_teb + 0x20u, 1000u);
     mem_w32(&cpu, cpu.fs_teb + 0x24u, recomp_cur_tid());
+#ifdef __PS4__
+    ps4_main_tid = recomp_cur_tid();
+    extern void recomp_register_main_ring(void);
+    recomp_register_main_ring();
+#endif
     mem_w32(&cpu, cpu.fs_teb + 0x2Cu, tls_array_va);
     mem_w32(&cpu, tls_array_va + 0x00u, tls_slot0_va);
 

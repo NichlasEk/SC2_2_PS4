@@ -2879,6 +2879,9 @@ static ps4_flip_state s_ps4_flip = {
 };
 
 static void *ps4_flip_thread_fn(void *arg) {
+#ifdef __PS4__
+    ps4_thread_role = "flip";
+#endif
     (void)arg;
     extern const char *volatile g_ps4_wd_flip_stage;
     for (;;) {
@@ -4784,6 +4787,9 @@ static struct {
 
 static void *ps4_pack_loop(void *unused)
 {
+#ifdef __PS4__
+    ps4_thread_role = "pack";
+#endif
     (void)unused;
     pthread_mutex_lock(&pack_worker.mu);
     for (;;) {
