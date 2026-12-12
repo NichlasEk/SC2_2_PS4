@@ -208,6 +208,16 @@ def sanitize_wol_units(txt, wol_ts):
     return txt
 
 
+def pause_melee_deadline(txt):
+    """Keep Base15405 from declaring a draw on an unconfigured game clock."""
+    if "GameSetAbsoluteTimeRemaining" in txt:
+        return txt
+    newline = "\r\n" if "\r\n" in txt else "\n"
+    return re.sub(r"(?m)^([ \t]*)MeleeInitResources\(\);",
+                  lambda m: m[1] + "GameSetAbsoluteTimeRemainingPaused(true);" + newline + m[0],
+                  txt, count=1)
+
+
 def convert_map(src_path, dst_dir):
     data = open(src_path, "rb").read()
     if data[:4] != b"MPQ\x1a":
@@ -306,7 +316,8 @@ def convert_map(src_path, dst_dir):
                     "    MeleeInitResources();",
                     f'    GameSetLighting("{wol_ts}", 0.0);\r\n    MeleeInitResources();',
                 )
-            # Prevent instant Victory/Tied and disable passive AI opponent in 1v1 EutherSphere Skirmish
+            txt = pause_melee_deadline(txt)
+            # Remote players send their own orders in EutherSphere skirmish.
             txt = txt.replace("    MeleeInitAI();", "    // MeleeInitAI();")
             txt = txt.replace("    MeleeInitOptions();", "    // MeleeInitOptions();")
             content = txt.encode("utf-8")
