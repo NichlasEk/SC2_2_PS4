@@ -425,7 +425,7 @@ static int campaign(const char *root, const uint32_t *background) {
     return 0;
 }
 
-int sc2_frontend(const char *root, int start_in_lobby) {
+int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t *resume) {
     const size_t bytes = LB_W * LB_H * sizeof(*screen);
     screen = malloc(bytes);
     uint32_t *background = malloc(bytes);
@@ -437,7 +437,15 @@ int sc2_frontend(const char *root, int start_in_lobby) {
     quit = 0;
     int selected = start_in_lobby, result = 0;
     uint32_t music = 0;
-    if (start_in_lobby)
+    const char *notice = "";
+    if (resume->rematch) {
+        selected = resume->coop ? 2 : 1;
+        coop_lobby = resume->coop;
+        base("REMATCH...");
+        hal_lobby_frame(screen);
+        if (sc2_es_pair(root, resume, waiting) > 0) result = 1;
+        else notice = sc2_es_pair_error();
+    } else if (start_in_lobby)
         result = multiplayer(root, 0);
     if (!quit && !result) {
         sky(background);
@@ -448,7 +456,7 @@ int sc2_frontend(const char *root, int start_in_lobby) {
     int sound = music != 0;
     while (!quit && !result) {
         backdrop(background);
-        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 03C", SEA);
+        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 04", SEA);
         label(40, 70, 4, "STARCRAFT II", ICE);
         label(42, 113, 2, "WINGS OF LIBERTY", BLUE);
         for (int i = 0; i < 3; i++) {
@@ -469,11 +477,13 @@ int sc2_frontend(const char *root, int start_in_lobby) {
             if (selected == i)
                 label(308, y + 17, 2, ">", SEA);
         }
+        if (*notice) label(41, 297, 1, notice, GOLD);
         box(40, 305, 560, 1, RGB(54, 91, 117));
         label(41, 324, 1, "UP/DOWN SELECT    " ACTION " OPEN    " BACK " EXIT", ICE);
         if (music)
             label(440, 324, 1, sound ? "LEFT/RIGHT MUSIC ON" : "LEFT/RIGHT MUSIC OFF", BLUE);
         int k = frame();
+        if (k) notice = "";
         if (k == LB_BACK)
             break;
         if (k == LB_UP || k == LB_DOWN)

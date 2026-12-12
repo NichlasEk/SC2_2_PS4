@@ -8,6 +8,7 @@
  */
 
 #include "sc2_euthersphere.h"
+#include "../frontend.h"
 #include "euthersphere.h"
 #include "../recomp_cpu.h"
 
@@ -32,6 +33,14 @@ enum boot_role { BOOT_NONE, BOOT_HOST, BOOT_GUEST, BOOT_WATCH };
 static enum boot_role g_boot_role;
 static char g_game_id[ES_MAX_GAME_ID] = "sc2-wol";
 static int g_boot_confirmed;
+static uint32_t g_rematch;
+static sc2_es_selection_t last_match;
+
+int sc2_es_rematch(sc2_es_selection_t *pick) {
+    if (!last_match.rematch || last_match.spectator) return 0;
+    *pick = last_match;
+    return 1;
+}
 static int g_boot_poll_rooms;
 static int g_invite, g_manual_ready, g_has_spectator;
 static uint16_t g_join_code;
@@ -353,6 +362,7 @@ int sc2_es_toggle_connect(void) {
         g_es_env_mode = g_es_env_race = -1;
         g_es_match_mode = g_es_match_requested = 0;
         g_invite = g_join_code = g_manual_ready = 0;
+        g_rematch = 0;
         g_boot_confirmed = g_boot_poll_rooms = 0;
         strcpy(g_game_id, "sc2-wol");
         es_log("[euthersphere] Disconnected");
@@ -392,7 +402,9 @@ void sc2_es_pump(void) {
             snprintf(msg, sizeof(msg), "[euthersphere] ONLINE! peer=#%u (udp=%u)",
                      g_es_peer_id, ev.u.connected.udp_port);
             es_log(msg);
-            if (g_boot_role && g_es_env_mode == ES_MATCH_COOP_MIRROR &&
+            if (g_rematch && !(ev.u.connected.capabilities & ES_CAP_REMATCH)) {
+                g_pair_error = "UPDATE RELAY FOR REMATCH";
+            } else if (g_boot_role && g_es_env_mode == ES_MATCH_COOP_MIRROR &&
                 !(ev.u.connected.capabilities & ES_CAP_WATCH)) {
                 g_pair_error = "UPDATE RELAY FOR CO-OP";
             } else if (g_invite && !(ev.u.connected.capabilities & ES_CAP_INVITE)) {
@@ -417,22 +429,24 @@ void sc2_es_pump(void) {
                 for (uint16_t i = 0; i < ev.u.room_list.count; ++i) {
                     const es_room_info_t *ri = &ev.u.room_list.rooms[i];
                     if (g_boot_role != BOOT_HOST && !strcmp(ri->game_id, g_game_id) &&
-                        (!g_boot_role || (ri->match_mode == ES_MATCH_MELEE_1V1 &&
+                        (!g_boot_role || (ri->match_mode == g_es_env_mode &&
                          !strcmp(ri->map_name, g_es_map_name))) && !ri->in_match &&
                         ri->mode == ES_MODE_LOCKSTEP && ri->max_players == 2 && ri->player_count == 1) {
-                        target_room = ri->room_id;
+                        target_room = g_rematch ? ri->room_code : ri->room_id;
                         break;
                     }
                 }
                 if (target_room) {
                     snprintf(msg, sizeof(msg), "[euthersphere] Joining open SC2 room #%u", target_room);
                     es_log(msg);
-                    es_join_room(g_es, target_room, NULL);
+                    if (g_rematch) es_join_room_by_code(g_es, (uint16_t)target_room, NULL);
+                    else es_join_room(g_es, target_room, NULL);
                 } else if (g_boot_role == BOOT_GUEST) {
                     g_boot_poll_rooms = 1;
                 } else {
                     es_log("[euthersphere] Creating new SC2 room 'SC2 PS4-PC Lobby'");
                     unsigned flags = ES_MODE_LOCKSTEP | (g_invite ? ES_CREATE_INVITE : 0);
+                    if (g_rematch) flags |= ES_CREATE_REMATCH;
                     if (g_invite && g_es_env_mode == ES_MATCH_COOP_MIRROR) flags |= ES_CREATE_WATCHABLE;
                     es_create_room(g_es, "SC2 PS4-PC Lobby", g_game_id, g_es_map_name,
                                    NULL, (es_net_mode_t)flags, 2, 16);
@@ -647,12 +661,13 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
     g_es_local_ready = 0;
     g_es_local_slot = 0;
     g_invite = choice->invite;
-    g_join_code = g_invite && !choice->host ? choice->code : 0;
+    g_rematch = choice->rematch;
+    g_join_code = !g_rematch && g_invite && !choice->host ? choice->code : 0;
     g_es_env_mode = choice->coop ? ES_MATCH_COOP_MIRROR : ES_MATCH_MELEE_1V1;
     g_es_env_race = g_es_local_race = choice->race;
     g_es_game_speed = choice->speed;
     const char *map = choice->map;
-    if (g_invite && !choice->host && (g_join_code < 1000 || g_join_code > 9999)) {
+    if (!g_rematch && g_invite && !choice->host && (g_join_code < 1000 || g_join_code > 9999)) {
         g_pair_error = "ENTER FOUR DIGITS";
         goto failed;
     }
@@ -661,6 +676,10 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
     if (strlen(map) >= sizeof(g_es_map_name) || boot_identity(root, map)) {
         g_pair_error = "MAP FILES MISSING";
         goto failed;
+    }
+    if (g_rematch) {
+        uint32_t map_id = es_fnv1a_32(g_game_id, strlen(g_game_id));
+        snprintf(g_game_id, sizeof(g_game_id), "sc2-next-%08x-%08x", map_id, g_rematch);
     }
     strcpy(g_es_map_name, map);
     g_es_match_mode = (uint8_t)g_es_env_mode;
@@ -694,6 +713,10 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
             if (!seed) seed = 1;
             snprintf(line, sizeof(line), "-run %s -fixedseed %u", g_es_map_name, seed);
             if (setenv("SC2_ARGS", line, 1)) goto failed;
+            last_match = *choice;
+            last_match.speed = g_es_game_speed;
+            last_match.rematch = g_es_random_seed ^ ((uint32_t)g_es_room_code << 16);
+            if (!last_match.rematch) last_match.rematch = 1;
             snprintf(line, sizeof(line), "[euthersphere] BOOT room=%u slot=%u id=%s fixedseed=%u",
                      g_es_room_code, g_es_local_slot, g_game_id, seed);
             es_log(line);
@@ -714,6 +737,7 @@ failed:
     g_es_env_mode = g_es_env_race = -1;
     g_es_match_mode = g_es_match_requested = 0;
     g_invite = g_join_code = g_manual_ready = 0;
+    g_rematch = 0;
     es_log("[euthersphere] start cancelled - no matching pair");
     if (g_es) es_disconnect(g_es);
     g_boot_confirmed = g_boot_poll_rooms = 0;

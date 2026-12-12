@@ -258,6 +258,12 @@ void hal_poll_input(HalInput *out) {
     if (!g_win) return;
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_KEYDOWN && !ev.key.repeat && (ev.key.keysym.mod & KMOD_CTRL) &&
+            (ev.key.keysym.sym == SDLK_F8 || ev.key.keysym.sym == SDLK_F9)) {
+            int rc = frontend_restart(ev.key.keysym.sym == SDLK_F9);
+            if (rc) fprintf(stderr, "[frontend] %s\n", rc == -2 ? "No previous match" : "Restart failed");
+            continue;
+        }
         if (ev.type == SDL_QUIT) g_quit = 1;
         if (ev.type == SDL_WINDOWEVENT &&
             (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || ev.window.event == SDL_WINDOWEVENT_RESIZED)) {
@@ -1025,6 +1031,12 @@ void hal_sc2_pump_and_present(void) {
     /* 1. Pump SDL2 events -> Win32 MSG queue */
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_KEYDOWN && !ev.key.repeat && (ev.key.keysym.mod & KMOD_CTRL) &&
+            (ev.key.keysym.sym == SDLK_F8 || ev.key.keysym.sym == SDLK_F9)) {
+            int rc = frontend_restart(ev.key.keysym.sym == SDLK_F9);
+            if (rc) fprintf(stderr, "[frontend] %s\n", rc == -2 ? "No previous match" : "Restart failed");
+            continue;
+        }
         if (ev.type == SDL_QUIT) {
             g_quit = 1;
             _exit(0);

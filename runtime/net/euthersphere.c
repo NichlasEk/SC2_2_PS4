@@ -112,6 +112,9 @@ int es_connect(es_client_t *c, const char *host, uint16_t tcp_port,
     es_sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd == ES_INVALID_SOCK) return -1;
 
+#if defined(__linux__)
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) { es_close_sock(fd); return -1; }
+#endif
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;

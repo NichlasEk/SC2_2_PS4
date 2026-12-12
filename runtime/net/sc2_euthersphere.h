@@ -44,6 +44,7 @@ typedef struct {
 
 typedef struct {
     char map[64];
+    uint32_t rematch;
     uint16_t code;
     uint8_t host, invite, race, speed, coop, spectator;
 } sc2_es_selection_t;

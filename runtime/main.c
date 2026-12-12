@@ -2,6 +2,7 @@
 #include "recomp_hal.h"
 #include "net/sc2_euthersphere.h"
 #include "lobby.h"
+#include "frontend.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -232,6 +233,14 @@ int main(int argc, char **argv) {
         }
     }
 #endif
+    frontend_set_root(root_dir);
+    sc2_es_selection_t resume = {0};
+    if (frontend_resume(&resume)) {
+        menu = 1;
+        lobby = 0;
+        setenv("SC2_ARGS", "", 1);
+        args = "";
+    }
     if (!lobby && !headless && !max_frames && !screenshot && (!args || !*args))
         menu = 1;
 #ifdef __PS4__
@@ -256,7 +265,7 @@ int main(int argc, char **argv) {
     }
 
     if (menu || lobby) {
-        int selected = sc2_frontend(root_dir, lobby);
+        int selected = sc2_frontend(root_dir, lobby, &resume);
         if (selected <= 0) {
             hal_shutdown();
             return selected < 0;

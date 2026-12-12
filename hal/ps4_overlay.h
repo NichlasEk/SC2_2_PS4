@@ -304,7 +304,8 @@ static void ovl_cycle_room_map(const sc2_es_lobby_snapshot_t *lb, int dir, int m
     ovl_set_status("NO COMPATIBLE MAP FOUND");
 }
 
-#define OVL_ITEM_COUNT 10
+#define OVL_ITEM_COUNT 12
+static int pending_restart = -1;
 
 static void ovl_handle_input(uint32_t prev, uint32_t curr,
                              uint32_t btn_l3, uint32_t btn_r3,
@@ -316,6 +317,10 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
     int prev_combo = ((prev & btn_l3) && (prev & btn_r3));
     int curr_combo = ((curr & btn_l3) && (curr & btn_r3));
     uint32_t pressed = curr & ~prev;
+    if (pressed && pressed != btn_cross && pending_restart >= 0) {
+        pending_restart = -1;
+        g_ovl_status[0] = 0;
+    }
 
     /* L3+R3 toggles full StarCraft II PS4 Menu */
     if (curr_combo && !prev_combo) {
@@ -523,7 +528,19 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
                 g_ovl_es_cursor = 0;
                 break;
             case 8:
-                ovl_save_map_arg(g_ovl_map_idx);
+            case 9:
+#ifdef __PS4__
+                if (pending_restart != g_ovl_cursor || g_ovl_status_ttl <= 0) {
+                    pending_restart = g_ovl_cursor;
+                    ovl_set_status("LEAVE CURRENT GAME? X AGAIN TO CONFIRM");
+                } else {
+                    pending_restart = -1;
+                    int rc = frontend_restart(g_ovl_cursor == 9);
+                    if (rc) ovl_set_status(rc == -2 ? "NO PREVIOUS MATCH" : "RESTART FAILED");
+                }
+#endif
+                break;
+            case 10:
                 fflush(stdout);
                 fflush(stderr);
 #ifdef __PS4__
@@ -534,7 +551,7 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
 #endif
                 _exit(0);
                 break;
-            case 9: g_ovl_open = 0; break;
+            case 11: g_ovl_open = 0; break;
         }
     }
 }
@@ -807,12 +824,14 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
         "CHEAT: TERRIBLE DAMAGE (GOD MODE)",
         "CHEAT: MORE DOTS (FREE UNITS)",
         l7,
-        "EXIT GAME (FOR FAST RESTART)",
+        "RETURN TO MAIN MENU",
+        "REMATCH",
+        "EXIT GAME",
         "RESUME GAME",
     };
 
     for (int i = 0; i < OVL_ITEM_COUNT; ++i) {
-        int iy = my0 + 40 + i * 21;
+        int iy = my0 + 40 + i * 18;
         int sel = (i == g_ovl_cursor);
         if (sel) {
             ovl_px_rect(rgba, w, h, mx0 + 14, iy - 3, mx1 - 14, iy + 14, ovl_pack_rgba(24, 110, 175, 235));
