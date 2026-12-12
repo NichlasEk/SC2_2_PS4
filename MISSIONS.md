@@ -2,6 +2,10 @@
 
 Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`, 4-core Jaguar render pool + Core 1 Vulkan RT + Core 5 FMOD Audio, `ce4d80f`).
 
+**2026-12-12 · 29 of 29 missions verified on PS4.** Results span multiple builds.
+Verification covers the gameplay described in each row. Full playthroughs are
+recorded separately where confirmed.
+
 ## Alpha 5c return to menu retest
 
 On 2026-12-12, a player returned from a PS4 to PS4 Online match to the
@@ -53,7 +57,7 @@ entries separately from mission completion.
 | 23 | Gates of Hell | `Campaign/TValerian01.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player reported smooth loading on PS4 with a small, boxy green progress bar. The player also confirmed that the mission ran well. |
 | 24A | Belly of the Beast | `Campaign/TValerian02A.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player reported smooth gameplay on PS4. The console bookmark identified branch 24A. |
 | 24B | Shatter the Sky | `Campaign/TValerian02B.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Shatter the Sky ran on PS4. |
-| 25 | All In (Final) | `Campaign/TValerian03.SC2Map` | ⬜ Not tested | — | — | — | — | Final WoL mission |
+| 25 | All In (Final) | `Campaign/TValerian03.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that All In passed the PS4 gameplay test. |
 
 ---
 *Updated automatically as missions are tested on physical PS4 (`build-ps4/diagnostics/`).*
