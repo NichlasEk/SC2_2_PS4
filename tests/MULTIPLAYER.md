@@ -201,5 +201,13 @@ The updated `--public` test uses Online mode for both Linux clients on
 the private WSS bridge (port 24811). All three matches agreed at turn
 100. The first matched at turn 400 (96fa5b83) after 9.46 seconds from
 turn 100, about 31.7 turns/s. The public relay reported zero desyncs.
-Two Linux clients on one PC do not establish physical PS4 performance.
-Repeat with the Alpha 5c PS4 package and measure the same interval.
+
+In public room 4502 the physical PS4 hosted Simple64 with Linux via
+apothictech.se. The installed Alpha 5c package matched SHA-256
+`79007c5f40802820d6a366ea0808f4d2dce550d63d73889648f1828f51e47d5e`.
+Linux journal timestamps for turns 100 to 400 gave 10.073 seconds
+(29.8 turns/s), compared with 32.911 seconds (9.1 turns/s) in room 2167.
+At turn 400 Linux reported digest 79cbf19d, 31 commands sent and four
+received. The PS4 crash log was unchanged and the console player
+confirmed the match felt playable. Both devices used the same home
+network to reach the public service. Separate ISP testing remains open.
