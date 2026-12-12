@@ -648,7 +648,7 @@ async function followDVD() {
       showDVD(status.message, true);
       setTimeout(followDVD, 1000);
     } else if (status.ready) {
-      showDVD("DVD verified · Local package and game data ready. Check the PS4 address before replacing files.", false, true);
+      showDVD("Local package and game data verified. Check the PS4 address before replacing files.", false, true);
     } else if (status.error) showDVD(status.error, false);
   } catch (error) {
     showDVD("Cannot reach local installer. Reload to reconnect.", false);

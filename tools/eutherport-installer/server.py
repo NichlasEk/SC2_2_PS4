@@ -4,6 +4,7 @@ EutherPort Installer — StarCraft II: Wings of Liberty (PS4)
 Zero-dependency Python 3 local web server + GoldHEN FTP deployer.
 """
 
+import argparse
 import errno
 import ftplib
 import hashlib
@@ -487,6 +488,13 @@ class EutherPortHandler(http.server.BaseHTTPRequestHandler):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Advanced EutherPort FTP installer")
+    parser.add_argument("--release", type=Path, help="Verified Local kit containing media.json and Local/")
+    args = parser.parse_args()
+    if args.release:
+        root = args.release.resolve(strict=True)
+        dvd_job.disc.verify_release(root)
+        dvd_job.update(ready=True, message="Local media verified.", paths=dvd_job.disc.release_paths(root))
     port = int(os.environ.get("EUTHERPORT_PORT", "8787"))
     for candidate in (port, 24805, 0):
         try:

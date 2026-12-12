@@ -1,6 +1,36 @@
 # EutherPort for PS4
 
-## Select the original DVD in Firefox
+## Standard installation on PS4 · in development
+
+The intended flow follows [the EutherPort guide](https://github.com/NichlasEk/OrbisRecompProvisioner/blob/main/EUTHERPORT_GUIDE.md).
+
+1. Launch the installer PKG on PS4 and open the TV address (normally
+   `http://<PS4-IP>:8080`) in Firefox or Chrome on the same LAN.
+2. Select your own DVD ISO. The browser reads the disc, prepares the
+   executable and graphics with WebAssembly and uploads verified data.
+3. The console assembles the game package for Package Installer.
+
+The current PS4 receiver takes a prepared folder. The separate browser
+reader has extracted and verified SC2.exe and baselineCache.bin from the
+US DVD in Firefox. Browser-side reconstruction of the large archives,
+compilation, graphics generation and package assembly on PS4 remain open.
+Chrome and a physical PS4-hosted ISO run are untested. The standard path
+is designed to work without FTP, Python, an SDK or a PC-side server.
+
+## Advanced FTP transfer · Linux and Windows 11
+
+Use a trusted LAN and your private `release` directory containing
+`media.json` and `Local/`. Both launchers use Python 3.11 or later and
+verify the complete file inventory before serving the transfer page.
+On Linux run `tools/eutherport-installer/launch.sh --release /path/to/release`.
+On Windows 11 drag the release directory onto
+`tools\eutherport-installer\launch.cmd` in the checkout. The Windows
+launcher is experimental and requires Python on PATH or the py launcher.
+Open the displayed loopback address in Firefox. Check the PS4 address,
+enable GoldHEN FTP and choose **Install to PS4**. This can overwrite
+game data. Then install `StarCraft2-PS4-Local.pkg` on the console.
+
+## Advanced FTP installation from the original DVD · Linux
 
 Use the PC web installer with the **US Wings of Liberty 1.0 DVD ISO**
 (7,506,198,528 bytes). No disc mount, Windows installation or Wine is needed.

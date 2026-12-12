@@ -34,3 +34,28 @@ The web test used the verified Local cache and simulated deployment of
 164 files totalling 9,515,003,200 bytes. The archive reconstruction and
 game build were exercised separately. A single cold run without a cache
 and physical testing of the resulting installation are still pending.
+
+## PS4-hosted installer prerequisites
+
+The Linux FTP test transferred all 164 files to a console with existing
+Alpha 5c data. All sizes matched. The package and 151 additional files
+passed SHA-256 readback. Installation and gameplay are separate checks.
+
+The standalone browser proof uses StormLib built with Emscripten 7.0.5,
+a dedicated worker and WORKERFS over the DVD slice. The worker hashes the
+extracted bytes in WASM so it can also work over plain LAN HTTP. The
+Firefox localhost test independently verifies both returned buffers via
+Web Crypto. The HTTP server only serves static assets.
+
+With the Emscripten environment active and Playwright Firefox installed,
+run from the project root.
+
+```sh
+./eutherport/browser/build-reader.sh
+python3 tests/eutherport_browser_disc.py "/path/to/US-DVD.iso"
+```
+
+Future work must handle archive output larger than 2 GiB and keep
+generated shader data out of the public installer. The current native
+build embeds offline shader stages and uses ThinLTO. Its objects cannot
+simply be copied into the browser linker kit.
