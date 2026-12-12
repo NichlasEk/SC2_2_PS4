@@ -9,6 +9,12 @@ int main(void) {
     es_client_t client = {.fd = pair[0], .connected = 1};
     g_es = &client;
     g_es_in_match = 1;
+    g_es_online = 1;
+    char banner[96];
+    assert(sc2_es_hud_banner(banner, sizeof(banner)) == 1);
+    g_ls_waiting_peer = 1;
+    assert(sc2_es_hud_banner(banner, sizeof(banner)) == 0 && !banner[0]);
+    g_ls_waiting_peer = 0;
     g_es_ids[0] = 4;
     g_es_ids[1] = 9;
     uint8_t frame[ES_HEADER_SIZE + 32] = {0};
@@ -65,5 +71,7 @@ int main(void) {
     ev.u.bundle.flags = ES_BUNDLE_FLAG_DESYNC;
     ls_receive(&ev);
     assert(g_ls_error && g_ls_pending.type == ES_EVT_NONE);
+    g_ls_waiting_peer = 1;
+    assert(sc2_es_hud_banner(banner, sizeof(banner)) == 2 && strstr(banner, "DESYNC"));
     puts("SC2 lockstep OK");
 }

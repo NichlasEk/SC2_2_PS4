@@ -1033,17 +1033,7 @@ int sc2_es_hud_banner(char *out, size_t cap) {
         return 2;
     }
     if (!g_es_online || !g_es_in_match) return 0;
-    if (g_ls_waiting_peer) {
-        const char *other = "FRIEND";
-        for (uint8_t i = 0; i < g_es_room_players && i < 4u; ++i) {
-            if (g_es_peers[i].name[0] && i != g_es_local_slot) {
-                other = g_es_peers[i].name;
-                break;
-            }
-        }
-        snprintf(out, cap, "EUTHERSPHERE: WAITING FOR %s (TICK %u)...", other, g_ls_tick);
-        return 2;
-    }
+    if (g_ls_waiting_peer) return 0;
     snprintf(out, cap, "ES SYNC T%u (%u/%u)", g_ls_tick, g_es_room_players, g_es_room_max);
     return 1;
 }

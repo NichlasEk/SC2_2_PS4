@@ -745,9 +745,8 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
         ovl_px_text(rgba, w, h, 14, 12, 1, hud, fcol);
     }
 
-    /* Live EutherSphere On-Screen Banner (WAITING FOR FRIEND or SYNCED pill) */
+    /* Show a prominent warning only when the match has stopped. */
     if (es_hud_mode == 2) {
-        /* Centered prominent waiting banner so screen is NEVER mysteriously black! */
         ovl_px_rect(rgba, w, h, 118, 28, 522, 54, ovl_pack_rgba(255, 190, 45, 240));
         ovl_px_rect(rgba, w, h, 120, 30, 520, 52, ovl_pack_rgba(14, 20, 34, 238));
         ovl_px_text(rgba, w, h, 132, 37, 1, es_banner, ovl_pack_rgba(255, 225, 110, 255));
