@@ -153,6 +153,7 @@ def media(folder, files, work, eboot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path)
+    parser.add_argument("--dvd-build", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--maps", type=Path, help="Folder containing the original Simple and Flat maps")
     parser.add_argument("--stack", type=Path, default=os.environ.get("PS4_STACK"))
     parser.add_argument("--provisioner", type=Path, default=os.environ.get("EUTHERPORT_ROOT"))
@@ -187,7 +188,7 @@ def main():
         print("Input and dependency checks passed.")
         return
     os.umask(0o077)
-    base = ROOT / "build-ps4/eutherport-local"
+    base = ROOT / "build-ps4" / ("eutherport-iso" if args.dvd_build else "eutherport-local")
     base.mkdir(parents=True, exist_ok=True)
     target = base / "release"
     if target.exists():
