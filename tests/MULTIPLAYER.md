@@ -33,3 +33,9 @@ The desktop waits up to about 15 minutes before opening its window. PS4 hosts au
 Two Linux game processes with separate user directories and a local relay read the same seed before map load. With the original script both showed Tied! by frame 300. Pausing the absolute time limit removed that dialog in the sampled frames. In the final run the two cameras showed opposite starting bases at frame 500 and both clients logged input digest 7bb2cae7 at turn 700. No manual unit orders were tested in that run.
 
 On hardware compare BOOT, Map init and Synced logs on both sides. Move a worker into sight of the opponent and confirm that both players see the same unit move. Check Build and Train once per side. Input agreement alone does not establish world-state agreement.
+
+## 2026-12-12 Online Alpha 1 on physical PS4
+
+A PS4 host (Protoss) and Linux guest (Terran) entered the same invite room on Simple64_WoL at normal speed. Both confirmed Ready and started with seed 1965791945. The player confirmed gameplay. All 18 shared input digest samples through tick 1700 matched, ending at 3fb9ab1f. Both clients sent and received commands. This covers LAN gameplay with the PS4 hosting.
+
+Alpha 2 removes the green ES SYNC overlay during play. The lockstep test checks that normal play and waiting produce no banner and a deliberate desync still produces a stop warning. Check the in-game view on hardware after installing the new package.

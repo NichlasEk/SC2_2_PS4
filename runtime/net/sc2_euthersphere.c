@@ -1130,10 +1130,7 @@ int sc2_es_hud_banner(char *out, size_t cap) {
         snprintf(out, cap, "ES STOP T%u: %s - DISCONNECT", g_ls_tick, g_ls_error);
         return 2;
     }
-    if (!g_es_online || !g_es_in_match) return 0;
-    if (g_ls_waiting_peer) return 0;
-    snprintf(out, cap, "ES SYNC T%u (%u/%u)", g_ls_tick, g_es_room_players, g_es_room_max);
-    return 1;
+    return 0;
 }
 
 void sc2_es_status_line(char *out, size_t cap) {

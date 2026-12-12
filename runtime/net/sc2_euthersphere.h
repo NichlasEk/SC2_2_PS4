@@ -67,7 +67,7 @@ int  sc2_es_launch_match(void);
 
 /* Compact status & on-screen waiting/sync HUD banner */
 void sc2_es_status_line(char *out, size_t cap);
-int  sc2_es_hud_banner(char *out, size_t cap); /* returns 0=none, 1=synced, 2=stopped */
+int  sc2_es_hud_banner(char *out, size_t cap); /* returns 0=none, 2=stopped */
 int  sc2_es_is_online(void);
 
 int sc2_es_is_lockstep_active(void);

@@ -10,8 +10,8 @@ int main(void) {
     g_es = &client;
     g_es_in_match = 1;
     g_es_online = 1;
-    char banner[96];
-    assert(sc2_es_hud_banner(banner, sizeof(banner)) == 1);
+    char banner[96] = "stale";
+    assert(sc2_es_hud_banner(banner, sizeof(banner)) == 0 && !banner[0]);
     g_ls_waiting_peer = 1;
     assert(sc2_es_hud_banner(banner, sizeof(banner)) == 0 && !banner[0]);
     g_ls_waiting_peer = 0;
