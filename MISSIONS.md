@@ -41,7 +41,7 @@ entries separately from mission completion.
 | 12A | Ghost of a Chance | `Campaign/TTosh03A.SC2Map` | ✅ Verified | — | — | — | — | Player confirmed PS4 launch on 2026-12-12. Full mission completion and FPS unconfirmed. |
 | 12B | Breakout | `Campaign/TTosh03B.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Breakout launched on PS4 and that launching from the menu worked again after returning to it. |
 | 13 | Engine of Destruction | `Campaign/THorner03.SC2Map` | ✅ Verified | — | — | — | — | Player confirmed smooth loading on PS4 on 2026-12-12. |
-| 14 | Media Blitz | `Campaign/THorner04.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 14 | Media Blitz | `Campaign/THorner04.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Media Blitz started well on PS4 and kept running with many units on screen. |
 | 15 | Piercing the Shroud (Secret) | `Campaign/THorner05S.SC2Map` | ⬜ Not tested | — | — | — | — | |
 | 16 | The Moebius Factor | `Campaign/TTychus03.SC2Map` | ⬜ Not tested | — | — | — | — | |
 | 17 | Supernova | `Campaign/TTychus04.SC2Map` | ⬜ Not tested | — | — | — | — | |
