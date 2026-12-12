@@ -1,12 +1,31 @@
-# EutherSphere Online Alpha 4
+# EutherSphere Online Alpha 5
 
 Private playtest for Linux and PS4. Bring a matching game installation, local builds, shader packs and converted Maps/Melee folders on both devices. Keep game data, packages, compiled game code and personal profiles local. This checkout does not provision a public server.
 
-## Alpha 4 launcher
+## Alpha 5 quick start
+
+Use matching Alpha 5 clients. Keep the Alpha 4c package available for rollback.
+The PS4 package contains no game data. For an existing installation, run
+`tools/eutherport-installer/launch.sh` and choose **Update package only**.
+For a new drive, choose **First install**. This sends the game, converted
+maps, shader packs and package, and selects the main menu. The installer
+checks the uploaded package with SHA-256. Install it in GoldHEN after transfer.
+The **Refresh multiplayer maps only** preset leaves launch settings intact.
+
+The installer opens Firefox on loopback. If 8787 is occupied it tries 24805
+and then a free port. Check the printed URL or set EUTHERPORT_PORT explicitly.
+Use Python 3.11+ and the sibling EutherSphere checkout for online play.
+
+In **Multiplayer** or **Co-op**, press Square on PS4 or N on Linux to
+switch between **LAN** and **Online**. LAN is the default for a fresh menu
+launch. A rematch or return to the menu retains the selected route. Online
+discovery bypasses saved manual LAN addresses. An unavailable bridge produces
+an error rather than silently joining a LAN game.
+
+## Shared launcher
 
 Start with Main menu on PS4 or `python3 tools/play-online.py lan --menu` on Linux.
-Existing direct campaign launches still work. Keep Alpha 3c available until
-the new launcher has been tested on your console.
+Existing direct campaign launches still work.
 
 - **Campaign** opens on the last unfinished solo mission or the first available
   unfinished mission in menu order. Continue starts that mission from the beginning.
@@ -47,18 +66,44 @@ Discovery uses UDP 24802 and game traffic uses TCP 24800. A saved manual address
 
 ## Internet pilot
 
-An operator first runs the [TLS server](https://github.com/NichlasEk/EutherSphere/blob/main/online/README.md) with a certificate for their server. Replace play.example.org with that name.
+An operator runs the [TLS server](https://github.com/NichlasEk/EutherSphere/blob/main/online/README.md)
+with a certificate for the server name. Every player uses the same server.
+Replace play.example.org with the actual address. The default TLS port is 24443.
 
-- Linux PC uses `python3 tools/play-online.py online --remote play.example.org`.
-- For PS4, run `python3 tools/play-online.py bridge --remote play.example.org` on a computer on the same trusted LAN. Stop other LAN relays first. Leave the bridge open and start the console lobby.
+1. On a PC on the PS4 network, open EutherPort. Enter the server name or
+   name:port under **Online bridge** and click **Start**. The browser remembers
+   the last successful address. Leave the installer process running. Starting
+   the bridge requires no file transfer. The CLI equivalent is
+   `python3 tools/play-online.py bridge --remote play.example.org`.
+2. In the console lobby select **Online**. A PC on that LAN can use
+   `python3 tools/play-online.py lan --menu` and select Online with N.
+   A Linux player without a shared bridge can instead run
+   `python3 tools/play-online.py online --remote play.example.org --menu`.
+   This starts a private bridge on loopback and selects Online automatically.
+3. Choose matching maps or missions, share a room code and confirm Ready.
+   Stop the bridge only after all players have finished. Running status shows
+   the local process after a successful initial TLS connection. It does not
+   continuously check the remote server.
 
-Set ES_REMOTE to skip entering the name again. The bridge verifies the certificate. Traffic from console to bridge is plaintext. Only the bridge-to-server leg uses TLS. Room codes hide rooms from the list and provide no strong authentication.
+The shared bridge uses TCP 24810 and UDP discovery 24812 on the trusted LAN.
+Keep those ports private. Use one shared bridge per LAN. A regular LAN relay
+can run alongside it. The private PC bridge uses loopback TCP 24811.
+ES_REMOTE supplies the CLI address. ES_CA supplies a pilot CA file to either
+launcher. The bridge verifies the server certificate. The console-to-bridge
+leg is plaintext and the upstream connection uses TLS. Room codes provide
+no strong authentication. Use invited testers.
 
 ## Verification and release gates
 
-The Linux pair reached turn 100 with identical input digests in LAN and local TLS tests. The TLS run used room 4070, seed 834309193 and digest c6a28f3c. The startup fingerprint covers the map path and three map files. Neither check proves identical simulation state. Run the [network checks](tests/MULTIPLAYER.md), the invite variant with SC2_TEST_INVITE=1 and EUTHERSPHERE_MODE=1v1, and `python3 tests/eutherport_online.py`.
+Alpha 5 passed three consecutive Linux matches on LAN and three through
+a local TLS server. Each pair matched input digests at turn 100. Both clients
+returned to interactive menus. A shared bridge was discovered by one client
+and the other used a private bridge. The PS4 package was read back from
+the transfer directory with SHA-256
+`10cb333751f4d8abd79a848fede1bf3ae288d7f3caf1e224d92ab91094835e6c`.
+PS4 gameplay on Alpha 5 and internet testing across separate networks remain pending. The startup fingerprint covers the map path and three map files. Neither check proves identical simulation state. Run the [network checks](tests/MULTIPLAYER.md), the invite variant with SC2_TEST_INVITE=1 and EUTHERSPHERE_MODE=1v1, and `python3 tests/eutherport_online.py`.
 
-The [physical PS4 host test](tests/MULTIPLAYER.md) reached gameplay against Linux on Alpha 1. Before a wider beta, verify Linux hosting for a PS4 guest, PS4 versus PS4, long matches across separate networks, packet loss and disconnect handling. Test the container build and certificate renewal. Add reconnect, rematch and public-service abuse controls. Review distribution contents before publishing any artifacts.
+The [physical PS4 host test](tests/MULTIPLAYER.md) reached gameplay against Linux on Alpha 1. Before a wider beta, verify Linux hosting for a PS4 guest, PS4 versus PS4, long matches across separate networks, packet loss and disconnect handling. Test the container build and certificate renewal. Add reconnect and public-service abuse controls. Review distribution contents before publishing any artifacts.
 
 ## Alpha 3 shared menu
 

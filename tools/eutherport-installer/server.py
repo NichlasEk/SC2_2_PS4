@@ -4,21 +4,26 @@ EutherPort Installer — StarCraft II: Wings of Liberty (PS4)
 Zero-dependency Python 3 local web server + GoldHEN FTP deployer.
 """
 
+import errno
 import ftplib
 import hashlib
 import http.server
 import json
 import os
 import posixpath
-import socketserver
 import threading
 import time
 import urllib.parse
-import webbrowser
+import sys
+import subprocess
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
 REPO_DIR = ROOT_DIR.parent.parent
+sys.path.insert(0, str(REPO_DIR / "tools"))
+from online_bridge import Bridge
+
+BRIDGE = Bridge()
 
 # Default paths auto-detected from the workspace
 def detect_defaults():
@@ -35,8 +40,14 @@ def detect_defaults():
         REPO_DIR / "extracted/sc2-gcn-ps4-full.pak",
         REPO_DIR / "extracted/sc2-gcn.pak",
     ]
+    # Prefer the named package unless a newer generic build exists.
+    named = REPO_DIR / "build-ps4/dist/StarCraft2-PS4-Online-Alpha5.pkg"
+    if named.is_file() and (not pkg_cands[0].is_file() or
+                            named.stat().st_mtime_ns >= pkg_cands[0].stat().st_mtime_ns):
+        pkg_cands.insert(0, named)
     game_dir = REPO_DIR / "extracted/game"
     return {
+        "pkg_name": next((p.name for p in pkg_cands if p.is_file()), "StarCraft2-PS4.pkg"),
         "ps4_ip": os.environ.get("PS4_IP", "192.168.32.242"),
         "ps4_port": int(os.environ.get("PS4_FTP_PORT", "2121")),
         "pkg_path": str(next((p for p in pkg_cands if p.is_file()), pkg_cands[0])),
@@ -146,6 +157,8 @@ def run_install_worker(cfg: dict):
 
         log_msg(f"EutherPort Installer initialized ({'SIMULATION / DRY-RUN' if dry_run else f'PS4 FTP {ps4_ip}:{ps4_port}'})")
 
+        if any(c in pkg_name for c in "/\\\r\n"):
+            raise RuntimeError("Use a filename without a directory.")
         if cfg.get("upload_pkg"):
             p = Path(cfg.get("pkg_path", ""))
             if p.is_file():
@@ -159,17 +172,27 @@ def run_install_worker(cfg: dict):
             if p.is_file():
                 plan.append((p, "/data/sc2/sc2-spirv.pak", p.stat().st_size, False))
                 log_msg(f"Queued SPIR-V pack: {p.name} ({p.stat().st_size / (1024*1024):.1f} MB)")
+            elif not dry_run:
+                raise RuntimeError("Missing selected SPIRV pack.")
 
         if cfg.get("upload_gcn"):
             p = Path(cfg.get("gcn_pak", ""))
             if p.is_file():
                 plan.append((p, "/data/sc2/sc2-gcn.pak", p.stat().st_size, False))
                 log_msg(f"Queued GCN pack: {p.name} ({p.stat().st_size / (1024*1024):.1f} MB)")
+            elif not dry_run:
+                raise RuntimeError("Missing selected GCN pack.")
 
         if cfg.get("upload_game") or cfg.get("upload_maps"):
             gdir = Path(cfg.get("game_dir") or "")
             if not cfg.get("game_dir") or not gdir.is_dir():
                 raise RuntimeError("Game directory missing")
+            if cfg.get("first_install"):
+                for required in ("Versions/Base15405/SC2.exe", "Campaigns/Liberty.SC2Campaign/Base.SC2Maps"):
+                    if not (gdir / required).is_file():
+                        raise RuntimeError(f"Missing game data: {required}")
+                if not any(game_files(gdir, maps_only=True)):
+                    raise RuntimeError("Missing complete converted Melee maps.")
             files = list(game_files(gdir, maps_only=not cfg.get("upload_game")))
             if cfg.get("upload_maps") and not any(rel.startswith("Maps/Melee/") for _, rel in files):
                 raise RuntimeError("No converted Melee maps found")
@@ -197,6 +220,8 @@ def run_install_worker(cfg: dict):
             for name, sz in demo_files:
                 plan.append((b"DEMO", f"/data/sc2/{name}", sz, name.endswith(".pkg")))
 
+        if not plan:
+            raise RuntimeError("Select files or launch settings to transfer.")
         total_bytes = sum(item[2] for item in plan)
         with STATE_LOCK:
             INSTALL_STATE["files_total"] = len(plan)
@@ -211,14 +236,14 @@ def run_install_worker(cfg: dict):
                         raise RuntimeError("Cancelled by user.")
                     INSTALL_STATE["current_file"] = rpath
                 log_msg(f"[DRY-RUN] Transferring {rpath} ({sz / (1024*1024):.1f} MB)")
-                steps = 20
-                step_sz = max(1, sz // steps)
+                steps = max(1, min(20, 100 // len(plan)))
+                previous = done_bytes
                 for s in range(steps):
                     with STATE_LOCK:
                         if INSTALL_STATE["cancel"]:
                             raise RuntimeError("Cancelled by user.")
-                    time.sleep(0.18)
-                    done_bytes = min(total_bytes, done_bytes + step_sz)
+                    time.sleep(min(0.18, 12 / (len(plan) * steps)))
+                    done_bytes = previous + sz * (s + 1) // steps
                     elapsed = max(0.01, time.monotonic() - t_start)
                     spd = (done_bytes / (1024 * 1024)) / elapsed
                     rem = max(0, total_bytes - done_bytes)
@@ -231,7 +256,7 @@ def run_install_worker(cfg: dict):
                     INSTALL_STATE["files_done"] = idx
             with STATE_LOCK:
                 INSTALL_STATE["bytes_done"] = total_bytes
-                INSTALL_STATE["sha256_ok"] = True
+                INSTALL_STATE["sha256_ok"] = None
                 INSTALL_STATE["phase"] = "COMPLETE"
                 INSTALL_STATE["done"] = True
                 INSTALL_STATE["running"] = False
@@ -247,6 +272,9 @@ def run_install_worker(cfg: dict):
         log_msg("Connected to PS4 GoldHEN FTP!")
 
         created_dirs = set()
+        if cfg.get("upload_game"):
+            for folder in ("Users", "Temp"):
+                ftp_mkdirs(ftp, "/data/sc2/" + folder, created_dirs)
         done_bytes = 0
         skip_existing = bool(cfg.get("skip_existing", True))
         pkg_verify = None
@@ -333,7 +361,7 @@ def run_install_worker(cfg: dict):
             INSTALL_STATE["done"] = True
             INSTALL_STATE["running"] = False
             INSTALL_STATE["eta_sec"] = 0
-        log_msg("INSTALLATION COMPLETE! Install the PKG in GoldHEN Package Installer and play!")
+        log_msg("Transfer complete. Install the package in GoldHEN Package Installer." if pkg_verify else "Transfer complete.")
 
     except Exception as e:
         log_msg(f"ERROR: {e}")
@@ -366,6 +394,9 @@ class EutherPortHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(html)
             return
+        if parsed.path == "/api/bridge":
+            self._send_json(BRIDGE.status())
+            return
         if parsed.path == "/api/defaults":
             self._send_json(detect_defaults())
             return
@@ -383,6 +414,25 @@ class EutherPortHandler(http.server.BaseHTTPRequestHandler):
             payload = json.loads(body.decode("utf-8") or "{}")
         except Exception:
             payload = {}
+
+        if parsed.path in ("/api/bridge/start", "/api/bridge/stop"):
+            origin = f"http://127.0.0.1:{self.server.server_port}"
+            if (self.headers.get("Origin") != origin or self.headers.get("Host") != origin[7:]
+                    or self.headers.get_content_type() != "application/json"):
+                self._send_json({"error": "Use the local EutherPort page."}, 403)
+                return
+            try:
+                if parsed.path.endswith("/start"):
+                    remote = payload.get("remote") if isinstance(payload, dict) else None
+                    if not isinstance(remote, str):
+                        raise ValueError("Enter a server name.")
+                    BRIDGE.start(remote, ca=os.environ.get("ES_CA"))
+                else:
+                    BRIDGE.stop()
+                self._send_json(BRIDGE.status())
+            except (OSError, ValueError) as error:
+                self._send_json({"error": str(error)}, 400)
+            return
 
         if parsed.path == "/api/test-ftp":
             ip = payload.get("ps4_ip", "192.168.32.242").strip()
@@ -419,19 +469,27 @@ class EutherPortHandler(http.server.BaseHTTPRequestHandler):
 
 def main():
     port = int(os.environ.get("EUTHERPORT_PORT", "8787"))
-    socketserver.TCPServer.allow_reuse_address = True
-    httpd = socketserver.ThreadingTCPServer(("127.0.0.1", port), EutherPortHandler)
-    url = f"http://127.0.0.1:{port}"
+    for candidate in (port, 24805, 0):
+        try:
+            httpd = http.server.ThreadingHTTPServer(("127.0.0.1", candidate), EutherPortHandler)
+            break
+        except OSError as error:
+            if "EUTHERPORT_PORT" in os.environ or error.errno != errno.EADDRINUSE or candidate == 0:
+                raise
+    url = f"http://127.0.0.1:{httpd.server_port}"
     print(f"=======================================================")
     print(f"  EutherPort Installer — StarCraft II PS4")
-    print(f"  Open in browser: {url}")
+    print(f"  Open in browser: {url}", flush=True)
     print(f"=======================================================")
     if os.environ.get("EUTHERPORT_NO_BROWSER") != "1":
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.6, lambda: subprocess.Popen(["firefox", url])).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n[EutherPort] Shutting down.")
+    finally:
+        httpd.server_close()
+        BRIDGE.stop()
 
 
 if __name__ == "__main__":

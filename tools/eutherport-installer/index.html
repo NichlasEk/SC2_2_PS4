@@ -100,6 +100,12 @@
     display: flex; justify-content: space-between; align-items: center;
   }
 
+  .bridge { margin: 0 0 18px; padding: 14px; background: #08192a; border: 1px solid #22506a; border-radius: 9px; }
+  .bridge p { font-size: 12px; line-height: 1.5; color: var(--muted); margin: 8px 0 0; }
+  .bridge .field { min-width: 0; margin: 0; }
+  .bridge .row { align-items: end; }
+  #bridgeState { color: var(--amber); font-size: 11px; }
+  #bridgeInfo { overflow-wrap: anywhere; }
   .row { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; }
   .field { flex: 1; display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
   label { font-size: 11px; color: var(--muted); letter-spacing: 0.8px; text-transform: uppercase; }
@@ -227,6 +233,18 @@
 <main>
   <!-- LEFT: PS4 DEPLOY / INSTALLER -->
   <section class="card">
+    <div class="bridge">
+      <h2>Online bridge · Alpha 5 <span id="bridgeState">CHECKING</span></h2>
+      <div class="row">
+        <div class="field">
+          <label for="remoteHost">Server name or name:port</label>
+          <input id="remoteHost" type="text" placeholder="play.example.org" maxlength="259" spellcheck="false">
+        </div>
+        <button type="button" class="btn btn-primary" id="bridgeButton" disabled>Start</button>
+      </div>
+      <p id="bridgeInfo" role="status">Checking bridge status…</p>
+      <p>Use a trusted LAN. Traffic from PS4 to this computer is unencrypted. The bridge uses TLS to the server.</p>
+    </div>
     <h2>
       <span>PS4 Deployment Console</span>
       <span id="phaseBadge" style="color:var(--amber);font-size:11px;">IDLE</span>
@@ -246,6 +264,15 @@
     <div id="ftpStatus" style="font-size:11px;color:var(--muted);margin-bottom:10px;">Ready to connect to GoldHEN FTP.</div>
 
     <div class="field">
+      <label for="installPreset">Installation</label>
+      <select id="installPreset">
+        <option value="custom">Choose components below</option>
+        <option value="update">Update package only · keep settings</option>
+        <option value="full">First install · game, maps, shaders and main menu</option>
+        <option value="maps">Refresh multiplayer maps only</option>
+      </select>
+    </div>
+    <div class="field">
       <label>Launch on PS4</label>
       <select id="mapSelect">
         <option value="keep" selected>Keep current launch settings</option>
@@ -258,7 +285,7 @@
         <option value="Campaign/THanson02.SC2Map">05 — Outbreak (THanson02)</option>
         <option value="Campaign/TTosh01.SC2Map">06 — The Devil's Playground (TTosh01)</option>
         <option value="Campaign/THorner01.SC2Map">07 — The Great Train Robbery (THorner01)</option>
-        <option value="">Main menu • Campaign + Multiplayer (Alpha 3)</option>
+        <option value="">Main menu • Campaign, Multiplayer, Co-op and Skirmish</option>
       </select>
     </div>
 
@@ -276,7 +303,7 @@
     </div>
 
     <label class="chk" style="margin-bottom:12px;">
-      <input type="checkbox" id="chkSkip" checked> Skip unchanged files on PS4 (fast resume)
+      <input type="checkbox" id="chkSkip" checked> Skip same-size data files (except Melee maps)
     </label>
 
     <div class="row">
@@ -481,11 +508,84 @@ document.getElementById("volSlider").oninput = (e) => {
 /* ============================================================================
  * 2. PS4 INSTALLER BACKEND CLIENT
  * ============================================================================ */
+const element = id => document.getElementById(id);
+let bridgeBusy = false, bridgeRunning = false, bridgeError = "";
+const remote = element("remoteHost");
+remote.value = localStorage.getItem("esRemote") || "";
+async function updateBridge(action = "") {
+  if (bridgeBusy) return;
+  bridgeBusy = true;
+  const button = element("bridgeButton");
+  const status = element("bridgeState");
+  const info = element("bridgeInfo");
+  if (action) {
+    bridgeError = "";
+    remote.disabled = button.disabled = true;
+    status.textContent = action === "start" ? "CONNECTING" : "STOPPING";
+    info.textContent = action === "start" ? "Checking the server certificate…" : "Closing the bridge…";
+  }
+  try {
+    const response = await fetch("/api/bridge" + (action ? "/" + action : ""), action ? {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({remote: remote.value.trim()})
+    } : {});
+    const state = await response.json();
+    if (!response.ok) {
+      bridgeError = state.error || "Bridge request failed.";
+      status.textContent = "ERROR";
+      info.textContent = bridgeError;
+      return;
+    }
+    bridgeRunning = state.running;
+    if (bridgeRunning) {
+      remote.value = state.remote;
+      localStorage.setItem("esRemote", state.remote);
+      bridgeError = "";
+    }
+    status.textContent = bridgeRunning ? "RUNNING" : bridgeError || state.exited ? "ERROR" : "OFF";
+    status.style.color = bridgeRunning ? "var(--green)" : "var(--amber)";
+    button.textContent = bridgeRunning ? "Stop" : "Start";
+    info.textContent = bridgeRunning
+      ? "Keep EutherPort running. In Multiplayer or Co-op, press Square on PS4 or N on PC to select Online. Use the same map and room code."
+      : bridgeError || (state.exited ? "Bridge exited. Check the server and restart." :
+        "Enter the server shared by your host. Default port 24443. No FTP transfer needed.");
+  } catch {
+    status.textContent = "OFFLINE";
+    info.textContent = "Cannot reach EutherPort. Check the local installer.";
+  } finally {
+    remote.disabled = bridgeRunning;
+    button.disabled = false;
+    bridgeBusy = false;
+  }
+}
+element("bridgeButton").onclick = () => {
+  if (bridgeBusy) return;
+  if (bridgeRunning && !confirm("Stop the bridge and disconnect its players?")) return;
+  updateBridge(bridgeRunning ? "stop" : "start");
+};
+updateBridge();
+setInterval(() => updateBridge(), 4000);
+
+const components = ["chkPkg", "chkSpirv", "chkGcn", "chkMaps", "chkGame"];
+element("installPreset").onchange = event => {
+  const mode = event.target.value;
+  if (mode === "custom") return;
+  const enabled = mode === "full" ? ["chkPkg", "chkSpirv", "chkGcn", "chkGame"] :
+                  mode === "maps" ? ["chkMaps"] : ["chkPkg"];
+  components.forEach(id => element(id).checked = enabled.includes(id));
+  element("mapSelect").value = mode === "full" ? "" : "keep";
+  element("chkSkip").checked = mode !== "full";
+};
+[...components, "mapSelect", "chkSkip"].forEach(id => {
+  element(id).onchange = () => element("installPreset").value = "custom";
+});
+
 let defaultsCache = {};
 async function loadDefaults() {
   try {
     const r = await fetch("/api/defaults");
     defaultsCache = await r.json();
+    element("pkgName").value = defaultsCache.pkg_name;
     document.getElementById("ps4Ip").value = defaultsCache.ps4_ip || "192.168.32.242";
     document.getElementById("ps4Port").value = defaultsCache.ps4_port || 2121;
     setPill("pillPkg", defaultsCache.pkg_exists);
@@ -526,6 +626,7 @@ async function startInstall(dryRun) {
   ensureAudio();
   const payload = {
     dry_run: dryRun,
+    first_install: element("installPreset").value === "full",
     ps4_ip: document.getElementById("ps4Ip").value,
     ps4_port: parseInt(document.getElementById("ps4Port").value, 10),
     pkg_name: document.getElementById("pkgName").value,
@@ -542,11 +643,12 @@ async function startInstall(dryRun) {
     map_arg: document.getElementById("mapSelect").value,
     write_args: document.getElementById("mapSelect").value !== "keep"
   };
-  await fetch("/api/start", {
+  const response = await fetch("/api/start", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify(payload)
   });
+  if (!response.ok) element("ftpStatus").textContent = (await response.json()).error;
 }
 
 document.getElementById("btnStart").onclick = () => startInstall(false);

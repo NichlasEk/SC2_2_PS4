@@ -72,3 +72,22 @@ For a matched performance test, use the same Simple64_WoL map, camera, speed, fa
 Remove the flags for a quiet run. No flags are installed by the package. Run `sh tests/ps4_diagnostics.sh` on Linux to test file routing, simulated crash messages, FPS calculations and the PS4 overlay code.
 
 In the 2026-12-12 Alpha 3 LAN match on physical PS4, two 2,500-frame windows ending at presents 6325 and 15275 averaged 51.39 and 47.27 FPS respectively. Workloads varied during play. A comparison with Alpha 3c needs a separate hardware run.
+
+## Alpha 5 TLS checks
+
+Run these sequentially on an isolated test network with OpenSSL, Python 3.11+
+and the dependencies listed for the rematch test. Leave ports 24810, 24811
+and 24812 free. Stop any shared Online bridge on the test LAN first.
+
+```sh
+python3 tests/eutherport_online.py
+python3 tests/eutherport_bridge.py
+python3 tests/sc2_rematch.py --online
+```
+
+The installer test uses simulated FTP. The bridge test exercises start, stop,
+invalid addresses and TLS forwarding through the HTTP API. The rematch test
+uses a temporary certificate and TLS relay, checks rejection before adding
+the test CA, then connects a Linux host via Online discovery and a guest
+via a private bridge. It repeats both rematch orders. No public game service
+or physical console is required for these checks.

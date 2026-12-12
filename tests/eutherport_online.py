@@ -36,3 +36,31 @@ with tempfile.TemporaryDirectory() as tmp, patch("ftplib.FTP") as ftp:
     installer["run_install_worker"](config)
     assert not uploaded and installer["INSTALL_STATE"]["phase"] == "ERROR"
     print("Map updates, launch selection, profile preservation and incomplete map rejection passed")
+
+    # Full install should fail before connecting if a component is missing.
+    setup = dict(game_dir=tmp, first_install=True, upload_game=True, upload_pkg=True,
+                 upload_spirv=True, upload_gcn=True, map_arg="", skip_existing=False,
+                 pkg_name="Alpha5.pkg", pkg_path=str(data / "other"),
+                 spirv_pak=str(data / "other"), gcn_pak=str(data / "other"))
+    ftp.reset_mock()
+    installer["run_install_worker"](setup)
+    assert installer["INSTALL_STATE"]["phase"] == "ERROR"
+    ftp.assert_not_called()
+    for path in (folder / "Objects", data / "Versions/Base15405/SC2.exe",
+                 data / "Campaigns/Liberty.SC2Campaign/Base.SC2Maps"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"map")
+    installer["run_install_worker"](dict(setup, gcn_pak=""))
+    assert installer["INSTALL_STATE"]["phase"] == "ERROR"
+    ftp.assert_not_called()
+    ftp.return_value.retrbinary.side_effect = lambda cmd, callback, **kw: callback(b"data")
+    installer["run_install_worker"](setup)
+    assert installer["INSTALL_STATE"]["sha256_ok"]
+    assert uploaded["STOR /data/pkg/Alpha5.pkg"] == b"data"
+    assert uploaded["STOR /data/sc2/sc2_args.txt"] == b""
+    assert uploaded["STOR /data/sc2/sc2-gcn.pak"] == b"data"
+    assert uploaded["STOR /data/sc2/sc2-spirv.pak"] == b"data"
+    assert not any("/Users/" in name or "/Temp/" in name for name in uploaded)
+    ftp.return_value.mkd.assert_any_call("/data/sc2/Users")
+    ftp.return_value.mkd.assert_any_call("/data/sc2/Temp")
+    print("First install, missing components and package verification passed")
