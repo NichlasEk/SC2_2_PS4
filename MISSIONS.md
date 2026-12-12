@@ -45,7 +45,7 @@ entries separately from mission completion.
 | 15 | Piercing the Shroud (Secret) | `Campaign/THorner05S.SC2Map` | ✅ Verified | — | — | — | — | Player reported that the secret mission ran very well on PS4 on 2026-12-12. |
 | 16 | The Moebius Factor | `Campaign/TTychus03.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that The Moebius Factor worked on PS4. |
 | 17 | Supernova | `Campaign/TTychus04.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Supernova ran very well on PS4. |
-| 18 | Maw of the Void | `Campaign/TTychus05.SC2Map` | ⬜ Not tested | — | — | — | — | |
+| 18 | Maw of the Void | `Campaign/TTychus05.SC2Map` | ✅ Verified | — | — | — | — | On 2026-12-12 the player confirmed that Maw of the Void ran well on PS4. |
 | 19 | Whispers of Doom (Protoss) | `Campaign/TZeratul01.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss mini-campaign |
 | 20 | A Sinister Turn (Protoss) | `Campaign/TZeratul02.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss mini-campaign |
 | 21 | Echoes of the Future (Protoss) | `Campaign/TZeratul03.SC2Map` | ⬜ Not tested | — | — | — | — | Protoss mini-campaign |
