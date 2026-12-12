@@ -6,6 +6,15 @@ Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`
 Verification covers the gameplay described in each row. Full playthroughs are
 recorded separately where confirmed.
 
+## Alpha 5k All In audio retest
+
+On 2026-12-12 All In reached gameplay on physical PS4 with Alpha 5k.
+The player reported improved sound. Through frame 1,114 (86.857 s), the
+queue discarded zero stereo frames. It still ran dry under load. From
+66.825 to 80.852 s the game averaged 10 fps and logged 97 new underruns.
+The next six seconds added three underruns as the frame rate recovered.
+This run confirms one successful load. Repeat launches remain untested.
+
 ## Alpha 5j All In loading retest
 
 On 2026-12-12 the player reported a loading stall with Alpha 5j installed.
