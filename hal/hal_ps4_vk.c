@@ -226,10 +226,15 @@ static const uint32_t    g_out_rate = 48000u;
 /* Lock-protected 48 kHz stereo PCM ring buffer for SC2 FMOD Ex output */
 static Sc2Pcm g_pcm;
 static int g_pcm_failed;
+uint32_t sc2_ps4_audio_present;
+int sc2_ps4_audio_gameplay;
 
 /* Only the mixer produces PCM. AudioOut may drain the queue between this
  * snapshot and submission, which only creates more headroom. */
 int hal_sc2_mix_frames(uint32_t rate) {
+    /* During loading, sparse guest updates must still advance scheduled
+     * DSP events by elapsed time, even when the playback queue is empty. */
+    if (!__atomic_load_n(&sc2_ps4_audio_gameplay, __ATOMIC_RELAXED)) return -1;
     if (!g_audio_running || rate < 8000 || rate > 96000 ||
         __atomic_load_n(&g_pcm_failed, __ATOMIC_RELAXED)) return -1;
     scePthreadMutexLock(&g_audio_mutex);
@@ -242,18 +247,20 @@ int hal_sc2_mix_frames(uint32_t rate) {
  * snapshot at a time without making rendering or audio wait for log I/O. */
 static struct {
     uint32_t ms, rate, fill, gaps, shortfall, drops, produced, output, max_gap_us;
+    uint32_t frame, gameplay;
     int ready;
 } g_audio_sample;
 
 void hal_sc2_audio_stats_poll(void) {
     if (!__atomic_load_n(&g_audio_sample.ready, __ATOMIC_ACQUIRE)) return;
     extern uint32_t sc2_ps4_clipped_samples;
-    char msg[256];
-    snprintf(msg, sizeof msg, "ms=%u rate=%u queued=%u underruns=%u shortfall_frames=%u dropped=%u produced=%u output=%u max_gap_us=%u clipped_samples=%u",
+    char msg[320];
+    snprintf(msg, sizeof msg, "ms=%u rate=%u queued=%u underruns=%u shortfall_frames=%u dropped=%u produced=%u output=%u max_gap_us=%u clipped_samples=%u frame=%u gameplay=%u",
             g_audio_sample.ms, g_audio_sample.rate, g_audio_sample.fill, g_audio_sample.gaps,
             g_audio_sample.shortfall, g_audio_sample.drops, g_audio_sample.produced,
             g_audio_sample.output, g_audio_sample.max_gap_us,
-            __atomic_load_n(&sc2_ps4_clipped_samples, __ATOMIC_RELAXED));
+            __atomic_load_n(&sc2_ps4_clipped_samples, __ATOMIC_RELAXED),
+            g_audio_sample.frame, g_audio_sample.gameplay);
     __atomic_store_n(&g_audio_sample.ready, 0, __ATOMIC_RELEASE);
     ps4_audio_log(msg);
 }
@@ -340,6 +347,8 @@ static void *ps4_audio_thread_fn(void *arg) {
             if (last_us && now - last_us > max_gap_us) max_gap_us = (uint32_t)(now - last_us);
             last_us = now;
             if (!__atomic_load_n(&g_audio_sample.ready, __ATOMIC_ACQUIRE)) {
+                g_audio_sample.frame = __atomic_load_n(&sc2_ps4_audio_present, __ATOMIC_RELAXED);
+                g_audio_sample.gameplay = __atomic_load_n(&sc2_ps4_audio_gameplay, __ATOMIC_RELAXED);
                 g_audio_sample.ms = (uint32_t)(now / 1000);
                 g_audio_sample.rate = g_pcm.rate;
                 g_audio_sample.fill = g_pcm.write - g_pcm.read;

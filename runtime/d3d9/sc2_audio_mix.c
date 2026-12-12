@@ -1022,7 +1022,7 @@ static uint32_t m_update(CPU *c, const uint32_t *a)
         if (requested >= 0) {
             n = (uint32_t)requested;
         } else {
-            /* Keep callbacks progressing even without a working sound port. */
+            /* Advance the loading clock and support a missing sound port. */
             static uint64_t previous_us;
             uint64_t now = sceKernelGetProcessTime();
             uint64_t elapsed = previous_us ? now - previous_us : 0;

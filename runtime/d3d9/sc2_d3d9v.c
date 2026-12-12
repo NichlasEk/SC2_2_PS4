@@ -3067,6 +3067,10 @@ D3DV_RT_FN(int, d3dv_present)(int id, const char *chemin, double moy[3])
     g_dans_present = 1;   /* passe 10r (v13) : les soumissions de CETTE présentation (relire comprise) peuvent signaler le sémaphore « rendu » */
     V.n_present++;
 #ifdef __PS4__
+    extern uint32_t sc2_ps4_audio_present;
+    extern int sc2_ps4_audio_gameplay;
+    __atomic_store_n(&sc2_ps4_audio_present, (uint32_t)V.n_present, __ATOMIC_RELAXED);
+    __atomic_store_n(&sc2_ps4_audio_gameplay, R.npipe >= 10, __ATOMIC_RELAXED);
     g_ps4_wd_frame = V.n_present;
     g_ps4_wd_phase = "d3dv_present";
 #endif

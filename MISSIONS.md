@@ -6,6 +6,13 @@ Live compatibility & performance tracker for physical PS4 hardware (`sc2_recomp`
 Verification covers the gameplay described in each row. Full playthroughs are
 recorded separately where confirmed.
 
+## Alpha 5j All In loading retest
+
+On 2026-12-12 the player reported a loading stall with Alpha 5j installed.
+Audio production stayed at 167,952 stereo frames from 20.689 to 74.935 s
+while AudioOut continued. There was no new crash entry. The earlier frame
+65 report belongs to Alpha 5h. Retest loading and dialogue on Alpha 5k.
+
 ## Alpha 5h All In loading retest
 
 On 2026-12-12 the installed Alpha 5h package stalled on frame 65 of All In
