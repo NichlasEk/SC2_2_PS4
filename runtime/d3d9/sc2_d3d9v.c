@@ -3137,6 +3137,10 @@ D3DV_RT_FN(int, d3dv_present)(int id, const char *chemin, double moy[3])
         } else {
             r = soumettre();
         }
+        if (V.n_present % 32 == 0 && ps4_audio_sampling()) {
+            extern void hal_sc2_audio_stats_poll(uint32_t now);
+            hal_sc2_audio_stats_poll(now_ms);
+        }
         if (ps4_fps_sampling && (V.n_present == 1 || V.n_present % 250 == 0))
             ps4_fps_sample(V.n_present, sceKernelGetProcessTime());
         if (ps4_debug_enabled) ps4_timing_window(V.n_present, g_ps4_perf.draws);

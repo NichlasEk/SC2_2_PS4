@@ -13,6 +13,7 @@
 __thread const char *ps4_thread_role;
 int ps4_debug_enabled;
 int ps4_fps_sampling;
+static int audio_fd = -1;
 static int debug_fd = -1, sample_fd = -1;
 static volatile sig_atomic_t fatal;
 const char *ps4_campaign_label;
@@ -34,6 +35,20 @@ void ps4_diagnostics_init(void) {
     if (access(SC2_DIAG_ROOT "fps-sample.flag", F_OK) == 0)
         sample_fd = open(SC2_DIAG_ROOT "fps.log", O_WRONLY | O_CREAT | O_TRUNC, 0666);
     ps4_fps_sampling = sample_fd >= 0;
+    int flag = open(SC2_DIAG_ROOT "audio-sample.flag", O_RDONLY);
+    if (flag >= 0 || ps4_debug_enabled) {
+        if (flag >= 0) close(flag);
+        audio_fd = open(SC2_DIAG_ROOT "audio-sample.log", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (audio_fd < 0)
+            audio_fd = open(SC2_DIAG_ROOT "Users/audio-sample.log", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        line(audio_fd, "[audio] boot");
+    }
+}
+
+int ps4_audio_sampling(void) { return audio_fd >= 0; }
+
+void ps4_audio_log(const char *msg) {
+    line(audio_fd, msg);
 }
 
 /* Fault reports survive the next boot. Opening only on failure avoids touching

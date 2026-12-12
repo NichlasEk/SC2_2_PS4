@@ -225,22 +225,22 @@ static const uint32_t    g_out_rate = 48000u;
 
 /* Lock-protected 48 kHz stereo PCM ring buffer for SC2 FMOD Ex output */
 static Sc2Pcm g_pcm;
-static FILE *g_audio_stats;
 static uint32_t g_stats_ms;
 
-/* Called from input polling. Never do diagnostic file I/O on AudioOut. */
-static void audio_stats_poll(uint32_t now) {
-    if (!g_audio_stats || now - g_stats_ms < 5000u) return;
+/* Called by the presenter, independently of controller polling. */
+void hal_sc2_audio_stats_poll(uint32_t now) {
+    if (!g_audio_running || now - g_stats_ms < 5000u) return;
     g_stats_ms = now;
     extern uint32_t sc2_ps4_clipped_samples;
     scePthreadMutexLock(&g_audio_mutex);
     uint32_t fill = g_pcm.write - g_pcm.read, rate = g_pcm.rate;
     uint32_t gaps = g_pcm.underruns, shortfall = g_pcm.missing, drops = g_pcm.dropped;
     scePthreadMutexUnlock(&g_audio_mutex);
-    fprintf(g_audio_stats, "ms=%u rate=%u queued=%u underruns=%u shortfall_frames=%u dropped=%u clipped_samples=%u\n",
+    char msg[192];
+    snprintf(msg, sizeof msg, "ms=%u rate=%u queued=%u underruns=%u shortfall_frames=%u dropped=%u clipped_samples=%u",
             now, rate, fill, gaps, shortfall, drops,
             __atomic_load_n(&sc2_ps4_clipped_samples, __ATOMIC_RELAXED));
-    fflush(g_audio_stats);
+    ps4_audio_log(msg);
 }
 
 static void update_gains(HalAudioBuf *b) {
@@ -350,6 +350,7 @@ static void ps4_audio_init(void) {
     int rc = sceAudioOutInit();
     if (rc < 0 && (unsigned)rc != ORBIS_AUDIO_OUT_ERROR_ALREADY_INIT) {
         snprintf(msg, sizeof(msg), "  [audio-ERR] sceAudioOutInit=0x%x", rc);
+        ps4_audio_log(msg);
         ps4_trace(msg);
         return;
     }
@@ -361,12 +362,14 @@ static void ps4_audio_init(void) {
     }
     if (g_audio_port < 0) {
         snprintf(msg, sizeof(msg), "  [audio-ERR] sceAudioOutOpen=0x%x", g_audio_port);
+        ps4_audio_log(msg);
         ps4_trace(msg);
         return;
     }
     int32_t vols[2] = { 32768, 32768 };
     sceAudioOutSetVolume(g_audio_port, 3, vols);
     if (scePthreadMutexInit(&g_audio_mutex, NULL, "recomp_audio") != 0) {
+        ps4_audio_log("[audio] mutex failed");
         sceAudioOutClose(g_audio_port);
         g_audio_port = -1;
         return;
@@ -375,11 +378,13 @@ static void ps4_audio_init(void) {
     g_audio_stop = 0;
     if (scePthreadCreate(&g_audio_thread, NULL, ps4_audio_thread_fn, NULL, "recomp_audio") == 0) {
         g_audio_running = 1;
-        if (ps4_debug_enabled || access("/data/sc2/audio-sample.flag", F_OK) == 0)
-            g_audio_stats = fopen("/data/sc2/audio-sample.log", "w");
+        g_stats_ms = 0;
         sc2_audio_sortie_definir(hal_sc2_audio_cb, NULL);
         snprintf(msg, sizeof(msg), "  [audio] OK port=%d (48kHz stereo, vol=0dB)", g_audio_port);
+        ps4_audio_log(msg);
         ps4_trace(msg);
+    } else {
+        ps4_audio_log("[audio] thread failed");
     }
 }
 
@@ -410,6 +415,8 @@ int hal_init(int width, int height, const char *title, int headless, const char 
         }
         ps4_trace("  [hal] ps4_audio_init");
         ps4_audio_init();
+    } else {
+        ps4_audio_log("[audio] user unavailable");
     }
 
     ps4_trace("  [hal] skipping software sceVideoOut (using direct Vulkan VkSwapchainKHR)");
@@ -427,10 +434,6 @@ void hal_shutdown(void) {
     sc2_audio_worker_stop();
 #endif
     if (g_audio_running) {
-        if (g_audio_stats) {
-            fclose(g_audio_stats);
-            g_audio_stats = NULL;
-        }
         sc2_audio_sortie_definir(NULL, NULL);
         scePthreadMutexLock(&g_audio_mutex);
         g_audio_stop = 1;
@@ -494,7 +497,6 @@ void hal_poll_input(HalInput *out) {
     if (dt_ms < 8u) return;
     if (dt_ms > 50u) dt_ms = 50u;
     g_last_poll_ms = now;
-    audio_stats_poll(now);
 
     OrbisPadData pad;
     memset(&pad, 0, sizeof(pad));

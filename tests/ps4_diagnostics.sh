@@ -27,6 +27,7 @@ int main(int argc, char **argv) {
     assert(ps4_debug_enabled == atoi(argv[1]));
     assert(ps4_fps_sampling == atoi(argv[2]));
     ps4_trace("routine");
+    if (ps4_audio_sampling()) ps4_audio_log("sample");
     ps4_fps_sample(250, 1000000);
     ps4_fps_sample(500, 6000000);
     if (argc > 4) {
@@ -48,6 +49,13 @@ ${CC:-cc} -std=c11 -Wall -Wextra -Werror -Iruntime "-DSC2_DIAG_ROOT=\"$tmp/\"" \
 cd "$tmp"
 ./diagnostics 0 0
 test ! -e recomp.log && test ! -e fps.log && test ! -e crash.log || exit 1
+test ! -e audio-sample.log
+touch audio-sample.flag
+./diagnostics 0 0
+printf '[audio] boot\nsample\n' > expected
+cmp expected audio-sample.log
+test ! -e recomp.log
+rm audio-sample.flag audio-sample.log
 echo previous >recomp.log
 ./diagnostics 0 0 fatal
 test "$(cat recomp.log)" = previous
