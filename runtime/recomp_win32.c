@@ -1,3 +1,4 @@
+#include "frontend.h"
 #include "recomp_import_handlers.h"
 #include "recomp_cpu.h"
 #include "recomp_hal.h"
@@ -873,7 +874,7 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
             if (disp == 2 || disp == 1) mode = "w+b";
             else mode = "r+b";
         }
-        FILE *fp = fopen(path, mode);
+        FILE *fp = fopen(want_write ? path : frontend_script_path(path), mode);
         if (!fp && want_write && disp == 4) fp = fopen(path, "w+b");
         if (!fp && want_write && disp == 3) {
             recomp_resolve_game_path(wname, path, sizeof(path), 0);

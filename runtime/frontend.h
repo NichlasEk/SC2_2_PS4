@@ -7,3 +7,7 @@ void frontend_set_root(const char *root);
 int frontend_resume(sc2_es_selection_t *pick);
 int frontend_restart(int rematch);
 int sc2_es_rematch(sc2_es_selection_t *pick);
+
+int frontend_prepare_ai(const char *map, int player, int opponent, int difficulty);
+const char *frontend_script_path(const char *path);
+int frontend_ai_map(const char *map);

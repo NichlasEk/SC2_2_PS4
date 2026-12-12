@@ -1,3 +1,4 @@
+#include "../frontend.h"
 #include "sc2_euthersphere.h"
 #include "lobby.h"
 #include "pixel_text.h"
@@ -370,6 +371,62 @@ static int installed(const char *root, const char *file) {
     return 1;
 }
 
+static int skirmish(const char *root) {
+    static const char *levels[] = {"VERY EASY", "EASY", "MEDIUM", "HARD", "VERY HARD"};
+    char maps[64][64], line[80];
+    int count = maps_at(root, maps), cursor = 0;
+    int valid = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!frontend_ai_map(maps[i])) continue;
+        if (valid != i) strcpy(maps[valid], maps[i]);
+        valid++;
+    }
+    count = valid;
+    int values[] = {0, 0, 1, 2}, limits[] = {count, 4, 4, 5};
+    for (int i = 0; i < count; ++i)
+        if (!strcmp(maps[i], "Melee/Simple64_WoL.SC2Map")) values[0] = i;
+    const char *error = count ? "" : "NO CONVERTED MELEE MAPS FOUND";
+    while (!quit) {
+        base("SKIRMISH");
+        const char *map = count ? maps[values[0]] : NULL;
+        snprintf(line, sizeof(line), "%.27s", map ? map + 6 : "NO MAPS");
+        char *ext = strstr(line, ".SC2Map");
+        if (ext) *ext = 0;
+        row(0, cursor == 0, "MAP", line, count > 0);
+        row(1, cursor == 1, "YOUR RACE", races[values[1]], 1);
+        row(2, cursor == 2, "COMPUTER", races[values[2]], 1);
+        row(3, cursor == 3, "DIFFICULTY", levels[values[3]], 1);
+        row(4, cursor == 4, "OFFLINE", "START GAME", count > 0);
+        label(35, 299, 1, error, GOLD);
+        label(35, 330, 1, "UP/DOWN SELECT    LEFT/RIGHT CHANGE    " ACTION " CONFIRM    " BACK " BACK", ICE);
+        int k = frame();
+        if (k == LB_BACK) break;
+        if (k == LB_UP || k == LB_DOWN)
+            cursor = (cursor + (k == LB_UP ? 4 : 1)) % 5;
+        if ((k == LB_LEFT || k == LB_RIGHT) && cursor < 4 && limits[cursor]) {
+            int n = limits[cursor];
+            values[cursor] = (values[cursor] + n + (k == LB_LEFT ? -1 : 1)) % n;
+            if (count) error = "";
+        }
+        if (k == LB_OK && cursor < 4) cursor++;
+        else if (k == LB_OK && map) {
+            int p1 = values[1] == 3 ? (int)(time(NULL) % 3) : values[1];
+            int p2 = values[2] == 3 ? (int)((time(NULL) / 3) % 3) : values[2];
+            if (!frontend_prepare_ai(map, p1, p2, values[3])) {
+                error = "CHECK THE MAP SCRIPT AND TEMP FOLDER";
+                continue;
+            }
+            snprintf(line, sizeof(line), "-run %s", map);
+            if (setenv("SC2_ARGS", line, 1)) return -1;
+            sc2_es_start_ai(p1, p2, values[3]);
+            return 1;
+        }
+        struct timespec delay = {0, 20000000};
+        nanosleep(&delay, NULL);
+    }
+    return 0;
+}
+
 static int campaign(const char *root, const uint32_t *background) {
     int available[SC2_BUILTIN_MAP_COUNT], count = 0, pos = 0;
     int archive = installed(root, "Campaigns/Liberty.SC2Campaign/Base.SC2Maps");
@@ -459,23 +516,23 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
         label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 04", SEA);
         label(40, 70, 4, "STARCRAFT II", ICE);
         label(42, 113, 2, "WINGS OF LIBERTY", BLUE);
-        for (int i = 0; i < 3; i++) {
-            int y = 141 + i * 54;
-            box(40, y, 296, 49, selected == i ? RGB(16, 71, 99) : RGB(9, 29, 48));
+        for (int i = 0; i < 4; i++) {
+            int y = 135 + i * 40;
+            box(40, y, 296, 37, selected == i ? RGB(16, 71, 99) : RGB(9, 29, 48));
             if (selected == i)
-                box(40, y, 4, 49, SEA);
-            label(57, y + 10, 2,
-                  i == 2 ? "CO-OP"
+                box(40, y, 4, 37, SEA);
+            label(57, y + 4, 2,
+                  i == 3 ? "SKIRMISH" : i == 2 ? "CO-OP"
                   : i    ? "MULTIPLAYER"
                          : "CAMPAIGN",
                   selected == i ? ICE : DIM);
-            label(57, y + 33, 1,
-                  i == 2 ? "SHARED CAMPAIGN    /    PLAY OR WATCH"
+            label(57, y + 24, 1,
+                  i == 3 ? "OFFLINE    /    VS COMPUTER" : i == 2 ? "SHARED CAMPAIGN    /    PLAY OR WATCH"
                   : i    ? "1V1    /    ROOM CODE OR OPEN MATCH"
                          : "SINGLE PLAYER    /    MISSION SELECT",
                   selected == i ? SEA : DIM);
             if (selected == i)
-                label(308, y + 17, 2, ">", SEA);
+                label(308, y + 11, 2, ">", SEA);
         }
         if (*notice) label(41, 297, 1, notice, GOLD);
         box(40, 305, 560, 1, RGB(54, 91, 117));
@@ -487,7 +544,7 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
         if (k == LB_BACK)
             break;
         if (k == LB_UP || k == LB_DOWN)
-            selected = (selected + (k == LB_UP ? 2 : 1)) % 3;
+            selected = (selected + (k == LB_UP ? 3 : 1)) % 4;
         if (music && (k == LB_LEFT || k == LB_RIGHT)) {
             sound = !sound;
             if (sound)
@@ -496,7 +553,7 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
                 hal_audio_stop(music);
         }
         if (k == LB_OK)
-            result = selected ? multiplayer(root, selected == 2) : campaign(root, background);
+            result = selected == 3 ? skirmish(root) : selected ? multiplayer(root, selected == 2) : campaign(root, background);
         struct timespec delay = {0, 20000000};
         nanosleep(&delay, NULL);
     }

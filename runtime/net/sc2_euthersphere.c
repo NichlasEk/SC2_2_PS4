@@ -338,6 +338,18 @@ void sc2_es_start_offline(void) {
     g_es_env_mode = g_es_env_race = -1;
 }
 
+static int ai_difficulty = -1;
+static uint8_t ai_race = 1;
+
+void sc2_es_start_ai(int race, int opponent, int difficulty) {
+    sc2_es_start_offline();
+    g_es_match_mode = ES_MATCH_MELEE_1V1;
+    g_es_local_race = race;
+    g_es_random_seed = (uint32_t)time(NULL);
+    ai_race = opponent;
+    ai_difficulty = difficulty;
+}
+
 void sc2_es_init(void) {
     if (g_es_inited) return;
     g_es_inited = 1;
@@ -1227,7 +1239,7 @@ void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) {
     if (launch_cfg < 0x10000u || launch_cfg + 0x420u > cpu->mem_size) return;
 
     uint8_t raw_p1 = (g_es_room_players >= 1u) ? g_es_peers[0].race : g_es_local_race;
-    uint8_t raw_p2 = (g_es_room_players >= 2u) ? g_es_peers[1].race : 1u;
+    uint8_t raw_p2 = (g_es_room_players >= 2u) ? g_es_peers[1].race : ai_race;
     uint8_t r1 = resolve_lobby_race(raw_p1, 0x11111111u);
     uint8_t r2 = resolve_lobby_race(raw_p2, 0x9E3779B9u);
 
@@ -1236,6 +1248,7 @@ void sc2_es_prepare_skirmish_launch(struct RecompCpu *cpu) {
     mem_w32(cpu, launch_cfg + 1024u, flags | 0x18u);
     mem_w8(cpu, launch_cfg + 1037u, r1);
     mem_w8(cpu, launch_cfg + 1044u, r2);
+    if (ai_difficulty >= 0) mem_w8(cpu, launch_cfg + 1045u, ai_difficulty);
     /* Ensure Slot 1 (Player 2) is populated by fn_00b17df0 */
     if (mem_r32(cpu, launch_cfg + 1040u) < 1u) {
         mem_w32(cpu, launch_cfg + 1040u, 1u);
