@@ -56,7 +56,17 @@ make -C opengnm -j"$jobs" CC=clang lib
             "$gen" packets_h > "src/amd/common/amd_cp_packets_$gen.h"
     done
 )
+# The upstream Makefile expands source wildcards when it reads the rules.
+# Generate NIR, SPIR-V and ACO sources before it enumerates library objects.
+# The two spirv_info targets share a generator that writes both files.
+make -C opengnm-psbc -j1 CONFIG=config.orbis.mak generated
 make -C opengnm-psbc -j"$jobs" CONFIG=config.orbis.mak ARCHFLAGS="-fPIC -D_GNU_SOURCE -DBLAKE3_NO_SSE2 -DBLAKE3_NO_SSE41 -DBLAKE3_NO_AVX2 -DBLAKE3_NO_AVX512" libpsbc
+# Check the host link before spending time processing the player's DVD.
+c++ -Iopengnm-psbc/libpsbc -x c++ - -x none opengnm-psbc/libpsbc.a -pthread -lm -o /dev/null <<'CPP'
+#include "psbc_compile.h"
+auto compile_shader = &psbc_compile_shader;
+int main() { return compile_shader == nullptr; }
+CPP
 make -C opengnm-psbc -f Makefile.orbis -j"$jobs" libpsbc
 make -C vulkan-ps4 -f Makefile.orbis -j"$jobs" libvulkan_ps4.a
 echo "Ready in $dest"

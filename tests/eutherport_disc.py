@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "eutherport"))
 import disc
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/eutherport-installer"))
+import dvd_job
 
 
 class DVDTest(unittest.TestCase):
@@ -19,6 +21,23 @@ class DVDTest(unittest.TestCase):
         mock = patch.multiple(disc, SIZE=4, TOME_SHA=sha256(b"disc").hexdigest())
         mock.start()
         self.addCleanup(mock.stop)
+
+    def test_windows_selection(self):
+        path = r"D:\A & B\StarCraft's DVD.iso"
+        reader = self.root / "reader"
+        reader.write_text("#!/bin/sh\nprintf disc")
+        reader.chmod(0o700)
+        with patch.object(disc, "BASE", self.root), patch.object(dvd_job, "worker") as worker:
+            worker.side_effect = lambda ctx, tome: self.assertEqual(tome.read_bytes(), b"disc")
+            dvd_job.windows_import(path, str(reader))
+            worker.assert_called_once()
+            self.assertFalse(worker.call_args.args[1].exists())
+            worker.reset_mock()
+            reader.write_text("#!/bin/sh\nprintf nope")
+            dvd_job.windows_import(path, str(reader))
+            worker.assert_not_called()
+            self.assertFalse(dvd_job.status()["ready"])
+            self.assertIn("Unexpected DVD", dvd_job.status()["error"])
 
     def test_exact_extent(self):
         src = BytesIO(b"disctail")

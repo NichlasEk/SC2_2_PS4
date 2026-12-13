@@ -7,6 +7,11 @@ ImageMagick. [compose_sc2.py](eutherport/assets/compose_sc2.py) synthesizes
 the samples and writes all three tracker modules. No gameplay captures
 are part of this archive.
 
+The Windows 1.1 preview ZIP wraps the source archive with launchers.
+[Windows setup](eutherport/windows/toolchain.sh) downloads OpenOrbis 0.5.4,
+[glslang](https://github.com/KhronosGroup/glslang) 16.6.0 and Debian's
+libssl1.1 package for local use. These downloads are separate from the ZIP.
+
 ## Included third-party code and notices
 
 - SC2-Android-Recomp contributors, [MIT notice](runtime/d3d9/LICENSE-MIT-sc2-android-recomp.txt).

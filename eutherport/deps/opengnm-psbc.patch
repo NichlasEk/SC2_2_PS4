@@ -47,7 +47,7 @@ index 8c44223..0d1d405 100644
 +
 +libpsbc/psbc_compile.orbis.o: libpsbc/psbc_compile.h
 diff --git a/libpsbc/psbc_compile.c b/libpsbc/psbc_compile.c
-index bacbc6a..7370b35 100644
+index bacbc6a..bf23654 100644
 --- a/libpsbc/psbc_compile.c
 +++ b/libpsbc/psbc_compile.c
 @@ -225,6 +225,8 @@ static PsbcResult buildshaderbinary(
@@ -386,7 +386,7 @@ index bacbc6a..7370b35 100644
 +     * Without it ACO drops all varyings even though the PSB lists semantics.
 +     */
 +    if (mesa_stage == MESA_SHADER_VERTEX && gfxlevel <= GFX8) {
-+        struct radv_shader_stage linked[MESA_SHADER_STAGES] = {0};
++        struct radv_shader_stage linked[MESA_SHADER_MESH_STAGES] = {0};
 +        stage.nir = nir;
 +        linked[mesa_stage] = stage;
 +        radv_nir_shader_info_link(&compiler_info, &gfx_state, linked);

@@ -6,11 +6,27 @@ Du behöver din egen ISO av **Wings of Liberty 1.0, USA, enUS** på
 7 506 198 528 byte. Kampanjen och co-op använder banorna på skivan.
 För 1v1 och Skirmish behöver du även Melee-kartor.
 
+## Windows 11 x64 med WSL 2
+
+Windows-versionen är en förhandsversion. Ett återupptaget DVD-bygge
+klarade kontrollen av alla 42 filer. Ett nytt test från tom byggkatalog
+återstår. Windows-versionen ingår inte i Linux-arkivet 1.0. Packa upp hela Windows-zippen. Avsätt 60 GB
+på disken där Ubuntu ligger, utöver ISO-filen. Om du saknar Ubuntu 24.04
+i WSL 2, kör `Enable-WSL.cmd` som administratör. Starta om vid behov och
+öppna Ubuntu 24.04 från Start för att skapa ett konto.
+
+Dubbelklicka på `Install.cmd` som vanlig användare. Välj din egen ISO av
+US Wings of Liberty 1.0 i Windows filväljare. Ange lösenordet för Ubuntu
+om du blir tillfrågad. Låt fönstret vara öppet och enheten ansluten.
+Om Firefox inte öppnas automatiskt, kopiera den lokala adressen dit.
+Vänta på verifieringen och ange sedan adressen till din PS4. Överföringen
+börjar när du klickar på **Install to PS4**.
+
 ## Från skiva till konsol
 
 1. Hämta Linux-arkivet och packa upp det. Du behöver en Linux-dator med
    x86-64, minst 45 GB ledigt, Firefox och [byggverktygen](../eutherport/README.md#linux-requirements)
-   inklusive OpenOrbis. Windows 11 kan överföra ett färdigt lokalt bygge.
+   inklusive OpenOrbis.
 2. Öppna en terminal i den uppackade mappen. Kör `./install.sh`. Verktyget
    hämtar och bygger beroenden vid första starten. Låt terminalen vara öppen.
 3. I Firefox väljer du **Install from DVD** och din ISO. Tryck Ctrl+L om

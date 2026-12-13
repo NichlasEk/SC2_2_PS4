@@ -157,7 +157,7 @@ def main():
     parser.add_argument("--maps", type=Path, help="Folder containing the original Simple and Flat maps")
     parser.add_argument("--stack", type=Path, default=os.environ.get("PS4_STACK"))
     parser.add_argument("--provisioner", type=Path, default=os.environ.get("EUTHERPORT_ROOT"))
-    parser.add_argument("-j", type=int, default=min(6, os.cpu_count() or 1))
+    parser.add_argument("-j", type=int, default=os.environ.get("SC2_JOBS", min(6, os.cpu_count() or 1)))
     parser.add_argument("--check", action="store_true", help="Only check the player files and dependencies")
     args = parser.parse_args()
     if args.j < 1:

@@ -187,3 +187,98 @@ python3 tests/eutherport_private_iso.py "/path/to/US-DVD.iso" --public --resume 
     --kit build-ps4/eutherport-iso/release
 python3 tests/eutherport_public_package.py "/path/to/extracted/uroot"
 ```
+
+## Windows 11 preview, 2026-12-13
+
+The Windows ZIP was built on Arch Linux. Wine ran Install.cmd from a
+directory with spaces. A mock wsl.exe recorded the Ubuntu-24.04 distribution,
+quoted directory and Bash command. This test ends at the WSL invocation.
+
+The Linux checks covered the following stages.
+
+- The source audit checked the installer assets and excluded game binaries.
+  The Windows archive test checked extraction, cache reuse and rejection of
+  a damaged source archive.
+- A clean build fetched the pinned PS4 dependencies and compiled StormLib.
+  With WSL identity and installed Ubuntu packages simulated and the build
+  stack supplied, the extracted installer started its loopback server.
+  Firefox rejected a small invalid ISO. The FTP tests used a mock endpoint.
+- OpenOrbis 0.5.4 built and validated a local test package from an existing
+  eboot. The loader trace confirmed that PkgTool.Core used the extracted
+  Debian libssl1.1. The Linux test extracted the deb with bsdtar.
+- The pinned glslang build translated all 75,798 shaders from the local
+  cache. Both PS4 SPIR-V packs matched the expected SHA-256 values.
+  The local libpsbc stack compiled 71,597 unique GCN entries without errors.
+  The full GCN pack matched its reference SHA-256.
+
+### Windows 11 Enterprise evaluation in QEMU/KVM
+
+The first ZIP was extracted on Windows build 26300.9457. Enable-WSL.cmd
+installed WSL 3.0.5 and enabled VirtualMachinePlatform. After the requested
+restart, a second run installed Ubuntu 24.04 LTS. Windows reported
+Ubuntu-24.04 running as version 2. Install.cmd verified source.tar.gz,
+extracted the project into the Linux home directory and reached the
+Ubuntu package installation prompt. The revised Enable-WSL.cmd explains
+the second run. The build scripts were unchanged.
+
+Ubuntu installed the apt packages. Setup verified the SDK, built glslang
+and started compiling OpenGNM dependencies. The Windows guest stopped
+with HYPERVISOR_ERROR (0x20001) during libpsbc compilation. Host SATA
+timeouts were logged around the same time. The cause remains unconfirmed.
+
+The revised shader pack scripts were tested separately on Linux with
+a 3 GiB memory limit and no swap. Both SPIR-V packs and the GCN pack
+matched the reference files byte for byte. SC2_JOBS now controls the
+game build and shader workers as well as dependency builds.
+
+After moving the VM to a separate drive, Windows 11 build 26300.10251
+ran the revised 1.1 preview from a fresh extraction. ZIP SHA-256 was
+`86c643d7549d5bfe27b93c3b64aaacb566547959f4bb80abbbbe77aa0a442852`.
+The existing Ubuntu instance completed the dependency and DVD reader
+builds. Windows Firefox reached the installer on 127.0.0.1:8787 and
+read the US ISO from the Windows DVD drive. WSL received the complete
+archive, verified its SHA-256 and repacked and verified all 39 game
+files. All 75,798 SPIR-V shaders compiled and both patched packs
+matched the expected hashes.
+
+The GCN compiler link then failed with undefined nir_intrinsic_infos.
+The host libpsbc.a lacked nir_intrinsics.o. On a clean checkout the
+upstream Makefile expands source wildcards before generating those files.
+Run the generated target separately and test the host link before
+opening the DVD page. Two clean Linux builds verified the build order,
+including one with the new link check. The WSL retry rebuilt the host
+library in the existing workspace and reused the validated SPIR-V files.
+
+The first 10,000 GCN programs then showed 82 failures under WSL. A
+smaller diagnostic with the first 1,000 SPIR-V entries produced eight
+worker failures on WSL and zero on Linux. RADV reads the mesh stage
+while linking standalone vertex shaders. The patched compiler now
+allocates the full mesh stage array. The repeated WSL diagnostic passed
+1,000/1,000 and matched the Linux diagnostic SHA-256
+`87f48ae99cc622215f2855a4093b124530e22efd75b1cf9612b39820f9e13843`.
+The diagnostic used sequential test IDs and no raw LUT lookup.
+
+With the corrected compiler a fresh Linux build reproduced the reference
+GCN pack byte for byte. The resumed WSL run compiled 71,597 unique GCN
+programs with zero failures, verified all three graphics packs and
+completed all 99 game build steps. Both the local game and paired
+installer packages were created. disc.verify_release passed all 42 files.
+Windows Firefox handled the ISO input. After the fixes the remaining
+steps ran from the WSL terminal using cached disc data. A clean run of
+the revised ZIP and physical console validation remain pending.
+
+### Windows DVD selection and transfer checks
+
+The resumed Windows build's game PKG was sent separately via the FTP
+worker and read back with SHA-256
+`663f32e79f4e2e2cd59f449b9cf641cadfe383dfc5ee64415f15517cd15ae34c`.
+This confirmed delivery only.
+
+Install.cmd now opens a Windows ISO picker before WSL setup. In the
+Windows 11 VM the optical drive was absent from /mnt. Windows streamed
+the selected ISO's archive to WSL, which verified the disc hash.
+Firefox opened automatically. The test workspace reused the previously
+built dependencies and release. All 42 files passed verification, the
+FTP connection test passed, and the Firefox dry run completed 42/42.
+No files were sent during that simulation. The final UI hides the
+secondary ISO input while processing and after verification.

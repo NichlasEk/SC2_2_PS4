@@ -4,7 +4,9 @@
 
 Play the *Wings of Liberty* campaign with a controller, share command of an army in co-op, or face a friend in 1v1. This experimental port uses static recompilation of Base15405. PS4 and Linux clients can play together through [EutherSphere](https://github.com/NichlasEk/EutherSphere).
 
-**[Download EutherPort 1.0](https://github.com/NichlasEk/SC2_2_PS4/releases/tag/v1.0.0)** · [Installation](eutherport/README.md) · [Network guide](ONLINE.md) · [Melee maps](MELEE_MAPS.md) · [Campaign tests](MISSIONS.md)
+**[Download EutherPort 1.0 for Linux](https://github.com/NichlasEk/SC2_2_PS4/releases/tag/v1.0.0)** · [Installation](eutherport/README.md) · [Network guide](ONLINE.md) · [Melee maps](MELEE_MAPS.md) · [Campaign tests](MISSIONS.md)
+
+**[Windows 11 x64 preview](eutherport/README.md#windows-11-preview)** · EutherPort 1.1 uses Ubuntu 24.04 on WSL 2. The linked guide covers setup and building the Windows ZIP from source.
 
 ## PS4 screenshots
 
@@ -21,10 +23,14 @@ Both screenshots were captured on the host PS4 during a match between two consol
 
 Bring your own **US Wings of Liberty 1.0 DVD ISO** (enUS, 7,506,198,528 bytes). The game, shaders and maps are built locally. The current Battle.net client and other disc editions are unsupported. Version 1.0 covers the installer. The game port and online service remain experimental. See the [distribution inventory and notices](THIRD_PARTY_NOTICES.md).
 
+**Windows 11** — Extract the Windows preview ZIP. If needed, run `Enable-WSL.cmd` as administrator and finish Ubuntu setup. Double-click `Install.cmd` and choose your ISO in the Windows file picker. Keep the console open while Firefox shows progress. After verification, continue at step 3 below.
+
+**Linux** — Start at step 1.
+
 1. Extract the **Linux installer** on a Linux x86-64 PC. Install the [build requirements](eutherport/README.md#linux-requirements), including OpenOrbis. Allow at least 45 GB of free space.
 2. Run `./install.sh` from the extracted directory. The first run downloads and builds the pinned dependencies. In Firefox choose **Install from DVD** and select your ISO. Keep the terminal open. Build time depends on the CPU, RAM and drive.
 3. For an FTP install, close the game, enable GoldHEN FTP on a trusted LAN, enter the console address and select **Install to PS4**. Install `StarCraft2-PS4-Local.pkg` in GoldHEN Package Installer.
-4. For a USB and browser install without FTP, follow [the PS4 receiver instructions](eutherport/README.md#without-ftp). Your Linux build creates the PS4 receiver and game package locally.
+4. For a USB and browser install without FTP, follow [the PS4 receiver instructions](eutherport/README.md#without-ftp). The installer creates the PS4 receiver and game package locally.
 
 Campaign and co-op use the DVD missions. **1v1 and Skirmish need [additional Melee maps](MELEE_MAPS.md)**. For your first match, try Simple64_WoL. Use matching builds and maps on all machines.
 

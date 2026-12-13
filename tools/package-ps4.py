@@ -49,6 +49,9 @@ def package(eboot: Path, extra_files: dict, args, output: str, *, dist=None) -> 
 
     files: list[str] = []
     env = os.environ.copy()
+    if libs := env.get("EUTHERPORT_PKG_LIB"):
+        env["LD_LIBRARY_PATH"] = libs
+        env["DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] = "1"
     extract_dir = recomp_dir / "build-ps4/.dotnet-extract"
     extract_dir.mkdir(parents=True, exist_ok=True)
     env["DOTNET_BUNDLE_EXTRACT_BASE_DIR"] = str(extract_dir)

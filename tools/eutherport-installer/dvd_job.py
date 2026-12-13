@@ -1,5 +1,7 @@
 """One loopback-only DVD build per installer process."""
-from pathlib import Path
+from contextlib import nullcontext
+import os
+from pathlib import Path, PureWindowsPath
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,54 @@ def status():
 def update(**fields):
     with lock:
         state.update(fields)
+
+
+# Optical and removable Windows drives need not be mounted in WSL.
+# Keep the full path out of command text and the HTTP API.
+WINDOWS_READ = """
+$ErrorActionPreference = 'Stop'
+$file = [IO.File]::OpenRead($env:EP_SELECTED)
+try {
+    if ($file.Length -ne DISC_SIZE) { throw 'Unexpected DVD size' }
+    $file.Position = DISC_START
+    $remaining = DISC_BYTES
+    $out = [Console]::OpenStandardOutput()
+    $buf = New-Object byte[] 1048576
+    while ($remaining -gt 0) {
+        $n = $file.Read($buf, 0, [int][Math]::Min([long]$buf.Length, $remaining))
+        if (!$n) { throw 'Incomplete DVD' }
+        $out.Write($buf, 0, $n)
+        $remaining -= $n
+    }
+    $out.Flush()
+} finally { $file.Dispose() }
+"""
+
+
+def start_iso(path, reader):
+    """Import the Windows launcher's selection through the normal DVD job."""
+    name = PureWindowsPath(path).name
+    update(running=True, ready=False, message=f"Reading {name}", error="")
+    threading.Thread(target=windows_import, args=(path, reader)).start()
+
+
+def windows_import(path, reader):
+    name = PureWindowsPath(path).name
+    script = (WINDOWS_READ.replace("DISC_SIZE", str(disc.DISC_SIZE))
+              .replace("DISC_START", str(disc.START)).replace("DISC_BYTES", str(disc.SIZE)))
+    env = dict(os.environ, EP_SELECTED=path, WSLENV="EP_SELECTED")
+    try:
+        disc.BASE.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(dir=disc.BASE) as tmp:
+            tome = Path(tmp) / "Installer Tome 1.MPQE"
+            with subprocess.Popen([reader, "-NoProfile", "-NonInteractive", "-Command", script],
+                                  env=env, stdout=subprocess.PIPE) as proc:
+                disc.receive(proc.stdout, tome, lambda line: update(message=f"{name} · {line}"))
+                if proc.wait():
+                    raise RuntimeError("Cannot read the selected ISO. Select it again in Firefox.")
+            worker(nullcontext(), tome)
+    except Exception as exc:
+        update(running=False, ready=False, error=str(exc))
 
 
 def worker(tmp, tome):

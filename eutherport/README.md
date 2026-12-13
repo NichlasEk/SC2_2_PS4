@@ -7,6 +7,30 @@ EutherPort 1.0 builds your PS4 files on a Linux PC from one
 Use a fresh extraction of the Linux installer. The first run downloads
 source dependencies. All game data stays on your machines. The [Linux archive](../THIRD_PARTY_NOTICES.md) builds the PS4 packages locally.
 
+### Windows 11 preview
+
+EutherPort 1.1 preview runs the DVD build in Ubuntu 24.04 on WSL 2.
+A resumed Windows build produced both packages and verified all 42 local
+files. A clean run of the revised ZIP is pending.
+The published Linux 1.0 archive does not contain this preview.
+
+1. Extract the entire Windows preview ZIP. Allow 60 GB free on the Windows
+   drive hosting Ubuntu plus space for your original ISO.
+2. If needed, run **Enable-WSL.cmd** as administrator, restart if requested,
+   then open Ubuntu 24.04 once and create a user. See the
+   [Microsoft WSL guide](https://learn.microsoft.com/windows/wsl/install).
+3. Double-click **Install.cmd** as your regular user. Choose your own US DVD
+   ISO in the Windows file picker. Setup installs Ubuntu
+   build packages with sudo and prepares a local SDK and shader compiler.
+   Enter your Ubuntu password when prompted. Keep the console open.
+4. Wait for verification in Firefox. If it does not open, use the printed
+   local address. Follow the FTP steps below.
+
+See [Windows setup and USB access](windows/README.txt). To build the ZIP
+on Linux from a Git revision containing these files, run
+`bash eutherport/windows/package.sh` with Git, Python, zip and unzip installed.
+The ZIP and SHA-256 file appear in `build-ps4/dist/`.
+
 ### Linux requirements
 
 Use Linux x86-64, Python 3.11 or newer with Mako and PyYAML, Git, Bash,

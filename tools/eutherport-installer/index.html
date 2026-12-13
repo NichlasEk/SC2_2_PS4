@@ -639,6 +639,7 @@ function showDVD(message, busy, ready = false) {
   element("folderOptions").hidden = true;
   element("dvdReset").hidden = busy;
   element("dvdFile").disabled = busy;
+  element("dvdFile").hidden = busy || ready;
   element("btnStart").disabled = element("btnDryRun").disabled = !ready;
 }
 async function followDVD() {
@@ -656,12 +657,13 @@ async function followDVD() {
 }
 // Reconnect to a running build after a reload without selecting the disc again.
 fetch("/api/dvd").then(r => r.json()).then(status => {
-  if (!dvdMode && (status.running || status.ready)) followDVD();
+  if (!dvdMode && (status.running || status.ready || status.error)) followDVD();
 }).catch(() => {});
 element("dvdReset").onclick = () => {
   dvdMode = dvdReady = false;
   element("folderOptions").hidden = false;
   element("dvdFile").value = "";
+  element("dvdFile").hidden = false;
   element("dvdReset").hidden = true;
   element("dvdStatus").textContent = "Choose your US Wings of Liberty 1.0 DVD image.";
 };

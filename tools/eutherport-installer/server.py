@@ -512,7 +512,14 @@ def main():
     print(f"  EutherPort Installer — StarCraft II PS4")
     print(f"  Open in browser: {url}", flush=True)
     print(f"=======================================================")
-    if os.environ.get("EUTHERPORT_NO_BROWSER") != "1":
+    if not args.release and os.environ.get("EP_DVD"):
+        dvd_job.start_iso(os.environ["EP_DVD"], os.environ["EP_READER"])
+    if os.environ.get("EP_FIREFOX"):
+        try:
+            subprocess.Popen([os.environ["EP_FIREFOX"], url])
+        except OSError:
+            print(f"Open Windows Firefox at {url}", flush=True)
+    elif os.environ.get("EUTHERPORT_NO_BROWSER") != "1":
         threading.Timer(0.6, lambda: subprocess.Popen(["firefox", url])).start()
     try:
         httpd.serve_forever()

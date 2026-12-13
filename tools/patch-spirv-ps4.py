@@ -6,6 +6,7 @@
    their sample coordinates) since libpsbc PS4 standalone ABI only supports 2D
    fragment samplers.
 """
+import mmap
 import struct
 import sys
 
@@ -132,7 +133,11 @@ def main():
     src = sys.argv[1] if len(sys.argv) > 1 else "extracted/sc2-spirv.pak"
     dst = sys.argv[2] if len(sys.argv) > 2 else "extracted/sc2-spirv-ps4.pak"
 
-    data = open(src, "rb").read()
+    with open(src, "rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        patch_pack(data, dst)
+
+
+def patch_pack(data, dst):
     magic, ver, n, off_idx, taille = struct.unpack("<8sIIQQ", data[:32])
     assert magic == SPV_PACK_MAGIC and ver == 1 and off_idx == 64
 
@@ -173,19 +178,16 @@ def main():
         struct.pack_into("<QBBHIIIQ", ent, 0, h, ps, nent, nconst, len(p1) // 4, len(p2) // 4, 0, new_off)
         new_entries.append(bytes(ent))
 
-    out = bytearray()
     pad_idx = base_off - (64 + n * SPV_PACK_ENTREE)
     total_size = base_off + len(blobs)
     hdr = bytearray(64)
     struct.pack_into("<8sIIQQ", hdr, 0, SPV_PACK_MAGIC, 1, n, 64, total_size)
-    out.extend(hdr)
-    for ent in new_entries:
-        out.extend(ent)
-    out.extend(b"\x00" * pad_idx)
-    out.extend(blobs)
-
-    assert len(out) == total_size
-    open(dst, "wb").write(out)
+    with open(dst, "wb") as out:
+        out.write(hdr)
+        out.writelines(new_entries)
+        out.write(b"\x00" * pad_idx)
+        out.write(blobs)
+        assert out.tell() == total_size
     print(f"Patched {patched_pc}/{n} PushConstant, {patched_dim} 3D/Cube->2D -> {dst} ({total_size} bytes)")
 
 

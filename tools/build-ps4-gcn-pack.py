@@ -9,6 +9,7 @@ Usage:
 """
 import argparse
 import hashlib
+import mmap
 import os
 import struct
 import subprocess
@@ -245,7 +246,8 @@ def main():
     else:
         dim3d_keys = {0xde936e96f6262a87}
         print("[gcn-pack] Warning: --raw-pak not found, only patching Mar Sara LUT de936e96f6262a87", flush=True)
-    data = args.in_pak.read_bytes()
+    with args.in_pak.open("rb") as stream:
+        data = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ)
     magic, version, count, index, length = struct.unpack_from("<8sIIQQ", data)
     if (magic, version, index, length) != (b"SC2SPV01", 1, 64, len(data)):
         raise ValueError(f"Invalid SC2SPV01 pack: {args.in_pak}")
@@ -270,7 +272,7 @@ def main():
             if ps not in (0, 1) or shadows:
                 continue
             stage, uniforms, textures = (5, 0x8002, 0x7FFC) if ps else (1, 0x8001, 0)
-            src = data[offset : offset + 4 * words]
+            src = memoryview(data)[offset : offset + 4 * words]
             if len(src) != 4 * words or src[:4] != b"\x03\x02\x23\x07":
                 continue
             spv_hash = hashes[i]
@@ -279,6 +281,7 @@ def main():
                 continue
             seen.add(k)
             if key in dim3d_keys:
+                src = bytes(src)
                 compiled_src = neutral_grade(src)
                 if compiled_src is not src:
                     lut_patched += 1
