@@ -132,7 +132,7 @@ def tls_relay(stack, work, port):
     return relay
 
 
-def run(work, stack, online, public=False):
+def run(work, stack, online, public=False, quick=False, watch=False):
     port = 31000 + os.getpid() % 10000
     if public:
         port = 24811
@@ -150,6 +150,7 @@ def run(work, stack, online, public=False):
     host = Client(stack, work, "Host", port, private=public)
     guest = Client(stack, work, "Guest", port, private=online or public)
     players = [host, guest]
+    watcher = Client(stack, work, "Visitor", port) if watch else None
     if relay.poll() is not None:
         raise RuntimeError("Test relay exited during startup")
     time.sleep(.6)
@@ -157,11 +158,21 @@ def run(work, stack, online, public=False):
         client.keys("Down", "Return")
     if online:
         host.keys("n")  # Same discovery route as Square on the console.
+    if quick:
+        host.keys("Left")
+    if watcher:
+        host.keys(*(["Right"] * 4))
     host.keys("Up", "Return")
     if online:
         host.wait(r"Connecting to [0-9.]+:24810 ")
     code, = host.wait(r"CODE (\d{4})")
-    guest.keys("Right", "Down", "Down", "Right", "Down", "Return", *code, "Return")
+    if watcher:
+        watcher.keys("Down","Return","Left","Left","Left","Down","Down","Return",*code,"Return")
+        watcher.wait(r"Room #")
+    if quick:
+        guest.keys("Left", "Up", "Return")
+    else:
+        guest.keys("Right", "Down", "Down", "Right", "Down", "Return", *code, "Return")
 
     rooms = set()
     for game in range(3):
@@ -192,6 +203,11 @@ def run(work, stack, online, public=False):
             raise RuntimeError("Turn 100 input digest mismatch")
         print(f"Game {game+1}/3, room #{room}, turn 100, digest {ticks[0][0]} OK", flush=True)
 
+        if watcher and game == 0:
+            assert watcher.wait(r"Synced tick=100 inputs=([0-9a-f]{8})") == ticks[0]
+            print("Watcher matched turn 100", flush=True)
+            stop(watcher.process)
+            return
         if public and game == 0:
             began = time.monotonic()
             later = [p.wait(r"Synced tick=400 inputs=([0-9a-f]{8})", seconds=80) for p in players]
@@ -216,9 +232,12 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--public", action="store_true", help="Run two local clients through the live apothictech.se WSS relay")
     mode.add_argument("--online", action="store_true", help="Use a temporary TLS relay and both Alpha 5 bridges")
+    routes = parser.add_mutually_exclusive_group()
+    routes.add_argument("--watch", action="store_true")
+    routes.add_argument("--quick", action="store_true")
     args = parser.parse_args()
     for path in (GAME, RELAY, PACK, DATA / "Maps/Melee/Simple64_WoL.SC2Map/MapInfo"):
         if not path.is_file():
             raise SystemExit(f"Missing test prerequisite: {path}")
     with tempfile.TemporaryDirectory(prefix="sc2-rematch-") as directory, ExitStack() as stack:
-        run(Path(directory), stack, args.online, args.public)
+        run(Path(directory), stack, args.online, args.public, args.quick, args.watch)

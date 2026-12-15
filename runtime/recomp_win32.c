@@ -1,5 +1,7 @@
 #include "guest_mutex.h"
 #include "frontend.h"
+#include "chrono_icon.h"
+#include "load_failure.h"
 #include "recomp_import_handlers.h"
 #include "recomp_cpu.h"
 #include "recomp_hal.h"
@@ -151,6 +153,9 @@ int recomp_resolve_game_path(const char *win_path, char *out, size_t out_sz, int
 #define MAX_OPEN_FILES 128
 #define FILE_HANDLE_BASE 0x30000001u
 typedef struct OpenFile {
+    ChronoIndex *chrono;
+    int error_log;
+    unsigned actor_match;
     FILE    *fp;
     uint8_t *mem;
     size_t   size;
@@ -282,7 +287,7 @@ static size_t fcache_read_locked(FILE *fp, uint32_t gen, uint64_t fsize, uint64_
 }
 #endif
 
-static uint32_t alloc_file_handle(FILE *fp, int allow_cache) {
+static uint32_t alloc_file_handle(FILE *fp, int allow_cache, int core_assets, int error_log) {
     pthread_mutex_lock(&g_files_mtx);
 #ifdef __PS4__
     fcache_init();
@@ -290,6 +295,9 @@ static uint32_t alloc_file_handle(FILE *fp, int allow_cache) {
     for (uint32_t i = 0; i < MAX_OPEN_FILES; ++i) {
         if (!g_files[i].fp && !g_files[i].mem) {
             g_files[i].fp = fp;
+            g_files[i].error_log = error_log;
+            g_files[i].actor_match = 0;
+            g_files[i].chrono = core_assets ? chrono_index(fp) : NULL;
             g_files[i].mem = NULL;
             g_files[i].size = 0;
             g_files[i].pos = 0;
@@ -936,7 +944,12 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
             allow_cache = 1;
         }
 #endif
-        h = alloc_file_handle(fp, allow_cache);
+        const char suffix[] = "/Mods/Core.SC2Mod/base.SC2Assets";
+        size_t plen = strlen(path);
+        h = alloc_file_handle(fp, allow_cache, !want_write && plen >= sizeof suffix - 1 &&
+                              !strcasecmp(path + plen - (sizeof suffix - 1), suffix),
+                              want_write && strstr(path, "/GameLogs/") && plen >= 10 &&
+                              !strcasecmp(path + plen - 10, " Error.txt"));
         fprintf(stderr, "[fs] CreateFileA(\"%s\") -> 0x%08x (%s)\n", wname, h, path);
         g_last_error = 0;
         stdcall_ret(cpu, 7, h);
@@ -968,6 +981,7 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
             if ((uint64_t)buf + nbytes <= cpu->mem_size) {
                 got = fcache_read_locked(of->fp, of->gen, (uint64_t)of->size, off, cpu->mem + buf, nbytes);
             }
+            if (of->chrono && got) chrono_read(of->chrono, off, cpu->mem + buf, got);
             of->pos = (size_t)(off + got);
             pthread_mutex_unlock(&g_files_mtx);
 #endif
@@ -979,6 +993,8 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
             }
             if ((uint64_t)buf + nbytes <= cpu->mem_size) {
                 got = fread(cpu->mem + buf, 1, nbytes, of->fp);
+                if (of->chrono && got)
+                    chrono_read(of->chrono, ftello(of->fp) - got, cpu->mem + buf, got);
             }
             pthread_mutex_unlock(&g_files_mtx);
         }
@@ -1013,6 +1029,14 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
         }
 #endif
         size_t put = fwrite(cpu->mem + buf, 1, nbytes, of->fp);
+        if (of->error_log && actor_failure_feed(&of->actor_match, cpu->mem + buf, put)) {
+            fflush(of->fp);
+            fprintf(stderr, "[load] Actor global config failure in guest report\n");
+#ifdef __PS4__
+            extern int ps4_actor_failure;
+            __atomic_store_n(&ps4_actor_failure, 1, __ATOMIC_RELEASE);
+#endif
+        }
         pthread_mutex_unlock(&g_files_mtx);
         if (pout) mem_w32(cpu, pout, (uint32_t)put);
         stdcall_ret(cpu, 5, 1);
@@ -1150,6 +1174,10 @@ void recomp_win32_dispatch(RecompCpu *cpu, uint32_t imp_idx) {
             g_files[i].fd = -1;
             g_files[i].writable = 0;
 #endif
+            free(g_files[i].chrono);
+            g_files[i].error_log = 0;
+            g_files[i].actor_match = 0;
+            g_files[i].chrono = NULL;
             if (g_files[i].fp) { fclose(g_files[i].fp); g_files[i].fp = NULL; }
             if (g_files[i].mem) { free(g_files[i].mem); g_files[i].mem = NULL; g_files[i].size = 0; g_files[i].pos = 0; }
             pthread_mutex_unlock(&g_files_mtx);

@@ -8,6 +8,7 @@
 #include "campaign.h"
 #include <math.h>
 #include <dirent.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -39,8 +40,8 @@ static int quit, coop_lobby;
 static int installed(const char *root, const char *file);
 static const char *races[] = {"TERRAN", "PROTOSS", "ZERG", "RANDOM"};
 static const char *speeds[] = {"NORMAL", "FAST", "FASTER"};
-static const char *routes[] = {"CREATE WITH CODE", "JOIN WITH CODE", "CREATE OPEN ROOM", "FIND OPEN ROOM"};
-static const char *verbs[] = {"CREATE ROOM", "JOIN ROOM", "CREATE ROOM", "FIND MATCH"};
+static const char *routes[] = {"CREATE WITH CODE", "JOIN WITH CODE", "CREATE OPEN ROOM", "FIND OPEN ROOM", "ALLOW WATCHERS", "WATCH WITH CODE", "LAST REPLAY", "QUICK MATCH"};
+static const char *verbs[] = {"CREATE ROOM", "JOIN ROOM", "CREATE ROOM", "FIND MATCH", "CREATE ROOM", "WATCH MATCH", "PLAY REPLAY", "FIND OPPONENT"};
 
 static void box(int x, int y, int w, int h, uint32_t color) {
     ovl_px_rect(screen, LB_W, LB_H, x, y, x + w, y + h, color);
@@ -126,6 +127,8 @@ static int waiting(const sc2_es_lobby_snapshot_t *s) {
     return !s->spectator && k == LB_OK && s->room_id;
 }
 
+#include "league.inc"
+
 static int compare_map(const void *a, const void *b) { return strcmp(a, b); }
 static int maps_at(const char *root, char names[][64]) {
     char path[1024];
@@ -175,9 +178,10 @@ static int multiplayer(const char *root, int coop) {
     sc2_es_selection_t pick = {0};
     const char *error = count ? "" : coop ? "CAMPAIGN ARCHIVE MISSING" : "NO CONVERTED MELEE MAPS FOUND";
     while (!quit) {
-        int host = coop ? route == 0 : route % 2 == 0;
-        int watching = coop && route == 2, needs_code = route == 1 || watching;
-        base(coop ? "CO-OP CAMPAIGN" : "PLAY WITH A FRIEND");
+        int quick = !coop && route == 7, replay = !coop && route == 6;
+        int host = coop ? route == 0 : !quick && route % 2 == 0;
+        int watching = coop ? route == 2 : route == 5, needs_code = route == 1 || watching;
+        base(coop ? "CO-OP CAMPAIGN" : quick ? "QUICK MATCH" : "PLAY WITH A FRIEND");
         box(355, 60, 251, 29, RGB(12, 35, 55));
         label(367, 68, 2, frontend_online ? "ONLINE" : "LAN", SEA);
         label(467, 72, 1, NETWORK_KEY "  SWITCH", BLUE);
@@ -187,19 +191,23 @@ static int multiplayer(const char *root, int coop) {
             *ext = 0;
         row(0, cursor == 0, "MATCH", watching ? "WATCH WITH CODE" : routes[route], 1);
         row(1, cursor == 1, coop ? "MISSION" : "MAP",
-            coop && count ? g_sc2_builtin_maps[map + 1].label : map_text, count > 0);
-        if (coop)
+            replay ? "FROM RECORDING" : coop && count ? g_sc2_builtin_maps[map + 1].label : map_text, count > 0);
+        if (replay || watching)
+            row(2, 0, "YOUR ROLE", "SPECTATOR", 0);
+        else if (coop)
             row(2, 0, "YOUR ROLE", watching ? "SPECTATOR" : "SHARED CONTROL", 0);
         else
             row(2, cursor == 2, "YOUR RACE", races[pick.race], 1);
         row(3, cursor == 3, "SPEED",
-            coop   ? "MISSION DEFAULT"
+            replay ? "FROM RECORDING" : coop ? "MISSION DEFAULT"
+            : quick ? "FASTER"
             : host ? speeds[pick.speed]
                    : "SET BY HOST",
-            host && !coop);
+            host && !coop && !replay);
         row(4, cursor == 4, "ROOM CODE",
             needs_code   ? code
-            : route == 0 ? "ASSIGNED ON CREATE"
+            : replay ? "OFFLINE" : quick ? "AUTOMATIC"
+            : (route == 0 || route == 4) ? "ASSIGNED ON CREATE"
                          : "OPEN",
             needs_code);
         if (digit >= 0)
@@ -212,6 +220,9 @@ static int multiplayer(const char *root, int coop) {
         else
             label(35, 299, 1,
                   coop ? "SHARE CODE TO WATCH BEFORE START    /    SELECT THE SAME MISSION"
+                       : replay ? "REPLAY YOUR LAST 1V1 ON THIS DEVICE"
+                       : route == 4 ? "SHARE THE CODE WITH WATCHERS BEFORE READY"
+                       : quick ? "AUTO PAIR ON THIS MAP    /    NO CODE NEEDED"
                        : "BOTH PLAYERS MUST SELECT THE SAME MAP",
                   DIM);
         label(35, 333, 1, "UP/DOWN SELECT    LEFT/RIGHT CHANGE    " ACTION " CONFIRM    " BACK " MAIN MENU",
@@ -251,14 +262,15 @@ static int multiplayer(const char *root, int coop) {
         if (k == LB_UP || k == LB_DOWN) {
             do
                 cursor = (cursor + (k == LB_UP ? 5 : 1)) % 6;
-            while ((coop && (cursor == 2 || cursor == 3)) || (cursor == 3 && !host) ||
+            while ((replay && cursor > 0 && cursor < 5) || (watching && cursor == 2) ||
+                   (coop && (cursor == 2 || cursor == 3)) || (cursor == 3 && !host) ||
                    (cursor == 4 && !needs_code));
             continue;
         }
         int dir = k == LB_LEFT ? -1 : 1;
         switch (cursor) {
         case 0:
-            route = coop ? (route + 3 + dir) % 3 : (route + 4 + dir) % 4;
+            route = coop ? (route + 3 + dir) % 3 : (route + 8 + dir) % 8;
             break;
         case 1:
             if (count)
@@ -276,10 +288,18 @@ static int multiplayer(const char *root, int coop) {
         case 5:
             if (k != LB_OK || !count)
                 break;
+            if (replay) {
+                if (sc2_es_replay(root)) { result = 1; goto done; }
+                error = "NO RECORDING OR MAP DOES NOT MATCH";
+                break;
+            }
             strcpy(pick.map, maps[map]);
             pick.online = frontend_online;
             pick.host = host;
-            pick.invite = coop || route < 2;
+            pick.quick = quick;
+            if (quick) pick.speed = 2;
+            pick.invite = coop || route < 2 || route == 4 || watching;
+            pick.watchable = !coop && route == 4;
             pick.spectator = watching;
             pick.coop = coop;
             pick.code = (uint16_t)atoi(code);
@@ -560,7 +580,7 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
     quit = 0;
     int selected = start_in_lobby, result = 0;
     uint32_t music = 0;
-    const char *notice = "";
+    const char *notice = frontend_load_failed ? "MAP LOAD FAILED    ACTOR CONFIG    TRY AGAIN" : "";
     if (start_in_lobby && !resume->rematch)
         result = multiplayer(root, 0);
     /* Match normal menu startup and audio teardown on a warm relaunch. */
@@ -578,10 +598,14 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
         if (sc2_es_pair(root, resume, waiting) > 0) result = 1;
         else notice = sc2_es_pair_error();
     }
+    if (resume->ranked_name[0]) {
+        selected = 4;
+        result = league_menu(root, resume->league_id);
+    }
     int sound = music != 0;
     while (!quit && !result) {
         backdrop(background);
-        label(42, 33, 1, "EUTHERSPHERE    /    ALPHA 05", SEA);
+        label(42, 33, 1, "EUTHERSPHERE    /    SEASON ZERO", SEA);
         label(40, 70, 4, "STARCRAFT II", ICE);
         label(42, 113, 2, "WINGS OF LIBERTY", BLUE);
         for (int i = 0; i < 4; i++) {
@@ -596,12 +620,15 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
                   selected == i ? ICE : DIM);
             label(57, y + 24, 1,
                   i == 3 ? "OFFLINE    /    VS COMPUTER" : i == 2 ? "SHARED CAMPAIGN    /    PLAY OR WATCH"
-                  : i    ? "1V1    /    ROOM CODE OR OPEN MATCH"
+                  : i    ? "1V1    /    QUICK MATCH AND REPLAYS"
                          : "SINGLE PLAYER    /    MISSION SELECT",
                   selected == i ? SEA : DIM);
             if (selected == i)
                 label(308, y + 11, 2, ">", SEA);
         }
+        box(350,255,250,37,selected==4?RGB(16,71,99):RGB(9,29,48));
+        label(363,259,2,"LEAGUE",selected==4?SEA:ICE);
+        label(363,279,1,"RANKED    /    FRIENDS",selected==4?SEA:BLUE);
         if (*notice) label(41, 297, 1, notice, GOLD);
 #ifdef __PS4__
         else label(41, 297, 1, "IN GAME    L3 + R3    MENU OR REMATCH", DIM);
@@ -624,7 +651,7 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
 #endif
         }
         if (k == LB_UP || k == LB_DOWN)
-            selected = (selected + (k == LB_UP ? 3 : 1)) % 4;
+            selected = (selected + (k == LB_UP ? 4 : 1)) % 5;
         if (music && (k == LB_LEFT || k == LB_RIGHT)) {
             sound = !sound;
             if (sound)
@@ -633,7 +660,7 @@ int sc2_frontend(const char *root, int start_in_lobby, const sc2_es_selection_t 
                 hal_audio_stop(music);
         }
         if (k == LB_OK)
-            result = selected == 3 ? skirmish(root) : selected ? multiplayer(root, selected == 2) : campaign(root, background);
+            result = selected == 4 ? league_menu(root, 0) : selected == 3 ? skirmish(root) : selected ? multiplayer(root, selected == 2) : campaign(root, background);
         struct timespec delay = {0, 20000000};
         nanosleep(&delay, NULL);
     }

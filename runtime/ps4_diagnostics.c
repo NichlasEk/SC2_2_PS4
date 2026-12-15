@@ -24,8 +24,15 @@ static void line(int fd, const char *msg) {
     (void)write(fd, "\n", 1);
 }
 
+static int flag_present(const char *path) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    close(fd);
+    return 1;
+}
+
 void ps4_diagnostics_init(void) {
-    ps4_debug_enabled = access(SC2_DIAG_ROOT "debug.flag", F_OK) == 0 ||
+    ps4_debug_enabled = flag_present(SC2_DIAG_ROOT "debug.flag") ||
                         access(SC2_DIAG_ROOT "profile.flag", F_OK) == 0 ||
                         access(SC2_DIAG_ROOT "scene-probes.flag", F_OK) == 0 ||
                         access(SC2_DIAG_ROOT "layer-probe.flag", F_OK) == 0 ||

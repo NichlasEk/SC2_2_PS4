@@ -30,6 +30,7 @@ void ps4_log_memory(const char *event)
 __thread int ps4_game_fiber;
 uint64_t ps4_last_fiber_import;
 uint64_t ps4_fiber_cs_wait;
+int ps4_actor_failure;
 volatile int g_ps4_draw_stage = 0;
 volatile uint64_t g_ps4_wd_frame = 0;
 const char *volatile g_ps4_wd_phase = "boot";
@@ -70,6 +71,9 @@ static void *ps4_hang_watchdog_thread(void *arg) {
             hal_sc2_audio_stats_poll();
         }
         uint64_t cur = g_ps4_wd_frame;
+        extern int sc2_ps4_audio_gameplay;
+        int playing = __atomic_load_n(&sc2_ps4_audio_gameplay, __ATOMIC_RELAXED);
+        if (playing) __atomic_store_n(&ps4_actor_failure, 0, __ATOMIC_RELAXED);
         if (cur <= 10) {
             last_frame = cur;
             stalled_sec = 0;
@@ -80,6 +84,23 @@ static void *ps4_hang_watchdog_thread(void *arg) {
             stalled_sec = 0;
         } else {
             stalled_sec += 2;
+            if (stalled_sec >= 8 && !playing &&
+                __atomic_exchange_n(&ps4_actor_failure, 0, __ATOMIC_ACQUIRE)) {
+                ps4_fault("[load] Actor global config failed, returning to menu");
+                if (frontend_recover_load() < 0)
+                    ps4_fault("[load] Could not return to menu");
+            }
+            if (ps4_audio_sampling() && stalled_sec % 6 == 0) {
+                char diagnostic[192];
+                uint64_t last = __atomic_load_n(&ps4_last_fiber_import, __ATOMIC_RELAXED);
+                const char *phase = g_ps4_wd_phase;
+                snprintf(diagnostic, sizeof diagnostic,
+                         "[load] frame=%llu stalled=%d phase=%.32s last_wait=%08x/%08x fiber=%08x/%08x",
+                         (unsigned long long)cur, stalled_sec, phase ? phase : "?",
+                         (unsigned)g_ps4_wd_detail, (unsigned)g_ps4_wd_ret,
+                         (unsigned)(last >> 32), (unsigned)last);
+                ps4_audio_log(diagnostic);
+            }
             if (stalled_sec >= 20 && (stalled_sec % 12) == 0) {
                 char m[256];
                 const char *ph = g_ps4_wd_phase;

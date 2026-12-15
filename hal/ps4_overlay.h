@@ -509,6 +509,12 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
         return;
     }
     if (pressed & btn_cross) {
+#ifdef __PS4__
+        if (sc2_es_ranked() && (g_ovl_cursor == 5 || g_ovl_cursor == 6)) {
+            ovl_set_status("DISABLED DURING RANKED PLAY");
+            return;
+        }
+#endif
         switch (g_ovl_cursor) {
             case 0: ovl_save_map_arg(g_ovl_map_idx); break;
             case 1: ovl_save_gfx_preset(g_ovl_gfx_preset); break;
@@ -532,11 +538,13 @@ static void ovl_handle_input(uint32_t prev, uint32_t curr,
 #ifdef __PS4__
                 if (pending_restart != g_ovl_cursor || g_ovl_status_ttl <= 0) {
                     pending_restart = g_ovl_cursor;
-                    ovl_set_status("LEAVE CURRENT GAME? X AGAIN TO CONFIRM");
+                    ovl_set_status(g_ovl_cursor == 9 && sc2_es_ranked()
+                        ? "CONCEDE RANKED LOSS? X AGAIN TO CONFIRM"
+                        : "LEAVE CURRENT GAME? X AGAIN TO CONFIRM");
                 } else {
                     pending_restart = -1;
-                    int rc = frontend_restart(g_ovl_cursor == 9);
-                    if (rc) ovl_set_status(rc == -2 ? "NO PREVIOUS MATCH" : "RESTART FAILED");
+                    int rc = frontend_restart(g_ovl_cursor == 9 ? (sc2_es_ranked() ? 2 : 1) : 0);
+                    if (rc) ovl_set_status(rc == -2 ? (sc2_es_ranked() ? "REQUIRES 100 SYNCED TURNS" : "NO PREVIOUS MATCH") : "RESTART FAILED");
                 }
 #endif
                 break;
@@ -821,11 +829,20 @@ static int ovl_render_rgba(uint32_t *rgba, int w, int h, float fps, float ms) {
     const char *labels[OVL_ITEM_COUNT] = {
         l0, l1, l2, l3,
         "VIRTUAL KEYBOARD (A-Z / 0-9)",
+#ifdef __PS4__
+        sc2_es_ranked() ? "GOD MODE    /    DISABLED IN RANKED" : "CHEAT: TERRIBLE DAMAGE (GOD MODE)",
+        sc2_es_ranked() ? "FREE UNITS  /    DISABLED IN RANKED" : "CHEAT: MORE DOTS (FREE UNITS)",
+#else
         "CHEAT: TERRIBLE DAMAGE (GOD MODE)",
         "CHEAT: MORE DOTS (FREE UNITS)",
+#endif
         l7,
-        "RETURN TO MAIN MENU",
-        "REMATCH",
+#ifdef __PS4__
+        sc2_es_ranked() ? "RETURN TO LEAGUE" : "RETURN TO MAIN MENU",
+        sc2_es_ranked() ? "CONCEDE RANKED MATCH" : "REMATCH",
+#else
+        "RETURN TO MAIN MENU", "REMATCH",
+#endif
         "EXIT GAME",
         "RESUME GAME",
     };

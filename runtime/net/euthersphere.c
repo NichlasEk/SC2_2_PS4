@@ -232,6 +232,14 @@ int es_poll(es_client_t *c, es_event_t *out_evt) {
     const uint8_t *p = c->rx_buf + ES_HEADER_SIZE;
 
     switch (type) {
+    case ES_MSG_LEAGUE_REPLY:
+        if (plen > 0 && plen < sizeof(out_evt->u.league)) {
+            memcpy(out_evt->u.league, p, plen);
+            out_evt->u.league[plen] = 0;
+            out_evt->type = ES_EVT_LEAGUE;
+        }
+        break;
+
     case ES_MSG_PONG:
         if (plen == 8) {
             out_evt->type = ES_EVT_PONG;
@@ -449,6 +457,12 @@ int es_discover_lan(es_server_info_t *out, int max_servers, uint16_t discover_po
 
     es_close_sock(fd);
     return found;
+}
+
+int es_league_request(es_client_t *c, const char *request) {
+    size_t n = strlen(request);
+    if (!n || n > 128) return -1;
+    return cli_send_msg(c, ES_MSG_LEAGUE, (const uint8_t *)request, (uint32_t)n);
 }
 
 int es_ping(es_client_t *c, uint32_t ms) {

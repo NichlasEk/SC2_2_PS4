@@ -13,6 +13,9 @@ extern "C" {
 #define ES_CAP_WATCH 2u
 #define ES_CAP_REMATCH 4u
 #define ES_CAP_TURN_WINDOW 8u
+#define ES_CAP_QUICK 16u
+#define ES_CAP_LEAGUE 32u
+#define ES_CREATE_QUICK 0x10u
 #define ES_TURN_WINDOW 8u
 #define ES_CREATE_REMATCH 0x20u
 #define ES_CREATE_WATCHABLE 0x40u
@@ -73,6 +76,8 @@ typedef enum {
     ES_MSG_SET_RACE        = 0x001C,
     ES_MSG_WATCH_BY_CODE   = 0x001D,
 
+    ES_MSG_LEAGUE          = 0x001E,
+    ES_MSG_LEAGUE_REPLY    = 0x001F,
     ES_MSG_LOCKSTEP_TURN   = 0x0020,
     ES_MSG_LOCKSTEP_BUNDLE = 0x0021,
     ES_MSG_DESYNC          = 0x0022,

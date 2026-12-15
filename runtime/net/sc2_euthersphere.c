@@ -29,7 +29,7 @@ static es_client_t *g_es = NULL;
 static int          g_es_inited = 0;
 static int          g_es_online = 0;
 static int          g_es_auto_room = 0;
-enum boot_role { BOOT_NONE, BOOT_HOST, BOOT_GUEST, BOOT_WATCH };
+enum boot_role { BOOT_NONE, BOOT_HOST, BOOT_GUEST, BOOT_WATCH, BOOT_QUICK };
 static enum boot_role g_boot_role;
 static char g_game_id[ES_MAX_GAME_ID] = "sc2-wol";
 static int g_boot_confirmed;
@@ -42,7 +42,7 @@ int sc2_es_rematch(sc2_es_selection_t *pick) {
     return 1;
 }
 static int g_boot_poll_rooms;
-static int g_invite, g_manual_ready, g_has_spectator;
+static int g_invite, g_manual_ready, g_has_spectator, g_watchable;
 static uint16_t g_join_code;
 static uint32_t g_ping_ms;
 static const char *g_pair_error;
@@ -199,6 +199,59 @@ invalid:
     ls_fail("INVALID ORDER");
 }
 
+/* Private last-game recording. Store the map fingerprint and accepted inputs,
+ * never the game binary, network headers or player names. */
+static FILE *recording, *playback;
+
+static void record_turn(const es_event_t *ev, uint32_t digest) {
+    if (!recording) return;
+    uint8_t frame[12 + 2 * sizeof(ev->u.bundle.entries[0].cmd)];
+    es_put_u32(frame, ev->u.bundle.tick);
+    es_put_u32(frame + 4, digest);
+    size_t size = 12;
+    for (unsigned i = 0; i < 2; ++i) {
+        const es_bundle_entry_t *e = &ev->u.bundle.entries[i];
+        es_put_u16(frame + 8 + 2*i, e->cmd_len);
+        memcpy(frame + size, e->cmd, e->cmd_len);
+        size += e->cmd_len;
+    }
+    if (fwrite(frame, 1, size, recording) != size ||
+        (ev->u.bundle.tick % 32 == 31 && fflush(recording))) {
+        es_log("[replay] Recording stopped: write failed");
+        fclose(recording);
+        recording = NULL;
+    }
+}
+
+static void replay_turn(void) {
+    if (g_ls_error || g_ls_pending.type != ES_EVT_NONE) return;
+    uint8_t header[12];
+    size_t n = fread(header, 1, sizeof(header), playback);
+    if (!n && feof(playback)) {
+        ls_fail("REPLAY COMPLETE");
+        return;
+    }
+    if (n != sizeof(header) || es_get_u32(header) != g_ls_tick) goto invalid;
+    es_event_t ev = {0};
+    ev.type = ES_EVT_LOCKSTEP_BUNDLE;
+    ev.u.bundle.tick = g_ls_tick;
+    ev.u.bundle.player_count = 2;
+    for (unsigned i = 0; i < 2; ++i) {
+        es_bundle_entry_t *e = &ev.u.bundle.entries[i];
+        e->slot = i;
+        e->peer_id = g_es_ids[i];
+        e->cmd_len = es_get_u16(header + 8 + 2*i);
+        if (e->cmd_len > sizeof(e->cmd) || fread(e->cmd, 1, e->cmd_len, playback) != e->cmd_len)
+            goto invalid;
+    }
+    if (ls_next_digest(g_ls_tick ? g_ls_digest : ls_initial_digest(), &ev) != es_get_u32(header + 4))
+        goto invalid;
+    ls_receive(&ev);
+    return;
+invalid:
+    ls_fail("INVALID REPLAY TURN");
+}
+
 static void parse_host_port(const char *spec) {
     if (!spec || !*spec) return;
     char tmp[96];
@@ -288,9 +341,7 @@ static void load_config(int *want_autoconnect) {
 }
 
 static char connected_host[64];
-static int connect_now(int online) {
-    if (!g_es) g_es = es_client_create();
-    if (!g_es) return -1;
+static int open_client(es_client_t *client, int online, const char *name, const char *game) {
 
     /* Online discovery must never fall back to a normal LAN match.
      * Keep saved LAN preferences intact when switching between routes. */
@@ -323,13 +374,62 @@ static int connect_now(int online) {
 
     char buf[160];
     snprintf(buf, sizeof(buf), "[euthersphere] Connecting to %s:%u as '%s'...",
-             connected_host, port, g_es_name);
+             connected_host, port, name);
     es_log(buf);
 
-    if (es_connect(g_es, connected_host, port, g_es_name, g_game_id, plat) != 0) {
+    if (es_connect(client, connected_host, port, name, game, plat) != 0) {
         es_log("[euthersphere] Connection failed (server unreachable)");
         return -1;
     }
+    return 0;
+}
+
+/* League traffic uses a separate peer, never the active lockstep stream. */
+static es_client_t *profile;
+void sc2_league_disconnect(void) {
+    if (profile) es_client_destroy(profile);
+    profile = NULL;
+}
+
+int sc2_league_request(int online, const char *request, char reply[4097]) {
+    int ignored, sent = 0;
+    if (!profile) {
+        if (!g_es_inited) load_config(&ignored);
+        profile = es_client_create();
+        if (!profile || open_client(profile, online, "League", "league-v1")) goto failed;
+    } else {
+        if (es_league_request(profile, request)) goto failed;
+        sent = 1;
+    }
+    uint32_t start = lobby_ms();
+    while (lobby_ms() - start < 4500) {
+        es_event_t e;
+        int n = es_poll(profile, &e);
+        if (n < 0 || e.type == ES_EVT_ERROR) break;
+        if (e.type == ES_EVT_CONNECTED && !sent) {
+            if (!(e.u.connected.capabilities & ES_CAP_LEAGUE) || es_league_request(profile, request)) break;
+            sent = 1;
+        } else if (e.type == ES_EVT_LEAGUE && sent) {
+            strcpy(reply, e.u.league);
+            return 1;
+        }
+        struct timespec delay = {0, 5000000};
+        nanosleep(&delay, NULL);
+    }
+failed:
+    sc2_league_disconnect();
+    return 0;
+}
+
+int sc2_es_ranked(void) { return last_match.league_id != 0; }
+
+unsigned long long sc2_es_concession_id(void) {
+    return g_es_in_match && !g_ls_error && g_ls_tick >= 100 ? last_match.league_id : 0;
+}
+
+static int connect_now(int online) {
+    if (!g_es) g_es = es_client_create();
+    if (!g_es || open_client(g_es, online, g_es_name, g_game_id)) return -1;
     g_boot_confirmed = g_boot_poll_rooms = 0;
     g_es_auto_room = 1;
     g_es_applied_env_prefs = 0;
@@ -371,6 +471,7 @@ void sc2_es_init(void) {
 
 int sc2_es_toggle_connect(void) {
     if (!g_es_inited) sc2_es_init();
+    if (playback) return -1;
     if (g_ls_error || (g_es && es_is_connected(g_es))) {
         es_disconnect(g_es);
         g_es_online = 0;
@@ -397,6 +498,7 @@ int sc2_es_toggle_connect(void) {
 }
 
 void sc2_es_pump(void) {
+    if (playback) { replay_turn(); return; }
     if (!g_es_inited) sc2_es_init();
     if (!g_es || !es_is_connected(g_es)) return;
 
@@ -429,11 +531,18 @@ void sc2_es_pump(void) {
                 g_pair_error = "UPDATE ONLINE RELAY";
             } else if (g_rematch && !(ev.u.connected.capabilities & ES_CAP_REMATCH)) {
                 g_pair_error = "UPDATE RELAY FOR REMATCH";
-            } else if (g_boot_role && g_es_env_mode == ES_MATCH_COOP_MIRROR &&
+            } else if (g_boot_role && (g_es_env_mode == ES_MATCH_COOP_MIRROR || g_watchable || g_boot_role == BOOT_WATCH) &&
                 !(ev.u.connected.capabilities & ES_CAP_WATCH)) {
-                g_pair_error = "UPDATE RELAY FOR CO-OP";
+                g_pair_error = "UPDATE RELAY FOR WATCHING";
             } else if (g_invite && !(ev.u.connected.capabilities & ES_CAP_INVITE)) {
                 g_pair_error = "UPDATE RELAY FOR ROOM CODES";
+            } else if (g_boot_role == BOOT_QUICK) {
+                g_es_auto_room = 0;
+                if (!(ev.u.connected.capabilities & ES_CAP_QUICK))
+                    g_pair_error = "UPDATE RELAY FOR QUICK MATCH";
+                else if (es_create_room(g_es, "Quick Match", g_game_id, g_es_map_name, NULL,
+                                        (es_net_mode_t)(ES_MODE_LOCKSTEP | ES_CREATE_QUICK), 2, 16))
+                    g_pair_error = "QUEUE FAILED";
             } else if (g_join_code) {
                 g_es_auto_room = 0;
                 int rc = g_boot_role == BOOT_WATCH ? es_watch_by_code(g_es, g_join_code, NULL)
@@ -472,7 +581,7 @@ void sc2_es_pump(void) {
                     es_log("[euthersphere] Creating new SC2 room 'SC2 PS4-PC Lobby'");
                     unsigned flags = ES_MODE_LOCKSTEP | (g_invite ? ES_CREATE_INVITE : 0);
                     if (g_rematch) flags |= ES_CREATE_REMATCH;
-                    if (g_invite && g_es_env_mode == ES_MATCH_COOP_MIRROR) flags |= ES_CREATE_WATCHABLE;
+                    if (g_invite && (g_es_env_mode == ES_MATCH_COOP_MIRROR || g_watchable)) flags |= ES_CREATE_WATCHABLE;
                     es_create_room(g_es, "SC2 PS4-PC Lobby", g_game_id, g_es_map_name,
                                    NULL, (es_net_mode_t)flags, 2, 16);
                 }
@@ -480,6 +589,8 @@ void sc2_es_pump(void) {
             break;
 
         case ES_EVT_ROOM_STATE: {
+            if (g_boot_role == BOOT_QUICK)
+                g_boot_role = ev.u.room_state.host_peer_id == g_es_peer_id ? BOOT_HOST : BOOT_GUEST;
             if (g_boot_role && (strcmp(ev.u.room_state.game_id, g_game_id) ||
                 strcmp(g_es_map_name, ev.u.room_state.map_name))) {
                 g_pair_error = "MAP OR BUILD DOES NOT MATCH";
@@ -648,6 +759,81 @@ static int boot_identity(const char *root, const char *map) {
     return 0;
 }
 
+static FILE *replay_file(const char *root, const char *mode) {
+    char path[1200];
+    int n = snprintf(path, sizeof(path), "%s/Users/Last1v1.esr", root);
+    return n > 0 && n < (int)sizeof(path) ? fopen(path, mode) : NULL;
+}
+
+static void begin_recording(const char *root, const char *identity) {
+#ifdef __PS4__
+    FILE *off = fopen("/data/sc2/no-replay.flag", "r");
+    if (off) {
+        fclose(off);
+        es_log("[replay] Recording disabled");
+        return;
+    }
+#endif
+    uint8_t header[112] = "ESWOL01";
+    if (strlen(g_es_map_name) >= 64 || strlen(identity) >= 32) return;
+    es_put_u32(header + 8, g_es_random_seed);
+    header[12] = g_es_game_speed;
+    header[13] = g_es_peers[0].race;
+    header[14] = g_es_peers[1].race;
+    header[15] = g_es_local_slot;
+    memcpy(header + 16, g_es_map_name, strlen(g_es_map_name));
+    memcpy(header + 80, identity, strlen(identity));
+    recording = replay_file(root, "wb");
+    if (recording && fwrite(header, 1, sizeof(header), recording) != sizeof(header)) {
+        fclose(recording);
+        recording = NULL;
+    }
+    if (!recording) es_log("[replay] Could not record last match");
+}
+
+int sc2_es_replay(const char *root) {
+    uint8_t h[112];
+    FILE *f = replay_file(root, "rb");
+    if (!f) return 0;
+    const char *map = (char *)h + 16, *identity = (char *)h + 80;
+    if (fread(h, 1, sizeof(h), f) != sizeof(h) || memcmp(h, "ESWOL01", 8) ||
+        h[12] > 2 || h[13] > 3 || h[14] > 3 || h[15] > 1 || h[79] || h[111] ||
+        strncmp(map, "Melee/", 6) || strstr(map, "..") || strpbrk(map + 6, "/\\\r\n") ||
+        fgetc(f) == EOF || fseek(f, sizeof(h), SEEK_SET)) goto bad;
+    g_ls_lead = !strncmp(identity, "sc2-wol-start2-", 15) ? ONLINE_LEAD : 0;
+    if (boot_identity(root, map) || strcmp(identity, g_game_id)) goto bad;
+    char args[128];
+    uint32_t seed = es_get_u32(h + 8) & 0x7fffffffu;
+    snprintf(args, sizeof(args), "-run %s -fixedseed %u", map, seed ? seed : 1);
+    if (setenv("SC2_ARGS", args, 1)) goto bad;
+    playback = f;
+    ls_reset_session();
+    g_es_inited = g_es_online = g_es_in_match = g_boot_confirmed = 1;
+    g_boot_role = BOOT_WATCH;
+    g_es_room_id = g_es_host_id = g_es_ids[0] = 1;
+    g_es_room_players = g_es_room_max = g_es_ids[1] = 2;
+    g_es_peer_id = 0;
+    g_es_env_mode = g_es_match_mode = ES_MATCH_MELEE_1V1;
+    g_es_random_seed = es_get_u32(h + 8);
+    g_es_game_speed = h[12];
+    g_es_peers[0].race = h[13];
+    g_es_peers[1].race = h[14];
+    g_es_local_slot = h[15];
+    g_es_local_race = g_es_peers[g_es_local_slot].race;
+    strcpy(g_es_map_name, map);
+    es_log("[replay] Playing local 1v1");
+    return 1;
+bad:
+    fclose(f);
+    return 0;
+}
+
+void sc2_es_close_replay(void) {
+    if (recording) fclose(recording);
+    if (playback) fclose(playback);
+    recording = playback = NULL;
+}
+
 /* Called before the guest command line is copied into the game arena. */
 int sc2_es_boot_match(const char *root) {
     const char *args = getenv("SC2_ARGS");
@@ -679,16 +865,18 @@ int sc2_es_boot_match(const char *root) {
 int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_fn wait) {
     int ignored;
     if (!g_es_inited) load_config(&ignored);
+    if (*choice->ranked_name) snprintf(g_es_name, sizeof(g_es_name), "%s", choice->ranked_name);
     g_pair_error = NULL;
     g_ping_ms = 0;
     g_has_spectator = 0;
     g_es_inited = 1;
     g_manual_ready = wait != NULL;
     g_ls_lead = choice->online ? ONLINE_LEAD : 0;
-    g_boot_role = choice->spectator ? BOOT_WATCH : choice->host ? BOOT_HOST : BOOT_GUEST;
+    g_boot_role = choice->quick ? BOOT_QUICK : choice->spectator ? BOOT_WATCH : choice->host ? BOOT_HOST : BOOT_GUEST;
     g_es_local_ready = 0;
     g_es_local_slot = 0;
     g_invite = choice->invite;
+    g_watchable = choice->watchable;
     g_rematch = choice->rematch;
     g_join_code = !g_rematch && g_invite && !choice->host ? choice->code : 0;
     g_es_env_mode = choice->coop ? ES_MATCH_COOP_MIRROR : ES_MATCH_MELEE_1V1;
@@ -699,12 +887,14 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
         g_pair_error = "ENTER FOUR DIGITS";
         goto failed;
     }
-    if (choice->spectator && (!choice->coop || !choice->invite || choice->host)) goto failed;
+    if (choice->spectator && (!choice->invite || choice->host)) goto failed;
     if (choice->coop && (!choice->invite || strncmp(map, "Campaign/", 9))) goto failed;
     if (strlen(map) >= sizeof(g_es_map_name) || boot_identity(root, map)) {
         g_pair_error = "MAP FILES MISSING";
         goto failed;
     }
+    char identity[ES_MAX_GAME_ID];
+    strcpy(identity, g_game_id);
     if (g_rematch) {
         uint32_t map_id = es_fnv1a_32(g_game_id, strlen(g_game_id));
         snprintf(g_game_id, sizeof(g_game_id), "sc2-next-%08x-%08x", map_id, g_rematch);
@@ -742,7 +932,11 @@ int sc2_es_pair(const char *root, const sc2_es_selection_t *choice, sc2_es_wait_
             if (!seed) seed = 1;
             snprintf(line, sizeof(line), "-run %s -fixedseed %u", g_es_map_name, seed);
             if (setenv("SC2_ARGS", line, 1)) goto failed;
+            if (!choice->coop && !choice->spectator) begin_recording(root, identity);
             last_match = *choice;
+            last_match.host = g_boot_role == BOOT_HOST;
+            if (choice->quick) last_match.ranked_name[0] = 0;
+            last_match.quick = 0;
             last_match.speed = g_es_game_speed;
             last_match.rematch = g_es_random_seed ^ ((uint32_t)g_es_room_code << 16);
             if (!last_match.rematch) last_match.rematch = 1;
@@ -989,6 +1183,7 @@ static void flush_local_turn_to_server(void) {
             if (es_send_lockstep_turn(g_es, i, g_ls_digest, NULL, 0) != 0)
                 goto failed;
         }
+        es_log("[euthersphere] Initial turn window sent");
         g_ls_primed = 1;
     }
     if (es_send_lockstep_turn(g_es, g_ls_tick + g_ls_lead, g_ls_digest, g_ls_tx_buf, g_ls_tx_len) != 0)
@@ -1117,6 +1312,7 @@ void sc2_es_netsession_dispatch(RecompCpu *cpu, uint32_t slot) {
             }
         }
         g_ls_digest = ls_next_digest(g_ls_digest, b);
+        record_turn(b, g_ls_digest);
         g_ls_pending.type = ES_EVT_NONE;
         g_ls_waiting_peer = 0;
         ++g_ls_tick;
@@ -1223,7 +1419,8 @@ int sc2_es_hud_banner(char *out, size_t cap) {
     if (!out || !cap) return 0;
     out[0] = '\0';
     if (g_ls_error) {
-        snprintf(out, cap, "ES STOP T%u: %s - DISCONNECT", g_ls_tick, g_ls_error);
+        if (playback) snprintf(out, cap, "%s  T%u", g_ls_error, g_ls_tick);
+        else snprintf(out, cap, "ES STOP T%u: %s - DISCONNECT", g_ls_tick, g_ls_error);
         return 2;
     }
     return 0;
@@ -1233,6 +1430,8 @@ void sc2_es_status_line(char *out, size_t cap) {
     if (!out || !cap) return;
     if (g_ls_error) {
         snprintf(out, cap, "ES STOP T%u: %s", g_ls_tick, g_ls_error);
+    } else if (playback) {
+        snprintf(out, cap, "EUTHERSPHERE: REPLAY T%u", g_ls_tick);
     } else if (g_es_online && g_es_in_match) {
         snprintf(out, cap, "EUTHERSPHERE: SYNC T%u (%u/%u)",
                  g_ls_tick, g_es_room_players, g_es_room_max);

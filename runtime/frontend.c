@@ -12,6 +12,7 @@
 #endif
 
 int frontend_online;
+int frontend_load_failed;
 static const char *game_root;
 void frontend_set_root(const char *root) { game_root = root; }
 
@@ -42,6 +43,9 @@ int frontend_resume(sc2_es_selection_t *pick) {
     frontend_online = !strncmp(text, "online ", 7);
     if (frontend_online) record += 7;
     pick->online = frontend_online;
+    frontend_load_failed = !strcmp(record, "load_failed");
+    if (!strcmp(record, "league") || sscanf(record, "concede %llu", &pick->league_id) == 1)
+        strcpy(pick->ranked_name, "-");
     if (sscanf(record, "again %x %u %u %u %u %63[^\r\n]", &key, &host, &race, &speed, &coop, map) == 6 && key &&
         host <= 1 && race <= 3 && speed <= 2 && coop <= 1 &&
         !strncmp(map, coop ? "Campaign/" : "Melee/", coop ? 9 : 6) && !strstr(map, "..") &&
@@ -58,20 +62,8 @@ int frontend_resume(sc2_es_selection_t *pick) {
     return 1;
 }
 
-int frontend_restart(int rematch) {
-    if (!game_root)
-        return -1;
-    char text[160];
-    const char *prefix = frontend_online ? "online " : "";
-    snprintf(text, sizeof(text), "%smenu", prefix);
-    if (rematch) {
-        sc2_es_selection_t next;
-        if (!sc2_es_rematch(&next))
-            return -2;
-        snprintf(text, sizeof(text), "%sagain %08x %u %u %u %u %s", prefix, next.rematch, next.host, next.race,
-                 next.speed, next.coop, next.map);
-    }
 #ifdef __PS4__
+static int reload_frontend(const char *text, int close_replay) {
     FILE *f = fopen(NEXT ".tmp", "w");
     if (!f)
         return -1;
@@ -80,6 +72,7 @@ int frontend_restart(int rematch) {
         unlink(NEXT ".tmp");
         return -1;
     }
+    if (close_replay) sc2_es_close_replay();
     int rc = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
     if (rc < 0) {
         unlink(NEXT);
@@ -89,9 +82,39 @@ int frontend_restart(int rematch) {
         return -1;
     }
     return 0;
+}
+
+/* The watchdog must not close streams owned by a stalled guest thread. */
+int frontend_recover_load(void) {
+    return reload_frontend(frontend_online ? "online load_failed" : "load_failed", 0);
+}
+#endif
+
+int frontend_restart(int rematch) {
+    if (!game_root)
+        return -1;
+    char text[160];
+    const char *prefix = frontend_online ? "online " : "";
+    snprintf(text, sizeof(text), "%s%s", prefix, sc2_es_ranked() ? "league" : "menu");
+    if (rematch == 2) {
+        unsigned long long id = sc2_es_concession_id();
+        if (!id) return -2;
+        snprintf(text, sizeof(text), "%sconcede %llu", prefix, id);
+        rematch = 0;
+    } else if (rematch && sc2_es_ranked()) return -2;
+    if (rematch) {
+        sc2_es_selection_t next;
+        if (!sc2_es_rematch(&next))
+            return -2;
+        snprintf(text, sizeof(text), "%sagain %08x %u %u %u %u %s", prefix, next.rematch, next.host, next.race,
+                 next.speed, next.coop, next.map);
+    }
+#ifdef __PS4__
+    return reload_frontend(text, 1);
 #else
     if (setenv("SC2_FRONTEND_NEXT", text, 1))
         return -1;
+    sc2_es_close_replay();
     execl("/proc/self/exe", "sc2_recomp", "--menu", game_root, (char *)NULL);
     unsetenv("SC2_FRONTEND_NEXT");
     return -1;

@@ -282,3 +282,185 @@ built dependencies and release. All 42 files passed verification, the
 FTP connection test passed, and the Firefox dry run completed 42/42.
 No files were sent during that simulation. The final UI hides the
 secondary ISO input while processing and after verification.
+
+## 2026-12-15 · Community league pilot
+
+The adjacent EutherSphere development checkout passed the relay suite
+and seven league tests, including concurrent queueing, conflicting reports,
+duplicate reports, season rollover and private invitations. The launcher
+served both the relay status and the league API in an isolated Linux
+network namespace. The public relay was unchanged.
+
+- Two Linux clients on Simple64 played through turn 100 in Quick Match
+  and two rematches over temporary TLS bridges. Both returned to menus
+  and created new rooms. The private-code and LAN Quick Match runs also
+  passed three rounds each.
+- A separate three-client LAN run with Allow watchers produced the same
+  turn 100 command digest on both players and the viewer (5624cb13).
+- Two Firefox profiles paired through the league and two Linux clients
+  played through turn 100. Both profiles submitted the same simulated
+  winner after disconnect. Elo moved from 1200 each to 1216 and 1184.
+  Last replay matched the original turn 100 input digest and reached EOF.
+- Local test scripts are tests/sc2_rematch.py (--quick, --quick --online,
+  or --watch) and tests/sc2_league.py (Firefox via Playwright). They
+  require the development game data, Xvfb, python-xlib and a built relay.
+
+The private SCTW00001 QuickMatch PKG passed packaging validation.
+SHA-256 `b2f71938bb1d8882f725b7a1d5fdac1b59615eb6d21aa16a94efc2453ac3136a`.
+No physical PS4 run, complete game, public server trial or automatic
+winner detection was established. Input digests do not prove equal
+simulation state.
+
+## 2026-12-15 · Season Zero controller build
+
+Current private SCTW00001 candidate is
+`build-ps4/league/StarCraft2-PS4-SeasonZero.pkg` (119209984 bytes at first
+packaging, use the SHA-256 below to identify the final rebuild).
+SHA-256 `ccbb841059838410ec6a30750f1b8eda302deac5a6cc09c18d00ffbe32eec9a4`.
+This supersedes the earlier QuickMatch test package.
+
+- Two Linux clients created profiles, joined the ranked queue, shared
+  a code automatically, confirmed Ready and reached turn 100. Separate
+  runs exercised manual test reports and a deliberate guest concession.
+- In the final isolated WSS test the two clients agreed at turn 100
+  (c2b41075). The guest conceded, both returned to League, and the
+  clients read back 1216 and 1184. Screenshots are in build-ps4/league.
+  The test used the real gateway with local TLS in place of Caddy.
+- Run tests/sc2_ranked.py with Python, Xvfb, python-xlib and ImageMagick.
+  Add --concede for the concession path. For WSS, add --online --concede
+  in an isolated network namespace with loopback up and port 24811 free.
+- The EutherSphere checkout passed nine league tests, the C suite and
+  the gateway test. The staged archive built in a separate directory and
+  both relay status and the Season 00 service answered on loopback.
+- SSH to the relay host rejected public-key login without an unlocked
+  desktop agent. No server update or console transfer occurred. Remaining
+  checks are server activation, public WSS, physical PS4 versus Linux,
+  ordinary game completion, overlay controls, rematch and local replay.
+
+## 2026-12-15 · Season Zero deployed
+
+The first activation rolled back after its health check failed. The old
+unit suppressed stderr, so the exact cause remains unconfirmed. Updated
+service settings give the process a state home and journal stderr. The
+worker keeps the configured journal path and the installer waits for the
+league endpoint. A temporary systemd preflight with separate loopback ports
+succeeded before activation.
+
+- Server staging used source archive
+  v2.tar.gz SHA-256 8033469682b6b218800b859f4e0815980daa9f01c031af28462c4a7671d48d52.
+  Nine tests passed on the target. Both systemd services active with zero
+  restarts at verification. Season 00 on loopback 35405.
+- Public WSS returned capabilities 63 and a valid response to a read-only
+  league request. Two clients with a unique test build paired in a Quick
+  Match room and disconnected. Local PS4 bridge on 24810 advertised the
+  same new capabilities. No ladder profiles created by this smoke test.
+- FTP /data/pkg/StarCraft2-PS4-SeasonZero.pkg verified by
+  complete SHA-256 readback. The three Simple64_WoL identity files matched
+  Linux. Package installation and physical gameplay still need verification.
+
+Two Linux clients ran tests/sc2_rematch.py --public against the live
+endpoint. All three rooms reached turn 100, the first reached 400, and
+both menus worked after returning. The relay counted 625 bundles and zero
+desyncs. The user reported the PS4 declined the SCTW00001 install without
+an error code. Existing app.pkg still hashed to 526e8089...cf56.
+
+A side-by-side test build uses the same Season Zero executable and icon
+with title SCZS00001, content ID IV0000-SCZS00001_00-STARCRAFT2RECOMP,
+display name StarCraft II - Season Zero and path /data/pkg/SC2Z.pkg.
+The complete FTP readback matched SHA-256
+b64309807030890af5b3f709737b21a0a5dc55c62dc2a75e893148c612e2f307.
+Both titles use /data/sc2. No installed title was removed.
+
+## 2026-12-15 · First physical Season Zero pairings
+
+SCZS00001 was present on the PS4. Both profiles paired automatically in
+Online Ranked on Simple64_WoL. Room 4921 (PS4 host, Linux guest) loaded
+the Linux map but stalled on the PS4 loading screen. Console audio samples
+stayed at frame 40 with gameplay=0. Linux recorded no synced turns and
+returned with 1200 MMR. Room 8401 reversed host roles, stopped before
+turn 1 and returned at 1200 MMR. PS4 watchdog logged frame 36 after 24s,
+phase=guest, last_wait=48000406/011fed6f, fiber=fputs/00f015b8. This
+records the last observed wait, not proof of an outstanding mutex wait.
+The extra debug.flag did not produce recomp.log on this launch.
+
+The next diagnostic build reads debug.flag with open like audio-sample.flag,
+adds stall markers to the audio log, and supports a temporary no-replay.flag
+to isolate the file opened just before map load. Remove only debug.flag
+and no-replay.flag after the test. The original audio-sample.flag predates it.
+
+Diagnostic candidate SCZS00002, build-ps4/league2/SC2Z2.pkg, passed
+pkg_validate and complete FTP readback to the PS4 (/data/pkg/SC2Z2.pkg).
+SHA-256 49ed65d9ef72e1817a941e73c1afeae7a2fbaa19a8f27d064b7dab574607c415.
+Host-side tests/ps4_diagnostics.sh passed including the overlay check.
+
+## Physical ranked test with the public WSS bridge
+
+PS4 SCZS00002 and Linux paired in room 9000. PS4 initialized
+INetSession and sent the initial turn window. Linux stopped on an Actor
+global config error with matching launch seed 1691540341. Room 7952
+failed on the PS4 with the same error at seed 1158372418 even with
+recording disabled. Earlier PS4 error entries also matched both previous
+seeds. The reason for this intermittent load failure remains open.
+
+Room 5390, seed 658745257, Linux host and physical PS4 guest, reached
+tick 2700. All 28 common input digests matched, ending at 953ca833.
+PS4 sent 28 commands and received four. Linux sent four and received 28.
+The Linux operator selected four workers and assigned minerals. Counters
+verify transport in both directions. The Linux UI showed Terran workers
+although the lobby log labeled P1 Protoss and P2 Terran. Check race
+mapping separately from network sync. No complete game verified yet.
+
+## 2026-12-15 — Chrono Boost button
+
+PS4 capture 20261215_210651_00412690 showed a purple Nexus command
+button. TimeWarp is localized as Chrono Boost and references overpower.dds.
+Core only resolves chronoboost.dds. The console and local enUS Core archive
+both matched the manifest SHA-256. Test 3 overlays its hash table in memory
+on read-only opens. The synthetic tests/chrono_icon.c test passed and a
+64 KiB chunked read of the retail archive through the overlay let StormLib
+read identical 23232-byte DDS files under both names. Linux and PS4 linked.
+SCZS00003 passed pkg_validate and full FTP readback at /data/pkg/SC2Z3.pkg
+SHA-256 471cc747c885e82986a31bff45f9e1c22790e80ef96f19ba0555280a14278ff6.
+Installation and visual confirmation with Nexus selected remain pending.
+
+## 2026-12-15 — Test 4 load recovery and Season Zero queue
+
+Test 3 on the PS4 wrote skirmish MapInfo with Prot/Prot. Simple64 stalled
+at frame 40 before gameplay. The last guest error report had no fixed seed
+and recorded e_errorIdDamaged / Actor global config. This occurred before
+the icon alias too. Three isolated Linux Skirmish attempts with Prot/Prot
+ran without that report. A fourth reached a selectable Nexus, with the
+button rendered (build-ps4/league4/linux-nexus.jpg).
+
+Test 4 observes new guest GameLogs Error.txt writes only. When the actor
+failure is logged and presentation stays stalled for eight seconds before
+gameplay, the watchdog requests a fresh menu via LoadExec. No automatic
+retry or concession. The matcher passed every split position and detected
+nine historical occurrences in the PS4 log. Root cause and recovery on
+physical hardware remain open.
+
+Season Zero server update deployed after checking relay inactivity. Both
+services were active and the loopback API returned season 00. All twelve
+local league tests passed, including upgrade of existing no contests and
+late matching results after requeue. A no contest by either participant
+voids the game for both. The PS4 profile state still needs a live check.
+
+SCZS00004 passed pkg_validate and full FTP readback from the PS4 /data/pkg/SC2Z4.pkg.
+SHA-256 730b5e98be670ce59366717def84e3653f4269e9672d37076bbf5e108dc8c80a.
+
+## 2026-12-15 — Test 4 physical Skirmish and Chrono Boost
+
+SCZS00004 installed on the PS4. Simple64 Protoss vs Protoss stalled at frame
+38 and logged Actor global config. The watchdog requested menu recovery.
+A restart was observed, but automatic recovery without user intervention
+was not confirmed. All six Core, Liberty and LibertyMulti Base/enUS SC2Data
+archives on the console matched the manifest by full FTP SHA-256 readback.
+
+Another launch with debug.flag reported UNKNOWN-TARGET in the guest fiber
+(target 0, return 0101f189) before gameplay. A subsequent launch on the
+same binary reached frame 1928, gameplay=1. The player confirmed the
+Chrono Boost icon was visible on physical PS4. Both the failed and successful
+launches reported four processors, mask 0xf. No CPU setting was changed.
+The intermittent load failure and early crash remain unresolved.
+Local logs in build-ps4/league4/stall.q06A include 212928-recomp.log
+and playing-recomp.log. The temporary debug flag was removed after capture.

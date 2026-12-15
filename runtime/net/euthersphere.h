@@ -19,6 +19,7 @@ typedef enum {
     ES_EVT_LOCKSTEP_BUNDLE,
     ES_EVT_DESYNC,
     ES_EVT_PONG,
+    ES_EVT_LEAGUE,
     ES_EVT_VLAN_FRAME
 } es_event_type_t;
 
@@ -40,6 +41,7 @@ typedef struct {
             uint16_t udp_port;
         } connected;
         uint32_t ping_ms;
+        char league[4097];
         struct {
             uint32_t code;
             char     message[128];
@@ -103,6 +105,7 @@ int  es_poll(es_client_t *c, es_event_t *out_evt);
 int  es_discover_lan(es_server_info_t *out, int max_servers, uint16_t discover_port, int timeout_ms);
 
 /* Lobby & Room API */
+int es_league_request(es_client_t *c, const char *request);
 int es_ping(es_client_t *c, uint32_t ms);
 int  es_list_rooms(es_client_t *c);
 int  es_create_room(es_client_t *c, const char *room_name, const char *game_id,

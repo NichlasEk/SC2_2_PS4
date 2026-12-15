@@ -259,6 +259,11 @@ void hal_poll_input(HalInput *out) {
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_KEYDOWN && !ev.key.repeat && (ev.key.keysym.mod & KMOD_CTRL) &&
+            (ev.key.keysym.mod & KMOD_SHIFT) && ev.key.keysym.sym == SDLK_F10 && sc2_es_ranked()) {
+            if (frontend_restart(2)) fprintf(stderr, "[league] Concession unavailable\n");
+            continue;
+        }
+        if (ev.type == SDL_KEYDOWN && !ev.key.repeat && (ev.key.keysym.mod & KMOD_CTRL) &&
             (ev.key.keysym.sym == SDLK_F8 || ev.key.keysym.sym == SDLK_F9)) {
             int rc = frontend_restart(ev.key.keysym.sym == SDLK_F9);
             if (rc) fprintf(stderr, "[frontend] %s\n", rc == -2 ? "No previous match" : "Restart failed");
@@ -1031,6 +1036,11 @@ void hal_sc2_pump_and_present(void) {
     /* 1. Pump SDL2 events -> Win32 MSG queue */
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_KEYDOWN && !ev.key.repeat && (ev.key.keysym.mod & KMOD_CTRL) &&
+            (ev.key.keysym.mod & KMOD_SHIFT) && ev.key.keysym.sym == SDLK_F10 && sc2_es_ranked()) {
+            if (frontend_restart(2)) fprintf(stderr, "[league] Concession unavailable\n");
+            continue;
+        }
         if (ev.type == SDL_KEYDOWN && !ev.key.repeat && (ev.key.keysym.mod & KMOD_CTRL) &&
             (ev.key.keysym.sym == SDLK_F8 || ev.key.keysym.sym == SDLK_F9)) {
             int rc = frontend_restart(ev.key.keysym.sym == SDLK_F9);
